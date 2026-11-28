@@ -2,6 +2,7 @@
 // Disposable protocol peer; independent effect log makes duplicate dispatch observable.
 import http from 'node:http';
 import fs from 'node:fs';
+import net from 'node:net';
 import { WebSocketServer } from 'ws';
 if (!process.argv.includes('app-server')) {
   process.stdout.write('OWNED-TUI ' + process.argv.at(-1) + '\n');
@@ -45,5 +46,14 @@ if (!process.argv.includes('app-server')) {
     if(m.method==='turn/steer'){if(p.expectedTurnId!==active?.id)return ws.send(JSON.stringify({id:m.id,error:{code:-1,message:'stale'}}));log({event:'steer'});return reply({turnId:active.id});}
     if(m.method==='turn/interrupt'){reply({});if(active?.id===p.turnId)finish(active,'interrupted');return;}
     ws.send(JSON.stringify({id:m.id,error:{code:-32601,message:'unsupported'}}));
-  });});server.listen(socket);
+  });});
+  // Publish the path before listening to exercise the bind/listen startup race.
+  if (process.env.SLZ_FIXTURE_SOCKET_DELAY === '1') {
+    const staged = net.createServer();
+    await new Promise(resolve => staged.listen(socket + '.staging', resolve));
+    fs.renameSync(socket + '.staging', socket + '.held');
+    await new Promise(resolve => staged.close(resolve));
+    fs.renameSync(socket + '.held', socket);
+    setTimeout(() => { fs.unlinkSync(socket); server.listen(socket); }, 250);
+  } else server.listen(socket);
 }
