@@ -37,6 +37,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (command.method === 'catalog') value = { state: state.state ?? 'ready', sources: state.gone ? [] : [{ id: sourceID, title: 'Fixture', application: 'Native fixture', contentWidth: 390, contentHeight: 844 }] };
   else if (command.method === 'open') {
     const ticket = randomUUID(); tickets.add(ticket); value = { ticket };
+  } else if (command.method === 'permission') {
+    value = { status: state.state === 'permissionRequired' ? 'requested' : 'granted' };
+  } else if (command.method === 'settings') {
+    value = { status: state.settingsUnavailable ? undefined : 'settingsOpened' };
   } else value = { ok: true };
   // Exercise control-line fragmentation and uppercase UUIDs used by Swift.
   const reply = JSON.stringify({ version: 1, type: 'reply', id: command.id.toUpperCase(), value }) + '\n';

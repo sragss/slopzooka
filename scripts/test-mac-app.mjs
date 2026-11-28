@@ -305,6 +305,10 @@ try {
     "Content-Type": "application/json",
     Authorization: `Bearer ${paired.token}`,
   };
+  const catalog = await fetch(base + "/api/frontends", { headers: apiHeaders });
+  assert.equal(catalog.status, 200);
+  const { windows } = await catalog.json();
+  assert.equal(windows?.presentation.presentation, "window", "Mac windows appear in the packaged catalog by default");
   const savedPreview = await fetch(base + "/api/frontends", {
     method: "POST",
     headers: apiHeaders,

@@ -46,6 +46,7 @@ private final class WindowSourceHost {
     private var sources: [String: SCWindow] = [:]
     private var media: WindowMediaServer?
     private var enumerating = false
+    private var requestingPermission = false
     private var controlRequests = 0
 
     func start() async {
@@ -65,15 +66,16 @@ private final class WindowSourceHost {
         do {
             switch command.method {
             case "catalog":
-                guard CGPreflightScreenCaptureAccess() else {
-                    sources.removeAll()
-                    reply(command, value: ["sources": [], "state": "permissionRequired"]); return
-                }
                 guard !desktopLocked() else { reply(command, value: ["sources": [], "state": "locked"]); return }
+                guard CGPreflightScreenCaptureAccess() else {
+                    permissionRequired(command); return
+                }
                 guard !enumerating else { reply(command, error: "Refreshing Mac windows."); return }
                 enumerating = true
                 defer { enumerating = false }
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+                guard !desktopLocked() else { reply(command, value: ["sources": [], "state": "locked"]); return }
+                guard CGPreflightScreenCaptureAccess() else { permissionRequired(command); return }
                 var current: [String: SCWindow] = [:]
                 var summaries: [CapturedWindow] = []
                 for window in content.windows.prefix(500) {
@@ -96,15 +98,51 @@ private final class WindowSourceHost {
                 let ticket = await media.issue(source)
                 reply(command, value: ["ticket": ticket.uuidString, "contentWidth": source.frame.width, "contentHeight": source.frame.height])
             case "permission":
-                _ = CGRequestScreenCaptureAccess()
-                reply(command, value: ["granted": CGPreflightScreenCaptureAccess()])
+                try requireUnlockedDesktop()
+                if CGPreflightScreenCaptureAccess() {
+                    reply(command, value: ["status": "granted"])
+                } else {
+                    startPermissionRequest()
+                    reply(command, value: ["status": "requested"])
+                }
             case "settings":
-                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-                reply(command, value: ["ok": true])
+                try requireUnlockedDesktop()
+                let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
+                guard NSWorkspace.shared.open(settings) else {
+                    throw ProviderError("Open System Settings → Privacy & Security → Screen & System Audio Recording on your Mac.")
+                }
+                reply(command, value: ["status": "settingsOpened"])
             default: throw ProviderError("Unknown capture operation.")
             }
-        } catch { reply(command, error: (error as? ProviderError)?.message ?? "Could not inspect Mac windows.") }
+        } catch {
+            if command.method == "catalog", screenCapturePermissionDenied(error) {
+                permissionRequired(command)
+            } else {
+                reply(command, error: (error as? ProviderError)?.message ?? "Could not inspect Mac windows.")
+            }
+        }
     }
+
+    private func permissionRequired(_ command: WindowCommand) {
+        sources.removeAll()
+        reply(command, value: ["sources": [], "state": "permissionRequired"])
+    }
+
+    private func requireUnlockedDesktop() throws {
+        guard !desktopLocked() else { throw ProviderError("Unlock your Mac before changing Screen Recording access.") }
+    }
+
+    private func startPermissionRequest() {
+        guard !requestingPermission else { return }
+        requestingPermission = true
+        // The system owns the prompt and may wait for the user. Keep capture
+        // control available so the headset can check access or open Settings.
+        Task {
+            await Task.detached { _ = CGRequestScreenCaptureAccess() }.value
+            requestingPermission = false
+        }
+    }
+
     private func reply(_ command: WindowCommand, value: [String: Any] = [:], error: String? = nil) {
         var result: [String: Any] = ["type": "reply", "id": command.id.uuidString, "value": value]
         if let error { result["error"] = error }
@@ -116,6 +154,9 @@ private final class WindowSourceHost {
     }
 }
 nonisolated private struct ProviderError: Error { let message: String; init(_ message: String) { self.message = message } }
+nonisolated func screenCapturePermissionDenied(_ error: Error) -> Bool {
+    (error as? SCStreamError)?.code == .userDeclined || !CGPreflightScreenCaptureAccess()
+}
 nonisolated func desktopLocked() -> Bool {
     let session = CGSessionCopyCurrentDictionary() as? [String: Any]
     return session?["CGSSessionScreenIsLocked"] as? Bool == true || session?[kCGSessionOnConsoleKey as String] as? Bool != true

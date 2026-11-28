@@ -49,7 +49,6 @@ async function startCompanion(t: TestContext, codexHome: string, name: string) {
         SLOPZOOKA_PORTLESS: "0",
         PORTLESS_STATE_DIR: path.join(home, "portless"),
         SLOPZOOKA_BONJOUR_NAME: "Slz routing fixture " + port,
-        SLOPZOOKA_WINDOW_PREVIEWS: "1",
         CODEX_HOME: codexHome,
         SHELL: "/bin/sh",
         SLOPZOOKA_CODEX_COMMAND:

@@ -37,7 +37,6 @@ for (const direct of [false, true])
           context: logContext,
         })("window-previews"),
         binary,
-        true,
       );
       const upgrade: import("../src/companion-transport.js").Upgrade = (
         req,
@@ -109,6 +108,21 @@ for (const direct of [false, true])
           JSON.stringify({ state: "permissionRequired", gone: true }),
         );
         await assert.rejects(provider.resolve(source.id), /Screen Recording/);
+        assert.equal(await provider.permission(false), "requested");
+        assert.equal(await provider.permission(true), "settingsOpened");
+        await writeFile(
+          statePath,
+          JSON.stringify({
+            state: "permissionRequired",
+            gone: true,
+            settingsUnavailable: true,
+          }),
+        );
+        await assert.rejects(provider.permission(true), /open System Settings/);
+        assert.equal((await provider.catalog()).state, "permissionRequired");
+        await writeFile(statePath, "{}");
+        assert.equal(await provider.permission(false), "granted");
+        assert.equal((await provider.catalog()).state, "ready");
         await writeFile(
           statePath,
           JSON.stringify({ state: "locked", gone: true }),

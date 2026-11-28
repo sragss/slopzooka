@@ -82,6 +82,7 @@ struct CompanionPanel: View {
                     Divider()
                     Button("Report a Bug…") { model.reportBug() }.disabled(model.openingDashboard)
                     Button("View Logs…") { model.showLogs() }
+                    Button("Screen Recording Settings…") { model.openScreenRecordingSettings() }
                     Button("Login Settings…") { SMAppService.openSystemSettingsLoginItems() }
                 } label: {
                     Label("Settings", systemImage: "gearshape")

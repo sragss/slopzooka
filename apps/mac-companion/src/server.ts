@@ -631,20 +631,13 @@ app.post("/api/workspaces/prune-missing", async (_req, res) => {
 });
 
 app.get("/api/frontends", async (req, res) => {
-  const catalog = await frontendService.getCatalog();
-  const windows = windowPreviews.enabled
-    ? await windowPreviews.catalog()
-    : undefined;
+  const [catalog, windows] = await Promise.all([
+    frontendService.getCatalog(),
+    windowPreviews.catalog(),
+  ]);
   res.json({
     ...catalog,
-    ...(windows
-      ? {
-          windows: {
-            ...windows,
-            presentation: windowPresentation(windows),
-          },
-        }
-      : {}),
+    windows: { ...windows, presentation: windowPresentation(windows) },
     frontends: catalog.frontends.map((frontend) => ({
       ...frontend,
       presentation: webPresentation(req, frontend),
@@ -662,8 +655,8 @@ app.post("/api/window-previews/open", async (req, res) => {
 });
 app.post("/api/window-previews/permission", async (req, res) => {
   try {
-    await windowPreviews.permission(req.body?.settings === true);
-    res.json({ ok: true });
+    const status = await windowPreviews.permission(req.body?.settings === true);
+    res.json({ ok: true, status });
   } catch (error) {
     sendWorkspaceError(res, error, "Could not open Mac permissions");
   }

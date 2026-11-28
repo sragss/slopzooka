@@ -155,6 +155,10 @@ struct NativeWindowCatalog: Equatable, Decodable {
     let state: String
     let presentation: PresentationAvailability
 }
+struct WindowPermissionReply: Decodable {
+    enum Status: String, Decodable { case granted, requested, settingsOpened }
+    let status: Status?
+}
 struct OpenWindowPreviewResponse: Decodable { let source: NativeWindowSource }
 struct NativeWindowPayload {
     let source: NativeWindowSource

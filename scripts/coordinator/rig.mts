@@ -35,7 +35,6 @@ if (action === "start") {
         SLOPZOOKA_HOST: "0.0.0.0",
         SLOPZOOKA_PORTLESS: "0",
         SLOPZOOKA_DIRECT: "1",
-        SLOPZOOKA_WINDOW_PREVIEWS: "1",
         SLOPZOOKA_BONJOUR_NAME: rig.name ?? "Slz Coordinator Test",
         SLOPZOOKA_COORDINATOR_CONFIG: rig.config,
       },

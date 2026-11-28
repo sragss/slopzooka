@@ -223,7 +223,7 @@ nonisolated final class WindowCaptureViewer: NSObject, SCStreamOutput, SCStreamD
     private func fail(_ stage: String, _ error: Error) {
         let native = error as NSError
         failureStage = stage; errorDomain = String(native.domain.prefix(128)); errorCode = String(native.code)
-        stop(state: .failed)
+        stop(state: screenCapturePermissionDenied(error) ? .permissionRequired : .failed)
     }
     private func stop(state: VideoHeader.State? = nil) {
         guard !stopped else { return }

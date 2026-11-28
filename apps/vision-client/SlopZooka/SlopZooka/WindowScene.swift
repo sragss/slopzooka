@@ -205,13 +205,21 @@ final class WindowApplicationDelegate: NSObject, UIApplicationDelegate {
 struct WindowRecoveryView: View {
     let id: String?
     @EnvironmentObject private var windows: WindowGateway
+    @EnvironmentObject private var client: CompanionClient
     var body: some View {
         ContentUnavailableView {
             Label("Reconnect Window", systemImage: "network")
         } description: {
             Text(id.map { windows.message(for: $0) } ?? "Open a terminal or frontend from the launcher.")
         } actions: {
-            Button("Retry") { windows.reload(id: id) }
+            if let id, let reference = windows.reference(for: id),
+               reference.window.kind == .preview, reference.window.targetID.hasPrefix("window:"),
+               client.frontends(for: reference.hostID).windows?.state == "permissionRequired" {
+                ScreenRecordingSetup(hostID: reference.hostID) { windows.reload(id: id) }
+                    .frame(maxWidth: 500)
+            } else {
+                Button("Retry") { windows.reload(id: id) }
+            }
             Button("Open Launcher") { windows.openLauncher() }
             if let id, windows.reference(for: id) != nil { Button("Close Window") { windows.close(id: id) } }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -185,8 +185,7 @@ local snapshot access, and retention.
 
 ## Mac window previews (experimental)
 
-A companion launched with `SLOPZOOKA_WINDOW_PREVIEWS=1` adds **Mac windows** to
-its launcher frontend list. Select a window to share its full content, including
+Open **Frontends → Mac windows** in the launcher. Native window previews are available by default; macOS requires Screen Recording access before listing or sharing windows. Select a window to share its full content, including
 any Simulator toolbar. The Mac supplies the aspect ratio, so an iPhone Simulator
 can open as a tall preview. The native video surface uses continuous rounded corners, consistent with web previews.
 Reload and the actions menu sit above the content,
@@ -200,12 +199,13 @@ Native previews use the selected Local Network or Direct to Mac route. Local
 Network capture requires macOS 14+; Direct requires macOS 15+ and prior LAN pairing.
 Two simultaneous native streams, app restart and return to LAN have passed a
 physical-device check. Direct remains experimental; travel, sleep/wake and capacity
-are not yet qualified. Native capture reports Screen
-Recording permission and offers **Allow Screen Recording on Mac** and **Open Mac
-Privacy Settings**. Complete the system prompt on your Mac. The signed provider's
-permission identity still needs final device qualification; development or ad-hoc
-builds may need permission again after rebuilding. Screen capture itself does not
-require Accessibility. Computer-use control has its own permission requirements.
+are not yet qualified.
+
+1. In **Mac windows**, choose **Request Access**, then respond to the system prompt on your unlocked Mac.
+2. If there is no prompt or you previously denied it, choose **Open Mac Settings**. You can also open **Screen Recording Settings…** from the SlopZooka menu on your Mac. In **System Settings → Privacy & Security → Screen & System Audio Recording**, enable the app shown in the prompt. For a packaged build, use **+** to add your running copy of SlopZooka if it is missing.
+3. If macOS asks you to quit and reopen SlopZooka, do so on the Mac. Terminal sessions keep running. Choose **Check Again** on the headset to verify access and refresh the window list. If an existing preview loses permission, its own window offers the same controls.
+
+Screen capture requires Screen Recording permission. Computer-use control has its own permission requirements. Development and ad-hoc builds may need permission again after rebuilding.
 
 These previews carry video. Interact through the Mac app or an agent's existing
 Mac computer-use tools. A locked Mac, closed source, revoked permission, or stalled
@@ -214,7 +214,7 @@ three bounded reconnect attempts; Reload remains available. After the capture
 provider restarts, select the current window again: SlopZooka will not silently
 substitute another window with a similar title. Locked-desktop
 fallbacks, attention-based quality changes, and automatic app launching are later
-steps. The feature stays off by default during this experimental rollout.
+steps.
 
 ## Experimental voice coordinator
 
