@@ -37,10 +37,9 @@ type Pending = {
   timer: NodeJS.Timeout;
 };
 
-/** Optional native capture provider. Shared companion routes own authentication;
+/** Native capture provider. Shared companion routes own authentication;
  * this adapter owns its child and fixed private byte bridge, never window intent. */
 export class WindowPreviews {
-  readonly enabled: boolean;
   private child?: ChildProcessWithoutNullStreams;
   private port?: number;
   private buffer = Buffer.alloc(0);
@@ -54,15 +53,12 @@ export class WindowPreviews {
     private readonly binary = fileURLToPath(
       new URL("../native/window-host", import.meta.url),
     ),
-    enabled = process.env.SLOPZOOKA_WINDOW_PREVIEWS === "1",
-  ) {
-    this.enabled = enabled;
-  }
+  ) {}
 
   private start(): Promise<void> {
-    if (this.stopped || !this.enabled)
+    if (this.stopped)
       return Promise.reject(
-        new ServiceError("Mac window previews are not enabled.", 503),
+        new ServiceError("Mac window sharing is shutting down.", 503),
       );
     if (this.startTask) return this.startTask;
     // The provider outlives the catalog request that first starts it.
@@ -234,8 +230,23 @@ export class WindowPreviews {
       );
     return source;
   }
-  async permission(settings: boolean): Promise<void> {
-    await this.command(settings ? "settings" : "permission");
+  async permission(settings: boolean) {
+    const result = (await this.command(
+      settings ? "settings" : "permission",
+    )) as {
+      status?: unknown;
+    } | null;
+    const status = result?.status;
+    if (
+      settings
+        ? status === "settingsOpened"
+        : status === "granted" || status === "requested"
+    )
+      return status;
+    throw new ServiceError(
+      "The Mac could not confirm the permission action. Try again or open System Settings on the Mac.",
+      503,
+    );
   }
 
   async upgrade(

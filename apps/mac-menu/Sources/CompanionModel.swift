@@ -50,6 +50,15 @@ final class CompanionModel: ObservableObject {
         }
     }
 
+    func openScreenRecordingSettings() {
+        let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
+        guard !NSWorkspace.shared.open(settings) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Open Screen Recording Settings"
+        alert.informativeText = "On this Mac, go to System Settings → Privacy & Security → Screen & System Audio Recording."
+        alert.runModal()
+    }
+
     func start() {
         guard child == nil, !quitting else { return }
         log.info("companion.start.requested")

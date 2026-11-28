@@ -37,9 +37,11 @@ export class CodexRPC {
         clearTimeout(timer);
         resolve();
       });
-      this.socket.once("error", () => {
+      this.socket.once("error", (cause) => {
         clearTimeout(timer);
-        reject(new ServiceError("Codex connection unavailable", 503));
+        const error = new ServiceError("Codex connection unavailable", 503);
+        error.cause = cause;
+        reject(error);
       });
     });
     this.socket.on("error", () => {});

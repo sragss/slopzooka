@@ -47,12 +47,17 @@ struct FrontendListView: View {
             if workspaceId == nil, let native = catalog.windows {
                 Divider()
                 Label("Mac windows", systemImage: "macwindow").font(.headline)
-                if !native.presentation.available {
+                if native.state == "permissionRequired", let hostID {
+                    ScreenRecordingSetup(hostID: hostID)
+                        .id(hostID)
+                } else if !native.presentation.available {
                     Text(native.presentation.message ?? "Window sharing unavailable.").font(.caption).foregroundStyle(.orange)
-                    if native.state == "permissionRequired" {
-                        Button("Allow Screen Recording on Mac") { permission(settings: false) }
-                        Button("Open Mac Privacy Settings") { permission(settings: true) }
-                    }
+                    Button("Check Mac Again") {
+                        if let hostID { Task { await client.refreshFrontends(hostID: hostID, force: true) } }
+                    }.disabled(hostID == nil)
+                } else if native.sources.isEmpty {
+                    Text("No Mac windows to share. Open a window on your Mac.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 ForEach(native.sources) { source in
                     Button {
@@ -133,13 +138,6 @@ struct FrontendListView: View {
         }
     }
 
-    private func permission(settings: Bool) {
-        guard let hostID else { return }
-        Task {
-            do { try await client.windowPermission(hostID: hostID, settings: settings) }
-            catch { self.error = error.localizedDescription }
-        }
-    }
     private func remove(_ frontend: FrontendSummary) async {
         guard let hostID else { return }
         error = nil
@@ -157,6 +155,87 @@ struct FrontendListView: View {
             try windows.openPreview(frontend, hostID: hostID, sessionID: sessionID)
             onOpen?()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Both the catalog and interrupted preview windows use the same permission flow.
+struct ScreenRecordingSetup: View {
+    let hostID: String
+    var onReady: () -> Void = {}
+
+    @EnvironmentObject private var client: CompanionClient
+    @State private var action: Action?
+    @State private var feedback: String?
+    @State private var failure = false
+
+    private enum Action { case request, settings, check }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Screen Recording required").font(.headline)
+            Text("On your Mac, allow the app shown in the prompt. If no prompt appears, open System Settings → Privacy & Security → Screen & System Audio Recording. Enable SlopZooka, or use + to add the copy you’re running.")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("If macOS asks you to quit and reopen SlopZooka, do that on the Mac. Your terminals keep running. Then choose Check Again.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let feedback {
+                Text(feedback).font(.caption).foregroundStyle(failure ? Color.orange : .secondary)
+            }
+            if action != nil { ProgressView("Contacting your Mac…").font(.caption) }
+            ViewThatFits(in: .horizontal) {
+                HStack { buttons }
+                VStack(alignment: .leading) { buttons }
+            }
+            .disabled(action != nil || !client.pairedHostIDs.contains(hostID))
+        }
+        .padding(16)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .task(id: action) {
+            if let action { await perform(action) }
+        }
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        Button("Request Access") { action = .request }
+        Button("Open Mac Settings") { action = .settings }
+        Button("Check Again") { action = .check }
+    }
+
+    private func perform(_ action: Action) async {
+        feedback = nil
+        failure = false
+        defer { self.action = nil }
+        do {
+            switch action {
+            case .request:
+                let reply = try await client.windowPermission(hostID: hostID, settings: false)
+                if reply.status == .granted { await check() }
+                else { feedback = "Check your Mac for the system prompt. If it doesn’t appear, use Open Mac Settings." }
+            case .settings:
+                _ = try await client.windowPermission(hostID: hostID, settings: true)
+                feedback = "Enable Screen Recording on your Mac, then choose Check Again."
+            case .check:
+                await check()
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            failure = true
+            feedback = error.localizedDescription
+        }
+    }
+
+    private func check() async {
+        await client.refreshFrontends(hostID: hostID, force: true)
+        guard !Task.isCancelled else { return }
+        let catalog = client.frontends(for: hostID)
+        switch catalog.windows?.state {
+        case "ready": onReady()
+        case "permissionRequired":
+            feedback = "macOS still reports Screen Recording is off. If it’s already enabled in Settings, quit and reopen SlopZooka on your Mac and check again."
+        default:
+            feedback = catalog.windows?.presentation.message ?? catalog.warning ?? "Couldn’t verify Screen Recording. Reconnect to your Mac and try again."
+        }
+        failure = catalog.windows?.state != "ready"
     }
 }
 

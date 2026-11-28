@@ -162,6 +162,11 @@ matching by title. Closing the last viewer releases that viewer's capture resour
 The current implementation has one capture/encoder per viewer, capped at eight;
 hardware capacity at that limit is not qualified.
 
+The default frontend catalog probes Screen Recording without requesting access.
+The permission command runs only on explicit user action and leaves the provider
+responsive while macOS handles the prompt. A request or Settings acknowledgment
+does not grant capture. The next catalog reads actual capture availability.
+
 Control replies use the existing HTTP authentication. One fixed HTTP upgrade
 forwards opaque binary media between the accepted route and native provider, using
 Node stream backpressure; it is not an arbitrary-port proxy or JSON video path.

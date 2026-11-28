@@ -108,7 +108,7 @@ await writeFixture();
 let child, fixture, token, hostID, iosStateFile, stopped = false;
 const env = { ...process.env, SLOPZOOKA_HOME:home, SLOPZOOKA_PORT:String(port), SLOPZOOKA_HOST:smoke ? '127.0.0.1' : '0.0.0.0',
   SLOPZOOKA_PORTLESS:'0', PORTLESS_STATE_DIR:path.join(home,'portless'), SLOPZOOKA_DESKTOP:'1',
-  SLOPZOOKA_BONJOUR_NAME:'Slz Preview Test', SLOPZOOKA_DIRECT:smoke ? '0' : '1', SLOPZOOKA_WINDOW_PREVIEWS:smoke ? '0' : '1',
+  SLOPZOOKA_BONJOUR_NAME:'Slz Preview Test', SLOPZOOKA_DIRECT:smoke ? '0' : '1',
   SHELL:'/bin/sh', SLOPZOOKA_CODEX_COMMAND:`/usr/bin/python3 -u ${run}/terminal.py`, NODE_OPTIONS:`--require=${path.join(run,'pairing-tap.cjs')}` };
 const readPrivateStatus = async () => JSON.parse(await fs.readFile(privateStatus, 'utf8'));
 async function api(route, method = 'GET', body) {
@@ -240,7 +240,7 @@ try {
       const listed=await callMCP('preview_list');
       if(listed.isError)throw new Error('Packaged MCP catalog failed');
       const unavailable=await callMCP('preview_open',{source_id:'window:smoke-unavailable'});
-      if(!unavailable.isError)throw new Error('Disabled capture accepted open');
+      if(!unavailable.isError)throw new Error('Unavailable source accepted open');
       await journal('mcp.smoke.passed',{tools:tools.join(',')});
     }
     await journal('smoke.passed');

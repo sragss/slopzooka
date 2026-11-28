@@ -746,9 +746,8 @@ final class CompanionClient: NSObject, ObservableObject {
         guard let transport = route.transport else { throw URLError(.notConnectedToInternet) }
         return NativeWindowPayload(source: result.source, route: transport)
     }
-    func windowPermission(hostID: String, settings: Bool) async throws {
-        let _: APIAcknowledgement = try await request(hostID: hostID, path: "/api/window-previews/permission", method: "POST", body: Self.json(["settings": settings]))
-        await refreshFrontends(hostID: hostID, force: true)
+    func windowPermission(hostID: String, settings: Bool) async throws -> WindowPermissionReply {
+        try await request(hostID: hostID, path: "/api/window-previews/permission", method: "POST", body: Self.json(["settings": settings]))
     }
     func addFrontend(hostID: String, url: String) async throws {
         let _: OpenFrontendResponse = try await request(hostID: hostID, path: "/api/frontends", method: "POST",

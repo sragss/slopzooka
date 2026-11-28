@@ -194,6 +194,7 @@ export class CodexWorkers {
       w.state.question = undefined;
       w.rpc?.close();
     });
+    let rpc: CodexRPC;
     for (let i = 0; ; i++) {
       if (failed || w.stopped || i >= 100)
         throw new ServiceError("Codex startup unavailable", 503);
@@ -202,13 +203,28 @@ export class CodexWorkers {
           () => true,
           () => false,
         )
-      )
-        break;
+      ) {
+        const candidate = new CodexRPC(w.socket, (message) => {
+          if (w.rpc === candidate) this.receive(w, message);
+        });
+        try {
+          await candidate.ready;
+          if (failed || w.stopped)
+            throw new ServiceError("Codex startup unavailable", 503);
+          rpc = candidate;
+          break;
+        } catch (error) {
+          candidate.close();
+          // bind() can publish the socket before listen(). No RPC has been sent.
+          const code =
+            error instanceof Error
+              ? (error.cause as NodeJS.ErrnoException | undefined)?.code
+              : undefined;
+          if (code !== "ECONNREFUSED" && code !== "ENOENT") throw error;
+        }
+      }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    const rpc = new CodexRPC(w.socket, (message) => {
-      if (w.rpc === rpc) this.receive(w, message);
-    });
     w.rpc = rpc;
     await rpc.initialize();
     const start = await rpc.call<{ thread: NativeThread; model?: string }>(

@@ -221,9 +221,9 @@ covers installation, scenario controls, and model checks.
 ### Native window preview development
 
 The experimental capture provider is built by `pnpm dev:companion` and Mac app
-packaging. Enable it with `SLOPZOOKA_WINDOW_PREVIEWS=1` on an isolated companion
-home/port. Do not run a second companion against your live home. A development
-shell's Screen Recording grant does not establish the final signed app's grant.
+packaging. The frontend catalog starts it on demand. Use an isolated companion
+home/port for development. A development shell's Screen Recording grant does
+not establish the final signed app's grant.
 
 `pnpm test:vision-state` includes bounded media protocol and real loopback receiver
 checks. `pnpm test:native-video` additionally exercises hardware H.264 encoding and
@@ -233,6 +233,14 @@ permission prompts, or install anything on a headset. See the
 [native preview plan](.plans/2026-11-10-native-preview-implementation.md) for the
 separate signed-app/device gate. Packaging and simulator builds alone cannot
 establish capture permission attribution, perceived latency, or scene sizing.
+
+On a clean macOS test account, install the signed app and use a paired headset.
+Verify that opening Frontends does not prompt, then choose **Request Access** and
+deny it. Verify **Open Mac Settings**, grant access, and quit and reopen the app
+if macOS asks. **Check Again** should show available windows and a selected
+window should stream. Revoke access while streaming and repeat setup from the
+affected preview. Repeat after an in-place signed update and check the Mac menu
+shortcut, the locked Mac message, and the Local Network and Direct routes.
 
 ### Coordinator development
 

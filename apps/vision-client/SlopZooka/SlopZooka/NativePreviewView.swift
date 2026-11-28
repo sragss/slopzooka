@@ -7,6 +7,7 @@ struct NativePreviewView: View {
     let payload: NativeWindowPayload
     let revision: Int
     @EnvironmentObject private var windows: WindowGateway
+    @EnvironmentObject private var client: CompanionClient
     @Environment(\.scenePhase) private var phase
     @StateObject private var model = NativePreviewModel()
 
@@ -14,7 +15,11 @@ struct NativePreviewView: View {
         ZStack {
             NativeVideoSurface(layer: model.layer)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let message = model.message {
+            if let hostID = windows.reference(for: id)?.hostID, model.message != nil,
+               model.captureState == .permissionRequired || client.frontends(for: hostID).windows?.state == "permissionRequired" {
+                ScreenRecordingSetup(hostID: hostID) { windows.reload(id: id) }
+                    .frame(maxWidth: 500).padding()
+            } else if let message = model.message {
                 ContentUnavailableView("Mac Window", systemImage: "macwindow", description: Text(message))
             }
         }
@@ -52,7 +57,7 @@ private final class NativePreviewModel: ObservableObject {
     private var receiveWindow: VideoReceiveWindow?
     private var samples = WindowVideoSamples()
     private var formatID: UInt64 = 0
-    private var captureState: VideoHeader.State?
+    private(set) var captureState: VideoHeader.State?
     private var retry: Task<Void, Never>?
     private var attempts = 0
     private var liveSince: TimeInterval?

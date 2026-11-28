@@ -33,6 +33,7 @@ test(
           HOME: process.env.HOME!,
           PATH: process.env.PATH!,
           SHELL: "/bin/sh",
+          SLZ_FIXTURE_SOCKET_DELAY: "1",
           TERM_PROGRAM: "iTerm.app",
           ITERM_SESSION_ID: "unrelated-parent",
           TERM_SESSION_ID: "unrelated-parent",

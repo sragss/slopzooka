@@ -34,6 +34,10 @@ struct CompanionClientChecks {
                 return try json(["error": "Pair again"], for: request, status: 401)
             case "/api/pair/display":
                 return try json(["ok": true], for: request)
+            case "/api/window-previews/permission":
+                let body = try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Bool]
+                guard let settings = body?["settings"] else { preconditionFailure("Missing permission action") }
+                return try json(["ok": true, "status": settings ? "settingsOpened" : "requested"], for: request)
             default:
                 preconditionFailure("Unexpected request")
             }
@@ -66,6 +70,10 @@ struct CompanionClientChecks {
         precondition(repositories.repos.map(\.id) == ["test/fixture", "test/other"],
             "The native client only requires displayed fields and preserves the Mac's catalog order")
         precondition(requests.last!.url!.query == "limit=30")
+        let permission = try await api.windowPermission(hostID: "fixture", settings: false)
+        precondition(permission.status == .requested, "Requesting access must not imply Screen Recording is granted")
+        let settings = try await api.windowPermission(hostID: "fixture", settings: true)
+        precondition(settings.status == .settingsOpened)
         do {
             _ = try await api.createRepository(hostID: "fixture", owner: "test", name: "new", isPrivate: true, profile: nil)
             preconditionFailure("Expected service failure")
