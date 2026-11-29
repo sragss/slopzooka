@@ -69,7 +69,7 @@ struct TerminalNameHeader: View {
 }
 
 // Follow the leading separator when highlighting the voice rename button.
-private struct HeaderSegment: Shape {
+nonisolated private struct HeaderSegment: Shape {
     let leadingDivider: Bool
     static let dividerWidth: CGFloat = 20
     static func halfSlant(height: CGFloat) -> CGFloat { min(dividerWidth / 2, height / 8) }
@@ -87,7 +87,7 @@ private struct HeaderSegment: Shape {
     }
 }
 
-private struct HeaderSlash: Shape {
+nonisolated private struct HeaderSlash: Shape {
     func path(in rect: CGRect) -> Path {
         let slant = HeaderSegment.halfSlant(height: rect.height)
         return Path { path in

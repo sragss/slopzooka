@@ -36,7 +36,7 @@ nonisolated final class VideoSocket: @unchecked Sendable {
         self.connection = connection; self.request = request; self.consume = consume; self.ended = ended
     }
     func start() {
-        queue.async {
+        queue.async { [self] in
             self.connection.stateUpdateHandler = { [weak self] state in
                 guard let self else { return }
                 if case .ready = state {
@@ -91,7 +91,7 @@ nonisolated final class VideoSocket: @unchecked Sendable {
                 let packets = batch
                 self.consume(packets, self.lastActivity + 1.5) { [weak self] accepted in
                     guard let self else { return }
-                    self.queue.async {
+                    self.queue.async { [self] in
                         guard !self.stopped else { return }
                         guard accepted else { self.finish(.renderer); return }
                         // A suspended renderer cannot keep an old connection alive by

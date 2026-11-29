@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-Use macOS, Node.js 22+, pnpm 10.28.0 (pinned in `package.json`), and Xcode 26.3 (Swift 6.2) with the visionOS SDK. Native checks require Xcode command-line tools; HTTPS fixtures require `openssl`. Install the project tools you intend to run, and authenticate GitHub CLI with `gh auth login` for repository browsing, or set `GITHUB_TOKEN` / `GH_TOKEN`.
+Use macOS, Node.js 22+, pnpm 10.28.0 (pinned in `package.json`), and Xcode with the visionOS SDK. CI uses Xcode 26.3 (Swift 6.2), and local development also supports Xcode 27.2 (Swift 6.4). Native checks require Xcode command-line tools. HTTPS fixtures require `openssl`. Install the project tools you intend to run, and authenticate GitHub CLI with `gh auth login` for repository browsing, or set `GITHUB_TOKEN` / `GH_TOKEN`.
 
 ```sh
 pnpm install
