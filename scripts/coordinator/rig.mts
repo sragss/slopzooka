@@ -86,7 +86,7 @@ if (action === "start") {
     throw new Error("Unexpected host identity");
   const code = (
     await fs.readFile(path.join(run, "console.log"), "utf8")
-  ).matchAll(/pairing code: (\d{6})/g);
+  ).matchAll(/pairing code: (\d{4})\b/g);
   console.log(
     JSON.stringify({
       hostId: health.hostId,

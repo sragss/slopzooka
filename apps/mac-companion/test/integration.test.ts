@@ -182,7 +182,7 @@ test(
     };
     try {
       const code = await until(
-        () => output.match(/pairing code: ([a-f0-9]+)/)?.[1],
+        () => output.match(/pairing code: ([0-9]{4})\b/)?.[1],
       );
       await until(async () => {
         try {

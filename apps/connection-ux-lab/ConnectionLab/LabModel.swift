@@ -181,7 +181,7 @@ enum CaptureState: String, CaseIterable, Identifiable {
 @MainActor
 @Observable
 final class LabModel {
-    static let validCode = "123456"
+    static let validCode = "1234"
     static let discoveryDenied = "Bonjour search failed: [\"NSNetServicesErrorCode\": -65570, \"NSNetServicesErrorDomain\": 10]"
     static let discoveryFailed = "Bonjour search failed: [\"NSNetServicesErrorCode\": -72000, \"NSNetServicesErrorDomain\": 10]"
     static let immersiveFailure = "Couldn’t open the immersive mode. Try again."
@@ -354,7 +354,7 @@ final class LabModel {
             preparePairing()
             switch scenario {
             case .pairingSubmitting: enterCode(Self.validCode)
-            case .pairingRejected: enterCode("000000"); advanceConnection()
+            case .pairingRejected: enterCode("0000"); advanceConnection()
             case .pairingLimited: pairingOutcome = .rateLimited; enterCode(Self.validCode); advanceConnection()
             case .pairingNetworkError: pairingOutcome = .networkError; enterCode(Self.validCode); advanceConnection()
             case .codeHidden: dismissCode(); codeDisplaySuppressed = true
@@ -535,8 +535,8 @@ final class LabModel {
 
     func enterCode(_ input: String) {
         guard phase == .codeEntry, let mac else { return }
-        pairingCode = String(input.filter { $0 >= "0" && $0 <= "9" }.prefix(6))
-        guard pairingCode.count == 6 else { return }
+        pairingCode = String(input.filter { $0 >= "0" && $0 <= "9" }.prefix(Self.validCode.count))
+        guard pairingCode.count == Self.validCode.count else { return }
         pairingError = nil
         phase = .submitting
         pending = .pair(mac: mac, code: pairingCode)

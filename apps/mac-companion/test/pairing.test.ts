@@ -114,7 +114,7 @@ test("a paired device dismisses its own code request and suppresses delayed requ
   );
 });
 
-test("six-digit codes expire; rate limiting is host-wide and existing credentials survive rotation", async (t) => {
+test("four-digit codes expire; rate limiting is host-wide and existing credentials survive rotation", async (t) => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "slz-pairing-"));
   t.after(() => fs.rm(home, { recursive: true, force: true }));
   let now = 1000;
@@ -124,7 +124,7 @@ test("six-digit codes expire; rate limiting is host-wide and existing credential
     () => now,
   );
   const original = pairing.code;
-  assert.match(original, /^[0-9]{6}$/);
+  assert.match(original, /^[0-9]{4}$/);
   const app = express();
   app.set("trust proxy", true);
   app.use(express.json());
@@ -170,7 +170,8 @@ test("six-digit codes expire; rate limiting is host-wide and existing credential
     "successful pairing hides the Mac display",
   );
   const { token } = (await response.json()) as { token: string };
-  for (let i = 0; i < 9; i++)
+  assert.equal((await pair(original + "00")).status, 401);
+  for (let i = 0; i < 8; i++)
     assert.equal((await pair("invalid", `10.0.0.${i + 2}`)).status, 401);
   const limited = await pair(original, "10.0.1.1");
   assert.equal(limited.status, 429);
@@ -184,7 +185,7 @@ test("six-digit codes expire; rate limiting is host-wide and existing credential
   assert.equal(pairing.displayUntil, 0, "paired clients do not display a code");
   now += 5 * 60_000;
   assert.notEqual(pairing.code, original);
-  assert.match(pairing.code, /^[0-9]{6}$/);
+  assert.match(pairing.code, /^[0-9]{4}$/);
   assert.equal((await pair(original)).status, 401);
   assert.equal((await pair(pairing.code)).status, 200);
   assert.equal(

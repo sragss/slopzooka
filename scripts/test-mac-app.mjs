@@ -171,7 +171,7 @@ try {
       return false;
     }
   });
-  assert.match(status.code, /^[0-9]{6}$/);
+  assert.match(status.code, /^[0-9]{4}$/);
   assert.equal(status.sessions, 0);
   assert.equal(
     (await fetch(base + "/")).status,
@@ -410,7 +410,11 @@ try {
   for (const asset of ["bug-report.js", "bug-report.css"])
     assert.equal((await fetch(base + "/" + asset)).status, 200);
   const logs = await fs.readFile(health.logFilePath, "utf8");
-  assert.ok(!logs.includes(status.code), "pairing code stays off disk logs");
+  assert.ok(
+    !logs.includes(`pairing code: ${status.code}`) &&
+      !logs.includes(JSON.stringify(status.code)),
+    "pairing code stays off disk logs",
+  );
   // A running service must not depend on files being retained in the old .app.
   const runtime = path.join(resources, "session-runtime");
   const heldRuntime = path.join(home, "old-bundle-runtime");

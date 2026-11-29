@@ -106,7 +106,7 @@ struct LauncherStateChecks {
         state.client.host = "fixture.invalid:17777"
         let pairingBase = URL(string: "http://fixture.invalid:17777")!
         try! state.client.accept(fixtureHealth("fixture", endpoint: pairingBase), endpoint: pairingBase, authenticated: false)
-        state.client.pairingCode = "123456"
+        state.client.pairingCode = "1234"
         let pairing = Task { await state.client.pair() }
         while Fixture.pendingPair == nil { await Task.yield() }
         await state.client.pair()
@@ -173,13 +173,13 @@ struct LauncherStateChecks {
             candidateHosts: ["mac.local:7777", "mac.local:17777"]))
         precondition(cancellationClient.needsPairing && cancellationClient.normalizedHost == "mac.local:17777")
         Fixture.pendingPair = nil
-        cancellationClient.pairingCode = "123456"
+        cancellationClient.pairingCode = "1234"
         let cancelledPair = Task { await cancellationClient.pair() }
         while Fixture.pendingPair == nil { await Task.yield() }
         await cancellationClient.cancelConnection()
         let oldPairReply = Fixture.pendingPair
         Fixture.pendingPair = nil
-        cancellationClient.pairingCode = "654321"
+        cancellationClient.pairingCode = "6543"
         let replacementPair = Task { await cancellationClient.pair() }
         while Fixture.pendingPair == nil { await Task.yield() }
         oldPairReply?.resume()
@@ -216,15 +216,15 @@ struct LauncherStateChecks {
         let client = Fixture.api
         Fixture.healthReply = { base in health(base: base) }
         await client.select("mac.local:7777")
-        client.pairingCode = "123456"
+        client.pairingCode = "1234"
         Fixture.pendingPair = nil
         let oldPair = Task { await client.pair() }
         while Fixture.pendingPair == nil { await Task.yield() }
         await client.select("mac.local:17777")
-        client.pairingCode = "654321"
+        client.pairingCode = "6543"
         Fixture.pendingPair!.resume()
         await oldPair.value
-        precondition(client.pairingError == nil && client.pairingCode == "654321")
+        precondition(client.pairingError == nil && client.pairingCode == "6543")
         precondition((try? client.endpoint(for: client.current!.id).port) == 17777 && !client.isPairing)
         let accepted = client.current
         do {
