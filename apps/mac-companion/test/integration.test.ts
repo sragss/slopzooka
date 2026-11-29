@@ -413,6 +413,7 @@ test(
         },
       );
       await abandoned.body?.cancel();
+      assert.equal(abandoned.status, 201);
       const launches = await Promise.all([create(), create()]);
       assert.deepEqual(
         launches.map((r) => r.status),

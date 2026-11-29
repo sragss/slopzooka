@@ -25,7 +25,7 @@ const absent = (error: unknown) =>
   );
 type ViewerHello = Omit<Extract<ServerMessage, { type: "hello" }>, "sessions">;
 
-/** One local terminal-service client. No cached session registry or automatic mutation retries. */
+/** One local terminal-service client. The service owns launch deduplication. */
 export class SessionServiceClient {
   private serviceLogPath?: string;
   private constructor(
@@ -68,7 +68,9 @@ export class SessionServiceClient {
     return this.serviceLogPath ?? path.join(this.home, "session-service.log");
   }
   async info(): Promise<ServiceInfo> {
-    const info = await this.request<ServiceInfo>("/info");
+    const info = await this.retryBrokenPipe(() =>
+      this.request<ServiceInfo>("/info"),
+    );
     this.serviceLogPath =
       info.logFilePath ?? path.join(this.home, "session-service.log");
     if (info.version !== SESSION_SERVICE_VERSION)
@@ -171,9 +173,21 @@ export class SessionServiceClient {
         "Resume needs an updated session service. Use the Mac menu to restart the session service when you are ready to end its existing terminals.",
         503,
       );
-    return this.request<
-      import("../../../packages/protocol/src/index.js").SessionSummary
-    >("/sessions", "POST", launch);
+    // A broken pipe can leave launch delivery uncertain. The service deduplicates
+    // the exact same launch ID if the first request reached it.
+    return this.retryBrokenPipe(() =>
+      this.request<
+        import("../../../packages/protocol/src/index.js").SessionSummary
+      >("/sessions", "POST", launch),
+    );
+  }
+  private async retryBrokenPipe<T>(request: () => Promise<T>): Promise<T> {
+    try {
+      return await request();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EPIPE") throw error;
+      return request();
+    }
   }
   async flushLogs(): Promise<boolean> {
     const info = await this.info();

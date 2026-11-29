@@ -422,11 +422,12 @@ test(
         "untrusted proxy certificates fall back instead of bypassing TLS verification",
       );
       await fs.writeFile(path.join(home, "ca.pem"), ca);
-      assert.equal(
-        (await fetch(base + "/dashboard", { redirect: "manual" })).headers.get(
-          "location",
-        ),
-        origin + "/",
+      await until(
+        async () =>
+          (
+            await fetch(base + "/dashboard", { redirect: "manual" })
+          ).headers.get("location") ===
+          origin + "/",
       );
       const h2 = http2.connect(`https://127.0.0.1:${port}`, {
         ca,
