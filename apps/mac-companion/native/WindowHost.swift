@@ -179,7 +179,7 @@ nonisolated private final class WindowMediaServer: @unchecked Sendable {
     }
     func start() async throws -> UInt16 {
         try await withCheckedThrowingContinuation { continuation in
-            queue.async {
+            queue.async { [self] in
                 self.listener.stateUpdateHandler = { state in
                     guard !self.replied else { return }
                     switch state {
