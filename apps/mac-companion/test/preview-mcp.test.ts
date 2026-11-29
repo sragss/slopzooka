@@ -38,6 +38,7 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
   let state = "ready";
   let headset: "active" | "background" | "offline" = "active";
   const respondingClients = new Set([clientId]);
+  let disconnectOnProbe: string | undefined;
   let polling = false;
   let poll: NodeJS.Timeout | undefined;
   let beforePut: (() => Promise<void>) | undefined;
@@ -91,7 +92,15 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
           const layout = (await fetch(origin + "/api/window-layout", {
             headers,
           }).then((r) => r.json())) as { presentationProbe?: string };
-          if (layout.presentationProbe && headset !== "offline")
+          if (layout.presentationProbe && disconnectOnProbe === id) {
+            disconnectOnProbe = undefined;
+            respondingClients.delete(id);
+          }
+          if (
+            layout.presentationProbe &&
+            headset !== "offline" &&
+            respondingClients.has(id)
+          )
             await fetch(origin + "/api/window-layout/availability", {
               method: "POST",
               headers,
@@ -208,8 +217,10 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
     );
     const other = await start(otherFile);
     respondingClients.add(otherClient);
-    respondingClients.delete(clientId);
+    // Disconnect after reading the fresh probe while its poll is still in flight.
+    disconnectOnProbe = clientId;
     assert.equal((await call(first, "preview_list")).state, "not_available");
+    assert.equal(disconnectOnProbe, undefined);
     const otherCatalog = await call(other, "preview_list");
     assert.equal(otherCatalog.state, "ready");
     respondingClients.add(clientId);

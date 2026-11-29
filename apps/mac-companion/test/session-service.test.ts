@@ -117,10 +117,27 @@ test(
       id: "same-session",
       environment: environment(),
     };
+    const request = client.request.bind(client);
+    let launchAttempts = 0;
+    const transport = t.mock.method(
+      client,
+      "request",
+      async (...args: Parameters<typeof client.request>) => {
+        const reply = await request(...args);
+        if (args[0] === "/sessions" && ++launchAttempts === 1)
+          throw Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+        return reply;
+      },
+    );
     const sessions = await Promise.all([
       client.create(launch),
       peer.create(launch),
-    ]);
+    ]).finally(() => transport.mock.restore());
+    assert.equal(
+      launchAttempts,
+      2,
+      "replay the launch once after a lost reply",
+    );
     assert.deepEqual(sessions[0], sessions[1]);
     assert.equal((await client.info()).sessions.length, 1);
     await logContext.run({ actionId: "fixture-launch" }, () =>
