@@ -7,6 +7,8 @@ import Security
 /// Window intent and process lifetime stay with their domain owners.
 @MainActor
 final class CompanionClient: NSObject, ObservableObject {
+    static let pairingCodeLength = 4
+
     typealias Exchange = @MainActor (URLRequest) async throws -> (Data, URLResponse)
     private let exchangeOverride: Exchange?
     private let defaults: UserDefaults
@@ -531,7 +533,7 @@ final class CompanionClient: NSObject, ObservableObject {
     }
 
     func pair() async {
-        guard !isPairing, needsPairing, pairingCode.count == 6,
+        guard !isPairing, needsPairing, pairingCode.count == Self.pairingCodeLength,
             pairingCode.allSatisfy({ $0 >= "0" && $0 <= "9" }),
             let base = currentRoute?.endpoint else { return }
         let attempt = selection

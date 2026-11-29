@@ -119,8 +119,8 @@ struct LabModelChecks {
 
         lab.enterCode("a12９3")
         precondition(lab.pairingCode == "123" && !lab.isPairing)
-        lab.enterCode("000-0009")
-        precondition(lab.pairingCode == "000000" && lab.isPairing)
+        lab.enterCode("00-009")
+        precondition(lab.pairingCode == "0000" && lab.isPairing)
         lab.advanceConnection()
         precondition(lab.pairingError?.contains("Enter the pairing code shown on your Mac") == true)
         lab.enterCode(LabModel.validCode)

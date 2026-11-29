@@ -27,10 +27,7 @@ export class Pairing {
     if (this.now() >= this.codeExpires) {
       const previous = this.currentCode;
       do {
-        this.currentCode = crypto
-          .randomInt(1_000_000)
-          .toString()
-          .padStart(6, "0");
+        this.currentCode = crypto.randomInt(10_000).toString().padStart(4, "0");
       } while (this.currentCode === previous);
       this.codeExpires = this.now() + 5 * 60_000;
     }
@@ -183,7 +180,7 @@ export class Pairing {
       const now = this.now();
       if (now >= this.attempts.until)
         this.attempts = { count: 0, until: now + 60_000 };
-      // A host-wide budget prevents bypassing the six-digit code limit via new addresses.
+      // A host-wide budget limits guesses even when requests come from different addresses.
       if (++this.attempts.count > 10) {
         res.setHeader(
           "Retry-After",

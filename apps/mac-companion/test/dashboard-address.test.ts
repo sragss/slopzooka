@@ -385,7 +385,7 @@ test(
     let ws: WebSocket | undefined;
     try {
       const code = await until(
-        () => output.match(/pairing code: ([a-f0-9]+)/)?.[1],
+        () => output.match(/pairing code: ([0-9]{4})\b/)?.[1],
       );
       const base = `http://127.0.0.1:${backendPort}`;
       await until(async () => {

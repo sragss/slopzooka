@@ -394,18 +394,27 @@ struct CompanionClientChecks {
         await client.showConnectionCode()
         precondition(requests.last!.url!.host == first.host,
             "Displaying a pairing code must use the accepted Mac, even after a failed address change")
-        client.pairingCode = "123456"
+        for invalidCode in ["012", "012345", "01a3"] {
+            client.pairingCode = invalidCode
+            await client.pair()
+        }
+        precondition(!requests.contains(where: { $0.url?.path == "/api/pair" }),
+            "Only four ASCII digits should reach the pairing endpoint")
+        client.pairingCode = "0123"
         sessionStatus = 200
         await client.pair()
         precondition(client.isReady && credentials.token(for: first) == "new-token")
-        precondition(requests.first(where: { $0.url!.path == "/api/pair" })!.url!.host == first.host,
+        let pairRequest = requests.first(where: { $0.url!.path == "/api/pair" })!
+        precondition(pairRequest.url!.host == first.host,
             "Pairing and its authenticated reconnect must stay on the accepted route")
+        let pairBody = try JSONDecoder().decode([String: String].self, from: pairRequest.httpBody!)
+        precondition(pairBody["code"] == "0123", "Pairing must preserve leading zeros")
 
         // A successful old reply must not overwrite credentials shared by the new route.
         sessionStatus = 401
         await client.refreshSessions()
         delayPair = true
-        client.pairingCode = "654321"
+        client.pairingCode = "6543"
         let pairing = Task { await client.pair() }
         while release == nil { await Task.yield() }
         sessionStatus = 200

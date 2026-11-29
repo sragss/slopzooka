@@ -62,7 +62,7 @@ async function startCompanion(t: TestContext, codexHome: string, name: string) {
   const closed = once(child, "close");
   let code: string | undefined;
   child.stdout.on("data", (chunk: Buffer) => {
-    code ??= /pairing code: (\d{6})/.exec(chunk.toString())?.[1];
+    code ??= /pairing code: (\d{4})\b/.exec(chunk.toString())?.[1];
   });
   child.stderr.resume();
   const service = await SessionServiceClient.forHome(home);

@@ -151,17 +151,17 @@ private struct MacConnectionView: View {
                     cancelButton
                 }
             } else {
-                Text("Enter the six-digit code shown on your Mac.").font(.headline)
+                Text("Enter the four-digit code shown on your Mac.").font(.headline)
             }
-            TextField("6-digit code", text: $client.pairingCode)
+            TextField("4-digit code", text: $client.pairingCode)
                 .font(.system(size: 32, weight: .medium, design: .monospaced))
                 .keyboardType(.numberPad).textContentType(.oneTimeCode)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .focused($pairingCodeFocused).disabled(client.isPairing)
                 .onChange(of: client.pairingCode) { _, value in
-                    let digits = String(value.filter { $0 >= "0" && $0 <= "9" }.prefix(6))
+                    let digits = String(value.filter { $0 >= "0" && $0 <= "9" }.prefix(CompanionClient.pairingCodeLength))
                     if value != digits { client.pairingCode = digits; return }
-                    if digits.count == 6 { Task { await client.pair() } }
+                    if digits.count == CompanionClient.pairingCodeLength { Task { await client.pair() } }
                 }
                 .task(id: client.current) {
                     await Task.yield()

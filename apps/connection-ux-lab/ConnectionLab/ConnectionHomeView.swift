@@ -179,7 +179,7 @@ private struct ConnectionHomeView: View {
                     cancelButton
                 }
             } else {
-                Text("Enter the six-digit code shown on your Mac.").font(.headline)
+                Text("Enter the four-digit code shown on your Mac.").font(.headline)
             }
             PairingCodeField()
             if let error = lab.pairingError {
@@ -461,7 +461,7 @@ private struct PairingCodeField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField("6-digit code", text: Binding(get: { lab.pairingCode }, set: { lab.enterCode($0) }))
+        TextField("4-digit code", text: Binding(get: { lab.pairingCode }, set: { lab.enterCode($0) }))
             .font(.system(size: 32, weight: .medium, design: .monospaced))
             .keyboardType(.numberPad)
             .textContentType(.oneTimeCode)

@@ -134,7 +134,7 @@ try {
     "companion health",
     20000,
   );
-  const code = output.match(/pairing code: (\d{6})/)?.[1];
+  const code = output.match(/pairing code: (\d{4})\b/)?.[1];
   if (!code) throw new Error("No pairing code");
   const pair = await fetch(origin + "/api/pair", {
     method: "POST",
