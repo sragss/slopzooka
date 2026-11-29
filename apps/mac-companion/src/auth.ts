@@ -27,10 +27,7 @@ export class Pairing {
     if (this.now() >= this.codeExpires) {
       const previous = this.currentCode;
       do {
-        this.currentCode = crypto
-          .randomInt(10_000)
-          .toString()
-          .padStart(4, "0");
+        this.currentCode = crypto.randomInt(10_000).toString().padStart(4, "0");
       } while (this.currentCode === previous);
       this.codeExpires = this.now() + 5 * 60_000;
     }
