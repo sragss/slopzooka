@@ -110,6 +110,7 @@ test(
         "-warnings-as-errors",
         "-parse-as-library",
         "apps/vision-client/tests/TransportWebKitChecks.swift",
+        "apps/vision-client/tests/WebKitTestWindow.swift",
         "-o",
         webkitBinary,
       ],

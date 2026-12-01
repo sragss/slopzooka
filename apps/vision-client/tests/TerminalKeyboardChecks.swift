@@ -15,7 +15,7 @@ struct TerminalKeyboardChecks {
 @MainActor
 private final class KeyboardProbe: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     private var webView: WKWebView!
-    private var window: NSWindow!
+    private var window: WebKitTestWindow!
     private var latencySummaries: [[String: Any]] = []
     private var scrollbackAvailability: [String] = []
 
@@ -32,7 +32,7 @@ private final class KeyboardProbe: NSObject, NSApplicationDelegate, WKNavigation
             source: TerminalKeyboard.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 400), configuration: configuration)
         webView.navigationDelegate = self
-        window = NSWindow(contentRect: webView.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window = WebKitTestWindow(contentRect: webView.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = webView
         let fixture = try! String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
         if CommandLine.arguments.count > 2 {
@@ -46,7 +46,7 @@ private final class KeyboardProbe: NSObject, NSApplicationDelegate, WKNavigation
         } else {
             webView.loadHTMLString(fixture, baseURL: nil)
         }
-        window.orderFront(nil)
+        window.show()
         DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
             fputs("FAIL: WebKit keyboard test timed out\n", stderr)
             exit(1)

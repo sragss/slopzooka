@@ -26,7 +26,7 @@ private final class FixtureSchemeHandler: NSObject, WKURLSchemeHandler {
 
 @MainActor
 private final class NavigationProbe: NSObject, NSApplicationDelegate {
-    private var window: NSWindow!
+    private var window: WebKitTestWindow!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { @MainActor in
@@ -36,9 +36,9 @@ private final class NavigationProbe: NSObject, NSApplicationDelegate {
                 configuration.websiteDataStore = .nonPersistent()
                 configuration.setURLSchemeHandler(FixtureSchemeHandler(), forURLScheme: "fixture")
                 let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 400), configuration: configuration)
-                window = NSWindow(contentRect: webView.frame, styleMask: [.titled], backing: .buffered, defer: false)
+                window = WebKitTestWindow(contentRect: webView.frame, styleMask: [.titled], backing: .buffered, defer: false)
                 window.contentView = webView
-                window.orderFront(nil)
+                window.show()
                 navigation.attach(to: webView)
                 precondition(!navigation.canGoBack && !navigation.canGoForward)
                 navigation.goBack()

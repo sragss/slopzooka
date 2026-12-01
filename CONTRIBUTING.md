@@ -151,6 +151,11 @@ xcodebuild -project apps/vision-client/SlopZooka/SlopZooka.xcodeproj \
 | `pnpm build:harness`          | Regenerate browser assets; the subsequent diff check detects uncommitted output                                                                                                               |
 | visionOS simulator build      | Compile the full headset app                                                                                                                                                                  |
 
+The macOS WebKit fixtures in `pnpm test` and `pnpm test:terminal-keyboard` run
+offscreen by default. To show the windows during a debugging run, use
+`SLOPZOOKA_TEST_SHOW_WINDOWS=1 pnpm test` or
+`SLOPZOOKA_TEST_SHOW_WINDOWS=1 pnpm test:terminal-keyboard`.
+
 Tests do not modify your live Portless registry, workspaces, or GitHub repositories. Closing repository creation cancels waiting; it cannot undo a repository already created on GitHub.
 
 For Mac app packaging or supervision changes, also run:
