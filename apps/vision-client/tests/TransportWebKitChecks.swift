@@ -16,7 +16,7 @@ struct TransportWebKitChecks {
 
 @MainActor
 private final class TransportWebKitProbe: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
-    private var windows: [NSWindow] = []
+    private var windows: [WebKitTestWindow] = []
     private var views: [WKWebView] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -39,11 +39,12 @@ private final class TransportWebKitProbe: NSObject, NSApplicationDelegate, WKScr
                         };
                         """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
                     let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 360), configuration: configuration)
-                    let window = NSWindow(contentRect: NSRect(x: 40 + index * 80, y: 40, width: 640, height: 360),
-                                          styleMask: [.titled], backing: .buffered, defer: false)
+                    let window = WebKitTestWindow(
+                        contentRect: NSRect(x: 40 + index * 80, y: 40, width: 640, height: 360),
+                        styleMask: [.titled], backing: .buffered, defer: false)
                     window.title = "Slz Transport Regression \(index + 1)"
                     window.contentView = view
-                    window.orderBack(nil) // No app activation or keyboard-focus takeover.
+                    window.show(behind: true)
                     windows.append(window); views.append(view)
                     var url = URLComponents(string: args[1])!
                     url.path = "/terminal"

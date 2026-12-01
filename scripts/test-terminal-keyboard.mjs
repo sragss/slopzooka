@@ -7,6 +7,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sharedSources = await swiftSources(path.join(root, "apps/shared"));
+const testWindow = path.join(
+  root,
+  "apps/vision-client/tests/WebKitTestWindow.swift",
+);
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "slz-keyboard-"));
 const run = (command, args) =>
   execFileSync(command, args, { cwd: root, stdio: "inherit", timeout: 60_000 });
@@ -263,6 +267,7 @@ window.runKeyboardChecks = async () => {
     "-swift-version",
     "5",
     "-parse-as-library",
+    testWindow,
     path.join(
       root,
       "apps/vision-client/SlopZooka/SlopZooka/TerminalKeyboard.swift",
@@ -667,6 +672,7 @@ window.runViewportChecks = async () => {
     "-swift-version",
     "5",
     "-parse-as-library",
+    testWindow,
     ...sharedSources,
     ...[
       "CompanionWebView",
@@ -692,6 +698,7 @@ window.runViewportChecks = async () => {
     "-swift-version",
     "5",
     "-parse-as-library",
+    testWindow,
     path.join(
       root,
       "apps/vision-client/SlopZooka/SlopZooka/BrowserNavigation.swift",

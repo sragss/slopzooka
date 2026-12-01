@@ -40,7 +40,7 @@ private final class FixtureWebView: WKWebView {
 
 @MainActor
 private final class FocusProbe: NSObject, NSApplicationDelegate {
-    private var window: NSWindow!
+    private var window: WebKitTestWindow!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { @MainActor in
@@ -52,9 +52,9 @@ private final class FocusProbe: NSObject, NSApplicationDelegate {
                 configuration.userContentController.add(controller, name: "terminalState")
                 configuration.userContentController.add(controller, name: "terminalNotification")
                 let webView = FixtureWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 400), configuration: configuration)
-                window = NSWindow(contentRect: webView.frame, styleMask: [.titled], backing: .buffered, defer: false)
+                window = WebKitTestWindow(contentRect: webView.frame, styleMask: [.titled], backing: .buffered, defer: false)
                 window.contentView = webView
-                window.orderFront(nil)
+                window.show()
                 let url = URL(string: "http://localhost/terminal?sessionId=fixture")!
 
                 controller.updateActivity(true, in: webView)
