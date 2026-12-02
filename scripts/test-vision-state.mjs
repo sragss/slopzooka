@@ -9,7 +9,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sharedSources = await swiftSources(path.join(root, "apps/shared"));
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "slz-vision-state-"));
 const binary = path.join(temporary, "checks");
-const replayOnly = process.argv.includes("--window-layout-model-only");
+const routeOnly = process.argv.includes("--window-route-model-only");
+const replayOnly = routeOnly || process.argv.includes("--window-layout-model-only");
 const replay = replayOnly || process.argv.includes("--window-layout-model");
 const companionSources = [
   "CompanionClient",
@@ -71,7 +72,7 @@ try {
             ]
           : []),
         ...(suite === "WindowGatewayChecks"
-          ? [path.join(root, "apps/vision-client/tests/WindowLayoutReplay.swift")]
+          ? ["WindowLayoutReplay", "WindowRouteReplay"].map((name) => path.join(root, `apps/vision-client/tests/${name}.swift`))
           : []),
         path.join(root, `apps/vision-client/tests/${suite}.swift`),
         "-o",
@@ -115,7 +116,8 @@ try {
     if (replay && suite === "WindowGatewayChecks") {
       execFileSync(
         "pnpm",
-        ["--filter", "@slz/mac-companion", "exec", "tsx", "test/window-layout-replay.ts", binary],
+        ["--filter", "@slz/mac-companion", "exec", "tsx", "test/window-layout-replay.ts", binary,
+          ...(replayOnly ? [routeOnly ? "--route-only" : "--layout-only"] : [])],
         { cwd: root, stdio: "inherit", timeout: 120_000 },
       );
     }
