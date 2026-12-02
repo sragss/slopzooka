@@ -39,7 +39,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - run: pnpm test:vision-state --window-layout-model
+      - run: pnpm test:vision-state --model-replays
       - run: pnpm build:mac-app
         env:
           SLOPZOOKA_SIGN_IDENTITY: "-"

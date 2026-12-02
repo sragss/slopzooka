@@ -7,3 +7,5 @@ TLC explores up to three route generations with one pending request. The replay 
 The accepted route and session snapshots are fixtures. Bonjour discovery, TLS, preview URL resolution, and visionOS rendering remain covered by their integration or device checks. The replay covers one schedule and one terminal. The bounded model explores other orders of its own abstract actions.
 
 Run `pnpm test:window-route-model` on macOS with Java and Xcode command-line tools. Native CI runs both window replays with the existing Swift binary and one pinned TLC jar. See [verification and upstream references](../README.md).
+
+To check regression sensitivity, temporarily remove the generation check following the successful response in `CompanionClient.request`. The replay fails because the old reply is accepted after the endpoint is selected again. Restore the check afterward.
