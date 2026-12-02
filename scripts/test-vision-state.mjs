@@ -9,6 +9,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sharedSources = await swiftSources(path.join(root, "apps/shared"));
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "slz-vision-state-"));
 const binary = path.join(temporary, "checks");
+const replayOnly = process.argv.includes("--window-layout-model-only");
+const replay = replayOnly || process.argv.includes("--window-layout-model");
 const companionSources = [
   "CompanionClient",
   "CompanionTransport",
@@ -42,6 +44,7 @@ const suites = {
 };
 try {
   for (const [suite, sources] of Object.entries(suites)) {
+    if (replayOnly && suite !== "WindowGatewayChecks") continue;
     execFileSync(
       "xcrun",
       [
@@ -66,6 +69,9 @@ try {
                 "apps/vision-client/tests/CompanionTestTransport.swift",
               ),
             ]
+          : []),
+        ...(suite === "WindowGatewayChecks"
+          ? [path.join(root, "apps/vision-client/tests/WindowLayoutReplay.swift")]
           : []),
         path.join(root, `apps/vision-client/tests/${suite}.swift`),
         "-o",
@@ -94,7 +100,7 @@ try {
           : suite === "CompanionClientChecks"
             ? [path.join(root, "packages/protocol/fixtures/presentation.v1.json")]
             : [];
-    execFileSync(binary, args, {
+    if (!replayOnly) execFileSync(binary, args, {
       stdio: "inherit",
       timeout: 10_000,
       ...(suite === "DiagnosticsChecks"
@@ -106,9 +112,18 @@ try {
           }
         : {}),
     });
+    if (replay && suite === "WindowGatewayChecks") {
+      execFileSync(
+        "pnpm",
+        ["--filter", "@slz/mac-companion", "exec", "tsx", "test/window-layout-replay.ts", binary],
+        { cwd: root, stdio: "inherit", timeout: 120_000 },
+      );
+    }
   }
 } finally {
   await fs.rm(temporary, { recursive: true, force: true });
 }
 
-execFileSync(process.execPath, [path.join(root, "scripts/test-native-video.mjs")], { stdio: "inherit", timeout: 60000 });
+if (!replayOnly) {
+  execFileSync(process.execPath, [path.join(root, "scripts/test-native-video.mjs")], { stdio: "inherit", timeout: 60000 });
+}

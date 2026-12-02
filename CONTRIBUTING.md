@@ -130,7 +130,7 @@ From the repository root:
 pnpm lint
 pnpm typecheck
 pnpm test
-pnpm test:vision-state
+pnpm test:vision-state --window-layout-model
 pnpm test:terminal-keyboard
 pnpm format:check
 pnpm build:harness
@@ -150,6 +150,8 @@ xcodebuild -project apps/vision-client/SlopZooka/SlopZooka.xcodeproj \
 | `pnpm format:check`           | TypeScript sources and companion tests                                                                                                                                                        |
 | `pnpm build:harness`          | Regenerate browser assets; the subsequent diff check detects uncommitted output                                                                                                               |
 | visionOS simulator build      | Compile the full headset app                                                                                                                                                                  |
+
+The CI window layout replay adds Java, TLC, and a temporary loopback Mac store to the existing native check. See [the window layout model](verification/window-layout/README.md) for coverage, limits, and the standalone command.
 
 The macOS WebKit fixtures in `pnpm test` and `pnpm test:terminal-keyboard` run
 offscreen by default. To show the windows during a debugging run, use

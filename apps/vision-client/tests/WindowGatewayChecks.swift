@@ -149,6 +149,16 @@ enum Fixture {
 struct WindowGatewayChecks {
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.dropFirst().first == "--window-layout-replay" {
+            do {
+                try await WindowLayoutReplay.run(trace: CommandLine.arguments[2], origin: CommandLine.arguments[3])
+            } catch {
+                let message = (error as? CompanionError)?.message ?? String(describing: error)
+                FileHandle.standardError.write(Data("Window layout replay failed: \(message)\n".utf8))
+                exit(1)
+            }
+            return
+        }
         defer { CompanionTestPreferences.clean() }
         let suite = "WindowGatewayChecks.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
