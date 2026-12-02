@@ -70,12 +70,19 @@ RemoteOpen(id) ==
   /\ mac' = [revision |-> mac.revision + 1, windows |-> mac.windows \cup {id}]
   /\ UNCHANGED <<client, save>>
 
-Next ==
-  /\ \/ \E id \in Windows : Intent(id, "open") \/ Intent(id, "close") \/ RemoteOpen(id)
-     \/ Begin \/ Commit \/ Deliver \/ Lose \/ Restart
-  /\ UNCHANGED <<scenario, step>>
-
-Spec == (Init /\ scenario = "all" /\ step = 0) /\ [][Next]_vars
+EventNames == {"open", "close", "remoteOpen", "begin", "commit", "deliver", "lose", "restart"}
+WindowEvents == {"open", "close", "remoteOpen"}
+Events == UNION {IF name \in WindowEvents THEN {<<name, id>> : id \in Windows}
+                 ELSE {<<name, "">>} : name \in EventNames}
+Apply(event) ==
+  CASE event[1] = "open" -> Intent(event[2], "open")
+    [] event[1] = "close" -> Intent(event[2], "close")
+    [] event[1] = "remoteOpen" -> RemoteOpen(event[2])
+    [] event[1] = "begin" -> Begin
+    [] event[1] = "commit" -> Commit
+    [] event[1] = "deliver" -> Deliver
+    [] event[1] = "lose" -> Lose
+    [] event[1] = "restart" -> Restart
 
 TypeOK ==
   /\ mac.revision \in 0..MaxRevision
@@ -103,27 +110,40 @@ Plans == [
 ]
 Plan == Plans[scenario]
 
+ReplayEvent(n) ==
+  IF n = 0 THEN <<"init", "">>
+  ELSE <<Plan[n], CASE Plan[n] = "remoteOpen" -> "b"
+                    [] Plan[n] \in WindowEvents -> "a"
+                    [] OTHER -> "">>
 ReplayInit == Init /\ scenario \in DOMAIN Plans /\ step = 0
 ReplayNext ==
   /\ step < Len(Plan)
-  /\ CASE Plan[step + 1] = "open" -> Intent("a", "open")
-       [] Plan[step + 1] = "close" -> Intent("a", "close")
-       [] Plan[step + 1] = "remoteOpen" -> RemoteOpen("b")
-       [] Plan[step + 1] = "begin" -> Begin
-       [] Plan[step + 1] = "commit" -> Commit
-       [] Plan[step + 1] = "deliver" -> Deliver
-       [] Plan[step + 1] = "lose" -> Lose
-       [] Plan[step + 1] = "restart" -> Restart
+  /\ Apply(ReplayEvent(step + 1))
   /\ step' = step + 1
   /\ UNCHANGED scenario
 ReplaySpec == ReplayInit /\ [][ReplayNext]_vars /\ WF_vars(ReplayNext)
 ReplayFinishes == <>(step = Len(Plan))
 
 Ordered(ids) == SelectSeq(<<"a", "b">>, LAMBDA id : id \in ids)
-Export ==
-  PrintT(ToString(<<"LAYOUT_REPLAY", scenario, step,
-    IF step = 0 THEN "init" ELSE Plan[step],
-    mac.revision, Ordered(mac.windows), client.pending["a"],
-    Ordered(Overlay(client.snapshot, client.pending)),
-    save.phase, save.revision, Ordered(save.windows), save.status>>))
+Observed == <<mac.revision, Ordered(mac.windows), <<client.pending["a"], client.pending["b"]>>,
+             Ordered(Overlay(client.snapshot, client.pending)),
+             save.phase, save.revision, Ordered(save.windows), save.status>>
+
+Export == PrintT(ToString(<<"LAYOUT_REPLAY", scenario, step, ReplayEvent(step), Observed>>))
+
+\* Include unobserved fields so every edge belongs to its full abstract state.
+Key == ToString(Sync)
+
+GraphInit ==
+  /\ Init /\ scenario = "all" /\ step = 0
+  /\ PrintT(ToString(<<"LAYOUT_ROOT", Key, Observed>>))
+
+GraphNext ==
+  /\ \E event \in Events :
+       /\ Apply(event)
+       /\ Sync' # Sync
+       /\ PrintT(ToString(<<"LAYOUT_EDGE", Key, Key', event, Observed'>>))
+  /\ UNCHANGED <<scenario, step>>
+
+GraphSpec == GraphInit /\ [][GraphNext]_vars
 =============================================================================

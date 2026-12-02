@@ -28,6 +28,7 @@ export function checkModel(
   scratch: string,
   module: string,
   config: string,
+  maxBuffer = 1024 * 1024,
 ) {
   try {
     const log = execFileSync(
@@ -45,7 +46,7 @@ export function checkModel(
         path.join(path.dirname(module), config + ".cfg"),
         module,
       ],
-      { encoding: "utf8", timeout: 30_000 },
+      { encoding: "utf8", timeout: 30_000, maxBuffer },
     );
     console.log(
       log.split("\n").find((line) => line.includes("distinct states found")),
@@ -53,7 +54,13 @@ export function checkModel(
     return log;
   } catch (error) {
     if (error && typeof error === "object" && "stdout" in error)
-      console.error(error.stdout);
+      console.error(
+        String(error.stdout)
+          .split("\n")
+          .filter((line) => !line.startsWith('"<<'))
+          .slice(-40)
+          .join("\n"),
+      );
     throw error;
   }
 }

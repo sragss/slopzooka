@@ -143,15 +143,16 @@ export class WindowLayoutStore {
         );
       if (!store.clients[client] && Object.keys(store.clients).length >= 64)
         throw new ServiceError("Window layout client limit reached", 409);
+      const currentById = new Map(current.windows.map((w) => [w.id, w]));
       const nextWindows: WindowRecord[] = [];
       let running: Set<string> | undefined;
       for (const record of requested) {
-        const previous = current.windows.find(
-          (w) =>
-            w.id === record.id &&
-            w.targetID === record.targetID &&
-            w.kind === record.kind,
-        );
+        const existing = currentById.get(record.id);
+        const previous =
+          existing?.targetID === record.targetID &&
+          existing.kind === record.kind
+            ? existing
+            : undefined;
         if (previous && !previous.ownerSessionIds) {
           // An independently opened preview stays independent when a terminal reveals it.
           delete record.ownerSessionIds;
@@ -169,7 +170,15 @@ export class WindowLayoutStore {
         }
         nextWindows.push(record);
       }
-      if (JSON.stringify(current.windows) === JSON.stringify(nextWindows))
+      // Remote opens append in arrival order. The headset sorts by ID.
+      if (
+        current.windows.length === nextWindows.length &&
+        nextWindows.every(
+          (record) =>
+            JSON.stringify(currentById.get(record.id)) ===
+            JSON.stringify(record),
+        )
+      )
         return current;
       const next: WindowLayout = {
         version: 1,

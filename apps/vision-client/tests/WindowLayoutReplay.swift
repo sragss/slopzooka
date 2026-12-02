@@ -4,9 +4,10 @@ private struct LayoutTrace: Decodable {
     struct Step: Decodable {
         let step: Int
         let event: String
+        let window: String
         let revision: Int
         let windows: [String]
-        let pending: String
+        let pending: [String]
         let effective: [String]
         let phase: String
         let requestRevision: Int
@@ -89,9 +90,10 @@ enum WindowLayoutReplay {
         var events = transport.events.stream.makeAsyncIterator()
         let client = CompanionClient(defaults: defaults, credentials: testCredentials(), exchange: transport.exchange)
         try client.accept(fixtureHealth(host, endpoint: endpoint), endpoint: endpoint, authenticated: true)
-        let window = WindowRecord(id: "a", kind: .terminal, targetID: "terminal")
-        let other = WindowRecord(id: "b", kind: .preview, targetID: "preview")
-        let reference = WindowReference(hostID: host, window: window)
+        let records = [
+            "a": WindowRecord(id: "a", kind: .terminal, targetID: "terminal"),
+            "b": WindowRecord(id: "b", kind: .preview, targetID: "preview")
+        ]
         var persistence = WindowPersistence(defaults: defaults)
         var upload: Task<Void, Error>?
         var phase = "idle"
@@ -100,8 +102,10 @@ enum WindowLayoutReplay {
             let label = "\(plan.name) step \(step.step) (\(step.event))"
             switch step.event {
             case "init": break
-            case "open": try persistence.set(reference, isOpen: true)
-            case "close": try persistence.set(reference, isOpen: false)
+            case "open", "close":
+                guard let window = records[step.window] else { throw mismatch(label, "unknown window") }
+                let reference = WindowReference(hostID: host, window: window)
+                try persistence.set(reference, isOpen: step.event == "open")
             case "begin":
                 let store = persistence
                 upload = Task { try await store.synchronize(hostID: host, client: client) }
@@ -121,7 +125,8 @@ enum WindowLayoutReplay {
                 persistence = WindowPersistence(defaults: defaults)
             case "remoteOpen":
                 var remote = try await transport.macLayout()
-                remote.windows.append(other)
+                guard let window = records[step.window] else { throw mismatch(label, "unknown window") }
+                remote.windows.append(window)
                 _ = try await transport.macLayout(replacing: remote)
             default: throw mismatch(label, "unknown event")
             }
@@ -150,12 +155,15 @@ enum WindowLayoutReplay {
         }
     }
 
-    private static func pendingIntent(_ defaults: UserDefaults) throws -> String {
+    private static func pendingIntent(_ defaults: UserDefaults) throws -> [String] {
         struct Change: Decodable { let isOpen: Bool }
-        guard let data = defaults.data(forKey: "windowIntentOutbox.v1"),
-              let change = try JSONDecoder().decode([String: [String: Change]].self, from: data)[host]?["a"]
-        else { return "none" }
-        return change.isOpen ? "open" : "close"
+        let changes = try defaults.data(forKey: "windowIntentOutbox.v1").map {
+            try JSONDecoder().decode([String: [String: Change]].self, from: $0)[host]
+        } ?? nil
+        return ["a", "b"].map { id in
+            guard let change = changes?[id] else { return "none" }
+            return change.isOpen ? "open" : "close"
+        }
     }
 
     private static func equal<T: Equatable>(_ actual: T, _ expected: T, _ label: String, _ field: String) throws {
