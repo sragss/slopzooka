@@ -13,6 +13,8 @@ import {
   WindowLayoutStore,
 } from "../src/window-layout.js";
 
+import { replayTerminal } from "./terminal-command-replay.js";
+
 const spec = fileURLToPath(
   new URL("../../../verification/window-layout/", import.meta.url),
 );
@@ -137,12 +139,14 @@ const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "slz-window-model-"));
 try {
   const start = performance.now();
   const jar = await resolveTlc(scratch);
-  if (process.argv[3] !== "--route-only")
+  const only = process.argv[3];
+  if (!only || only === "--layout-only")
     await replayLayout(binary, scratch, jar);
-  if (process.argv[3] !== "--layout-only")
-    await replayRoute(binary, scratch, jar);
+  if (!only || only === "--route-only") await replayRoute(binary, scratch, jar);
+  if (!only || only === "--terminal-only")
+    await replayTerminal(binary, scratch, jar);
   console.log(
-    `Window models and replay took ${((performance.now() - start) / 1000).toFixed(2)}s`,
+    `Model checks and replays took ${((performance.now() - start) / 1000).toFixed(2)}s`,
   );
 } finally {
   await fs.rm(scratch, { recursive: true, force: true });

@@ -149,16 +149,18 @@ enum Fixture {
 struct WindowGatewayChecks {
     @MainActor
     static func main() async throws {
-        if let mode = CommandLine.arguments.dropFirst().first, ["--window-layout-replay", "--window-route-replay"].contains(mode) {
+        if let mode = CommandLine.arguments.dropFirst().first, ["--window-layout-replay", "--window-route-replay", "--terminal-command-replay"].contains(mode) {
             do {
                 if mode == "--window-route-replay" {
                     try await WindowRouteReplay.run(trace: CommandLine.arguments[2])
+                } else if mode == "--terminal-command-replay" {
+                    try await TerminalCommandReplay.run(trace: CommandLine.arguments[2], origin: CommandLine.arguments[3])
                 } else {
                     try await WindowLayoutReplay.run(trace: CommandLine.arguments[2], origin: CommandLine.arguments[3])
                 }
             } catch {
                 let message = (error as? CompanionError)?.message ?? String(describing: error)
-                FileHandle.standardError.write(Data("Window replay failed: \(message)\n".utf8))
+                FileHandle.standardError.write(Data("Model replay failed: \(message)\n".utf8))
                 exit(1)
             }
             return

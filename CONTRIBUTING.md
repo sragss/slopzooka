@@ -130,7 +130,7 @@ From the repository root:
 pnpm lint
 pnpm typecheck
 pnpm test
-pnpm test:vision-state --window-layout-model
+pnpm test:vision-state --model-replays
 pnpm test:terminal-keyboard
 pnpm format:check
 pnpm build:harness

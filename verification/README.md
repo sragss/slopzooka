@@ -2,7 +2,7 @@
 
 Use a bounded TLA+ model for rules that depend on the order of independent events. TLC checks all reachable states within the model's bounds. A small set of traces then drives production code and compares observable results after each event. Keep the safety rule explicit and verify that restoring the faulty behavior makes the check fail. This also exposes discrepancies between fixtures and production.
 
-Start with [window layout synchronization](window-layout/README.md) or [route replacement](window-route/README.md). Poncho's [conversation handoff verification](https://github.com/Merit-Systems/poncho2/tree/6747a4cc/verification/conversation) is the precedent for the model-to-code replay.
+Start with [window layout synchronization](window-layout/README.md), [route replacement](window-route/README.md), or [terminal command retry](terminal-command/README.md). Poncho's [conversation handoff verification](https://github.com/Merit-Systems/poncho2/tree/6747a4cc/verification/conversation) is the precedent for the model-to-code replay.
 
 ## Upstream references
 
