@@ -35,7 +35,11 @@ jobs:
       - uses: ./.github/actions/setup-node-workspace
       - run: pnpm setup:swiftlint
       - run: pnpm lint:swift
-      - run: pnpm test:vision-state
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: pnpm test:vision-state --window-layout-model
       - run: pnpm build:mac-app
         env:
           SLOPZOOKA_SIGN_IDENTITY: "-"
