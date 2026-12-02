@@ -70,6 +70,21 @@ test("layouts survive restart, isolate clients, serialize conflicting edits, and
   }
 });
 
+test("reordering a layout preserves its revision for another writer", async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "slz-layout-order-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const store = new WindowLayoutStore(home);
+  const remote = await store.put(client, 0, [preview, terminal]);
+  assert.deepEqual(
+    await store.put(client, remote.revision, [terminal, preview]),
+    remote,
+  );
+  const renamed = { ...preview, name: "Renamed preview" };
+  const saved = await store.put(client, remote.revision, [terminal, renamed]);
+  assert.equal(saved.revision, remote.revision + 1);
+  assert.deepEqual(saved.windows, [terminal, renamed]);
+});
+
 test("End Session releases preview ownership across clients and prevents stale reopen", async (t) => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "slz-end-previews-"));
   t.after(() => fs.rm(home, { recursive: true, force: true }));
