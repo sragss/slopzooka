@@ -205,7 +205,7 @@ final class TerminalSessionController: NSObject, WKNavigationDelegate, WKScriptM
     var onNotification: (Int, String) -> Bool = { _, _ in false }
     var onSelect: () -> Void = {}
     #if os(visionOS)
-    private let notificationSound = TerminalNotificationSound()
+    private let notificationSound = WindowNotificationSound(log: AppLog("terminal-notification-sound"))
     #endif
     private var requestedURL: URL?
     private weak var webView: WKWebView?

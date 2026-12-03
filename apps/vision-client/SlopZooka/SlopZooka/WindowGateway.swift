@@ -68,7 +68,7 @@ final class WindowGateway: ObservableObject {
     private var isSynchronizing = false
     private var closeRevision = 0
     // Retain uncertain launch intent so a retry uses the same server operation.
-    private var codexResumeIDs: [String: String] = [:]
+    private var threadResumeIDs: [String: String] = [:]
 
     init(persistence: WindowPersistence? = nil, client: CompanionClient? = nil) {
         self.client = client ?? CompanionClient()
@@ -76,9 +76,6 @@ final class WindowGateway: ObservableObject {
         self.persistence = persistence ?? WindowPersistence()
         launcher.launchTerminal = { [weak self] workspaceID, hostID, profile in
             try await self?.launchTerminal(workspaceID: workspaceID, hostID: hostID, profile: profile)
-        }
-        launcher.resumeThread = { [weak self] threadID, hostID in
-            try await self?.resumeCodexThread(threadID: threadID, hostID: hostID)
         }
         self.client.onRouteRetiring = { [weak self] hostID in
             guard let self else { return }
@@ -242,6 +239,41 @@ final class WindowGateway: ObservableObject {
         present(reference.window, explicit: true)
         Task { await synchronize() }
     }
+    func openThread(_ thread: ThreadSummary, hostID: String) throws {
+        guard UUID(uuidString: thread.id) != nil else { throw CompanionError(message: "Invalid thread identifier.") }
+        let target = thread.key
+        let id = "\(hostID):thread:\(target)"
+        remember(WindowReference(hostID: hostID, window: WindowRecord(id: id, kind: .thread, targetID: target)))
+        try open(id: id)
+    }
+    func threadTarget(for id: String) -> ThreadWindowTarget? {
+        guard let reference = reference(for: id), reference.window.kind == .thread else { return nil }
+        let parts = reference.window.targetID.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let provider = ThreadProvider(rawValue: parts[0]), UUID(uuidString: parts[1]) != nil else { return nil }
+        return ThreadWindowTarget(hostID: reference.hostID, provider: provider, threadID: parts[1])
+    }
+    func resumeThreadTerminal(_ thread: ThreadSummary, hostID: String) async throws {
+        let target = ThreadWindowTarget(hostID: hostID, provider: thread.provider, threadID: thread.id)
+        let startedAtCloseRevision = closeRevision
+        let key = "\(hostID)/\(thread.key)"
+        let requestID = threadResumeIDs[key] ?? UUID().uuidString
+        threadResumeIDs[key] = requestID
+        do {
+            let result = try await client.resumeThreadTerminal(target, sessionID: requestID)
+            try Task.checkCancellation()
+            guard client.current?.id == hostID else { throw CancellationError() }
+            registerTerminal(result.session, hostID: hostID)
+            if (windows[result.session.id]?.lastCloseRevision ?? 0) <= startedAtCloseRevision {
+                try open(id: result.session.id)
+            }
+            threadResumeIDs[key] = nil
+        } catch {
+            if let response = error as? CompanionError, let status = response.statusCode, (400..<500).contains(status) {
+                threadResumeIDs[key] = nil
+            }
+            throw error
+        }
+    }
     func openPreview(_ frontend: FrontendSummary, hostID: String, sessionID: String? = nil) throws {
         if let message = client.frontendOpenError(id: frontend.id, hostID: hostID) { throw CompanionError(message: message) }
         let id = "\(hostID):\(frontend.id)"
@@ -325,27 +357,6 @@ final class WindowGateway: ObservableObject {
             try Task.checkCancellation()
             registerTerminal(result.session, hostID: hostID)
             try open(id: result.session.id)
-        }
-    }
-    private func resumeCodexThread(threadID: String, hostID: String) async throws {
-        let startedAtCloseRevision = closeRevision
-        let key = "\(hostID)/\(threadID)"
-        let requestID = codexResumeIDs[key] ?? UUID().uuidString
-        codexResumeIDs[key] = requestID
-        do {
-            let result = try await client.resumeCodexThread(hostID: hostID, threadID: threadID, sessionID: requestID)
-            try Task.checkCancellation()
-            guard client.current?.id == hostID else { throw CancellationError() }
-            registerTerminal(result.session, hostID: hostID)
-            if (windows[result.session.id]?.lastCloseRevision ?? 0) <= startedAtCloseRevision {
-                try open(id: result.session.id)
-            }
-            codexResumeIDs[key] = nil
-        } catch {
-            if let response = error as? CompanionError, let status = response.statusCode, (400..<500).contains(status) {
-                codexResumeIDs[key] = nil
-            }
-            throw error
         }
     }
     func endSession(id: String) async throws {

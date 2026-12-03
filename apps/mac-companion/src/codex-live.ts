@@ -1,0 +1,561 @@
+import { randomUUID } from "node:crypto";
+import type { Express } from "express";
+import {
+  validThreadId,
+  type ThreadApproval,
+  type ThreadItem,
+  type ThreadSnapshot,
+  type ThreadSummary,
+  type ThreadTurn,
+  type ThreadUpdate,
+} from "../../../packages/protocol/src/threads.js";
+import { validId } from "../../../packages/protocol/src/index.js";
+import {
+  CodexConnection,
+  entries,
+  object,
+  string,
+  type RpcObject,
+} from "./codex-connection.js";
+import {
+  boundedTurns,
+  codexItem,
+  codexSummary,
+  codexTurn,
+  readCodexTurns,
+  summaryHeading,
+  threadItemLimit,
+  threadTextLimit,
+  threadTitle,
+} from "./thread-projection.js";
+import { CodexThreads } from "./codex-threads.js";
+import { ServiceError } from "./errors.js";
+import type { Logger } from "./logger.js";
+
+export const LIVE_CODEX_CAPABILITY = "live-codex-v1";
+const idleRetention = 10 * 60_000;
+const retryWindow = 60 * 60_000;
+const definitive = (error: unknown) =>
+  error instanceof ServiceError && error.statusCode < 500;
+
+type Approval = ThreadApproval & { rpcID: number | string; resolving: boolean };
+type Run = {
+  thread: ThreadSummary;
+  revision: number;
+  turns: ThreadTurn[];
+  approvals: Map<string, Approval>;
+  interrupt?: { turnID: string; result: Promise<void> };
+  busy: boolean;
+  attached: boolean;
+  actions: Map<string, { text: string; result: Promise<void> }>;
+  waiters: Set<() => void>;
+  lastAccess: number;
+  snapshot?: ThreadSnapshot;
+  idle: ReturnType<typeof setTimeout> | undefined;
+};
+
+export class LiveCodex {
+  private connection?: CodexConnection;
+  private readonly runs = new Map<string, Run>();
+  private readonly starts = new Map<
+    string,
+    { cwd: string; result: Promise<ThreadSummary>; startedAt: number }
+  >();
+  private readonly generation = randomUUID();
+  private readonly history: CodexThreads;
+  private stopped = false;
+
+  constructor(
+    private readonly logger: Logger,
+    private readonly terminalOwns: (id: string) => boolean,
+    private readonly environment: NodeJS.ProcessEnv = process.env,
+  ) {
+    this.history = new CodexThreads(logger, environment);
+  }
+
+  owns(id: string): boolean {
+    const run = this.runs.get(id);
+    return !!run && (run.attached || run.busy);
+  }
+
+  catalog(): ThreadSummary[] {
+    return [...this.runs.values()].map((run) => ({
+      ...run.thread,
+      live: run.busy,
+    }));
+  }
+
+  start(cwd: string, requestID: string): Promise<ThreadSummary> {
+    for (const [id, start] of this.starts)
+      if (Date.now() - start.startedAt > retryWindow) this.starts.delete(id);
+    const prior = this.starts.get(requestID);
+    if (prior) {
+      if (prior.cwd !== cwd)
+        throw new ServiceError("Launch request was already used.", 409);
+      return prior.result;
+    }
+    if (this.starts.size >= 128 || this.runs.size >= 32)
+      throw new ServiceError("The live thread limit was reached.", 409);
+    const result = this.rpc()
+      .request("thread/start", { cwd, ephemeral: false })
+      .then((response) => {
+        const thread = codexSummary(object(response.thread));
+        if (!thread)
+          throw new ServiceError("Codex did not return a thread.", 503);
+        const run = this.newRun(thread, true);
+        this.runs.set(thread.id, run);
+        this.armIdle(run);
+        this.logger.info("thread.started", { threadId: thread.id });
+        return thread;
+      });
+    this.starts.set(requestID, { cwd, result, startedAt: Date.now() });
+    void result.catch((error) => {
+      if (definitive(error)) this.starts.delete(requestID);
+    });
+    return result;
+  }
+
+  send(thread: ThreadSummary, requestID: string, text: string): Promise<void> {
+    let run = this.runs.get(thread.id);
+    if (!run) {
+      if (this.runs.size >= 32)
+        throw new ServiceError("The live thread limit was reached.", 409);
+      run = this.newRun(thread);
+      this.runs.set(thread.id, run);
+    }
+    const previous = run.actions.get(requestID);
+    if (previous) {
+      if (previous.text !== text)
+        throw new ServiceError("Send request was already used.", 409);
+      return previous.result;
+    }
+    if (run.busy || this.terminalOwns(thread.id))
+      throw new ServiceError(
+        "This thread is already running. Wait for it to finish or close its terminal.",
+        409,
+      );
+    if (run.actions.size >= 256)
+      throw new ServiceError(
+        "This thread reached its live request limit.",
+        409,
+      );
+    run.busy = true;
+    this.changed(run);
+    const result = this.sendTurn(run, requestID, text);
+    run.actions.set(requestID, { text, result });
+    void result.catch((error) => {
+      if (definitive(error)) run.actions.delete(requestID);
+    });
+    return result;
+  }
+
+  private async sendTurn(
+    run: Run,
+    requestID: string,
+    text: string,
+  ): Promise<void> {
+    try {
+      const rpc = this.rpc();
+      if (!run.attached) {
+        if (!run.turns.length) {
+          // Capture history before subscribing so older data cannot overwrite live events.
+          run.turns = await readCodexTurns(this.history, run.thread.id);
+        }
+        await rpc.request("thread/resume", {
+          threadId: run.thread.id,
+          excludeTurns: true,
+        });
+        run.attached = true;
+      }
+      await rpc.request("turn/start", {
+        threadId: run.thread.id,
+        clientUserMessageId: requestID,
+        input: [{ type: "text", text, text_elements: [] }],
+      });
+    } catch (error) {
+      if (!run.turns.some((turn) => turn.state === "running")) run.busy = false;
+      this.changed(run);
+      throw error;
+    }
+  }
+
+  async interrupt(threadID: string, turnID: string): Promise<void> {
+    const run = this.runs.get(threadID);
+    const turn = run?.turns.at(-1);
+    if (
+      !run?.busy ||
+      turn?.id !== turnID ||
+      turn.state !== "running" ||
+      !this.connection
+    )
+      throw new ServiceError("This turn is no longer running.", 409);
+    if (run.interrupt?.turnID === turnID) return run.interrupt.result;
+    const result = this.connection
+      .request("turn/interrupt", { threadId: threadID, turnId: turnID })
+      .then(() => undefined);
+    run.interrupt = { turnID, result };
+    try {
+      await result;
+    } catch (error) {
+      if (run.interrupt?.result === result) run.interrupt = undefined;
+      throw error;
+    }
+  }
+
+  approve(
+    threadID: string,
+    approvalID: string,
+    decision: "accept" | "decline",
+  ): void {
+    const run = this.runs.get(threadID);
+    const approval = run?.approvals.get(approvalID);
+    if (!run || !approval || !this.connection || approval.resolving)
+      throw new ServiceError("This approval has already resolved.", 409);
+    this.connection.respond(approval.rpcID, { decision });
+    approval.resolving = true;
+    this.changed(run);
+  }
+
+  async update(
+    id: string,
+    after: string,
+    signal: AbortSignal,
+  ): Promise<ThreadUpdate | null> {
+    const run = this.runs.get(id);
+    if (!run) return null;
+    run.lastAccess = Date.now();
+    if (after === this.revision(run) && run.waiters.size < 32) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(finish, 3500);
+        // Cleanup is shared by mutation, timeout, and disconnect.
+        function finish() {
+          clearTimeout(timer);
+          run!.waiters.delete(finish);
+          signal.removeEventListener("abort", finish);
+          resolve();
+        }
+        run.waiters.add(finish);
+        signal.addEventListener("abort", finish, { once: true });
+        if (signal.aborted) finish();
+      });
+    }
+    if (after === this.revision(run)) return {};
+    const snapshot = (run.snapshot ??= {
+      thread: { ...run.thread, live: run.busy },
+      revision: this.revision(run),
+      turns: boundedTurns(run.turns),
+      approvals: [...run.approvals.values()]
+        .filter((a) => !a.resolving)
+        .map(({ id, title, detail }) => ({ id, title, detail })),
+      canSend: true,
+      busy: run.busy,
+    });
+    return { snapshot };
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.history.stop();
+    for (const run of this.runs.values()) clearTimeout(run.idle);
+    this.connection?.stop();
+  }
+
+  private newRun(thread: ThreadSummary, attached = false): Run {
+    return {
+      thread,
+      revision: 0,
+      turns: [],
+      approvals: new Map(),
+      busy: false,
+      attached,
+      actions: new Map(),
+      waiters: new Set(),
+      lastAccess: Date.now(),
+      idle: undefined,
+    };
+  }
+
+  private armIdle(run: Run): void {
+    if (this.stopped || run.busy || run.idle) return;
+    run.idle = setTimeout(
+      () => {
+        run.idle = undefined;
+        if (run.busy) return;
+        if (Date.now() - run.lastAccess < idleRetention) {
+          this.armIdle(run);
+          return;
+        }
+        this.runs.delete(run.thread.id);
+        if (run.attached) {
+          void this.connection
+            ?.request("thread/unsubscribe", { threadId: run.thread.id })
+            .catch(() => {});
+        }
+      },
+      Math.max(1, idleRetention - (Date.now() - run.lastAccess)),
+    );
+    run.idle.unref();
+  }
+
+  private revision(run: Run): string {
+    return `${this.generation}:${run.revision}`;
+  }
+  private changed(run: Run): void {
+    run.revision++;
+    run.snapshot = undefined;
+    run.lastAccess = Date.now();
+    this.armIdle(run);
+    for (const wake of run.waiters) wake();
+  }
+  private rpc(): CodexConnection {
+    if (this.stopped)
+      throw new ServiceError("The thread runtime is stopping.", 503);
+    if (this.connection) return this.connection;
+    this.connection = new CodexConnection(
+      this.environment,
+      30_000,
+      (message) => this.event(message),
+      () => {
+        this.connection = undefined;
+        for (const run of this.runs.values()) {
+          run.attached = false;
+          run.busy = false;
+          run.approvals.clear();
+          run.interrupt = undefined;
+          for (const turn of run.turns)
+            if (turn.state === "running") turn.state = "interrupted";
+          this.changed(run);
+        }
+      },
+    );
+    return this.connection;
+  }
+
+  private event(message: RpcObject): void {
+    const params = object(message.params);
+    const run = this.runs.get(string(params.threadId));
+    if (typeof message.id === "string" || typeof message.id === "number") {
+      this.approvalRequest(run, message.id, string(message.method), params);
+      return;
+    }
+    if (!run) return;
+    switch (message.method) {
+      case "turn/started":
+      case "turn/completed": {
+        const turn = codexTurn(object(params.turn));
+        if (!turn) return;
+        const existing = run.turns.find((entry) => entry.id === turn.id);
+        if (existing) {
+          existing.state = turn.state;
+          existing.durationMs =
+            turn.durationMs ??
+            (turn.state !== "running" && existing.startedAt
+              ? Date.now() - existing.startedAt
+              : undefined);
+          for (const item of turn.items) this.upsert(existing, item);
+        } else {
+          if (turn.state === "running") turn.startedAt ??= Date.now();
+          run.turns.push(turn);
+          run.turns = run.turns.slice(-8);
+        }
+        run.busy = message.method === "turn/started";
+        run.thread.updatedAt = Date.now();
+        if (!run.busy) {
+          run.approvals.clear();
+          run.interrupt = undefined;
+        }
+        break;
+      }
+      case "item/started":
+      case "item/completed":
+      case "item/agentMessage/delta": {
+        const turn = run.turns.find((entry) => entry.id === params.turnId);
+        if (!turn) return;
+        if (message.method === "item/agentMessage/delta") {
+          const item = turn.items.find((entry) => entry.id === params.itemId);
+          if (item)
+            this.upsert(turn, {
+              ...item,
+              text: (item.text + string(params.delta)).slice(
+                0,
+                threadTextLimit,
+              ),
+            });
+          else if (typeof params.itemId === "string")
+            this.upsert(turn, {
+              id: params.itemId,
+              kind: "commentary",
+              text: string(params.delta).slice(0, threadTextLimit),
+            });
+        } else {
+          const row = object(params.item);
+          const item = codexItem(
+            // Web search has no item status in App Server's wire schema.
+            row.type === "webSearch" && message.method === "item/started"
+              ? { ...row, status: "inProgress" }
+              : row,
+            message.method === "item/completed",
+          );
+          if (!item) return;
+          if (item.kind === "prompt" && run.thread.title === "Codex thread")
+            run.thread.title = threadTitle(item.text, run.thread.title);
+          this.upsert(turn, item);
+        }
+        break;
+      }
+      case "turn/plan/updated": {
+        const turn = run.turns.find(
+          (entry) => entry.id === params.turnId && entry.state === "running",
+        );
+        if (!turn) return;
+        const previous = [...turn.items]
+          .reverse()
+          .find((item) => item.kind === "summary");
+        if (previous && previous.label !== "Plan") return;
+        const active = entries(params.plan).find(
+          (step) => step.status === "inProgress",
+        );
+        const text = summaryHeading(active?.step);
+        if ((previous?.text ?? "") === text) return;
+        this.upsert(turn, {
+          id: `slz-plan-summary:${run.revision}`,
+          kind: "summary",
+          label: "Plan",
+          text,
+        });
+        break;
+      }
+      case "thread/name/updated": {
+        run.thread.title = threadTitle(
+          string(params.threadName),
+          run.thread.title,
+        );
+        break;
+      }
+      case "serverRequest/resolved":
+        for (const [id, approval] of run.approvals) {
+          if (approval.rpcID === params.requestId) run.approvals.delete(id);
+        }
+        break;
+      default:
+        return;
+    }
+    this.changed(run);
+  }
+
+  private upsert(turn: ThreadTurn, item: ThreadItem): void {
+    const index = turn.items.findIndex((entry) => entry.id === item.id);
+    if (index >= 0) turn.items[index] = item;
+    else turn.items.push(item);
+    if (turn.items.length > threadItemLimit) {
+      const removable = turn.items.findIndex(
+        (entry) =>
+          entry.kind === "activity" ||
+          entry.kind === "commentary" ||
+          entry.kind === "summary",
+      );
+      turn.items.splice(Math.max(0, removable), 1);
+    }
+  }
+
+  private approvalRequest(
+    run: Run | undefined,
+    id: number | string,
+    method: string,
+    params: RpcObject,
+  ): void {
+    if (
+      !run ||
+      run.approvals.size >= 8 ||
+      (method !== "item/commandExecution/requestApproval" &&
+        method !== "item/fileChange/requestApproval")
+    ) {
+      this.connection?.rejectRequest(id);
+      return;
+    }
+    const network = object(params.networkApprovalContext);
+    const title = network.host
+      ? "Allow network access?"
+      : method === "item/fileChange/requestApproval"
+        ? "Allow file changes?"
+        : "Run this command?";
+    const detail = [
+      string(network.host) || string(params.command),
+      string(params.reason),
+    ]
+      .filter(Boolean)
+      .join("\n")
+      .slice(0, 2000);
+    const approvalId = randomUUID();
+    run.approvals.set(approvalId, {
+      id: approvalId,
+      rpcID: id,
+      title,
+      detail,
+      resolving: false,
+    });
+    this.changed(run);
+  }
+}
+
+export function installLiveCodexRoutes(app: Express, live: LiveCodex): void {
+  app.get("/live-codex", (_req, res) => {
+    res.json({ threads: live.catalog() });
+  });
+  app.post("/live-codex", async (req, res) => {
+    const { cwd, requestId } = req.body ?? {};
+    if (
+      typeof cwd !== "string" ||
+      !cwd.startsWith("/") ||
+      cwd.includes("\0") ||
+      !validId(requestId)
+    )
+      throw new ServiceError("Invalid thread launch.", 400);
+    res.json({ thread: await live.start(cwd, requestId) });
+  });
+  app.get("/live-codex/:id", async (req, res) => {
+    if (!validThreadId(req.params.id))
+      throw new ServiceError("Invalid thread.", 400);
+    const controller = new AbortController();
+    res.once("close", () => controller.abort());
+    const update = await live.update(
+      req.params.id,
+      string(req.query.after),
+      controller.signal,
+    );
+    if (!res.destroyed) res.json({ update });
+  });
+  app.post("/live-codex/:id/turns", async (req, res) => {
+    const { requestId, text, thread } = req.body ?? {};
+    if (
+      !validThreadId(req.params.id) ||
+      !validId(requestId) ||
+      typeof text !== "string" ||
+      !text.trim() ||
+      text.length > 16_000 ||
+      thread?.id !== req.params.id ||
+      thread?.provider !== "codex"
+    )
+      throw new ServiceError("Invalid turn request.", 400);
+    await live.send(thread as ThreadSummary, requestId, text);
+    res.json({ ok: true });
+  });
+  app.post("/live-codex/:id/interrupt", async (req, res) => {
+    const { turnId } = req.body ?? {};
+    if (!validThreadId(req.params.id) || !validId(turnId))
+      throw new ServiceError("Invalid turn request.", 400);
+    await live.interrupt(req.params.id, turnId);
+    res.json({ ok: true });
+  });
+  app.post("/live-codex/:id/approvals", (req, res) => {
+    const { approvalId, decision } = req.body ?? {};
+    if (
+      !validThreadId(req.params.id) ||
+      typeof approvalId !== "string" ||
+      (decision !== "accept" && decision !== "decline")
+    )
+      throw new ServiceError("Invalid approval.", 400);
+    live.approve(req.params.id, approvalId, decision);
+    res.json({ ok: true });
+  });
+}

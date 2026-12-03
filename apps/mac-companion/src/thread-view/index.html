@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; media-src blob:; frame-src 'self' slz-thread-preview:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Threads · SlopZooka</title>
+  <link rel="stylesheet" href="./ui.css">
+  <script defer src="./ui.js"></script>
+</head>
+<body>
+  <aside id="catalog" hidden aria-label="Thread catalog">
+    <a class="back" href="/">SlopZooka</a>
+    <div class="catalog-heading flex items-center justify-between gap-2">
+      <h1>Threads</h1>
+      <button id="refresh" type="button" class="icon-button" aria-label="Refresh threads" title="Refresh threads">↻</button>
+    </div>
+    <label class="sr-only" for="search">Search threads</label>
+    <input id="search" type="search" placeholder="Search threads">
+    <form id="new-thread" hidden>
+      <label class="sr-only" for="workspace">Project for new Codex thread</label>
+      <select id="workspace"></select>
+      <button type="submit"><span aria-hidden="true">＋</span>New Codex thread</button>
+    </form>
+    <p id="catalog-status" class="notice" role="status"></p>
+    <nav id="thread-list" aria-label="Threads"></nav>
+  </aside>
+  <main id="conversation" aria-label="Conversation">
+    <header>
+      <div class="flex min-w-0 items-center gap-2">
+        <button id="toggle-catalog" type="button" class="icon-button" aria-controls="catalog" aria-expanded="true" aria-label="Hide thread list" title="Hide thread list" hidden><span aria-hidden="true"></span></button>
+        <div class="min-w-0">
+          <h2 id="title">Threads</h2>
+          <div id="provider" class="provider"></div>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="connection" class="state" role="status"></span>
+        <button id="toggle-details" type="button" class="icon-button" aria-controls="thread-details" aria-expanded="false" aria-label="Thread details" title="Thread details" hidden>
+          <span aria-hidden="true">☷</span>
+        </button>
+        <button id="resume" class="quiet" type="button" hidden>Resume in Terminal</button>
+      </div>
+    </header>
+    <div id="history" tabindex="0" aria-label="Thread messages">
+      <div id="turns"></div>
+      <button type="button" id="jump" hidden>Jump to latest ↓</button>
+    </div>
+    <aside id="thread-details" aria-label="Thread details" hidden>
+      <div class="details-heading"><h2>Details</h2><span id="details-status" role="status"></span></div>
+      <div id="details-body"></div>
+    </aside>
+    <footer>
+      <p id="message" class="notice" role="status"></p>
+      <div id="approvals"></div>
+      <form id="composer" hidden>
+        <label class="sr-only" for="input">Message</label>
+        <textarea id="input" rows="1" maxlength="16000" placeholder="Message Codex"></textarea>
+        <div class="composer-tools flex items-center justify-between gap-3">
+          <span id="project"></span>
+          <button type="submit" id="send" aria-label="Send message" title="Send message"><span aria-hidden="true">↑</span></button>
+        </div>
+      </form>
+    </footer>
+  </main>
+</body>
+</html>

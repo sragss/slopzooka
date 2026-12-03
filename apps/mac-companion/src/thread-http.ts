@@ -1,0 +1,564 @@
+import { threadContext } from "./thread-context.js";
+import {
+  threadArtifact,
+  threadPreviewCSP,
+  viewedThreadImage,
+} from "./thread-artifacts.js";
+import { randomUUID } from "node:crypto";
+import { realpath, stat } from "node:fs/promises";
+import path from "node:path";
+import type { Express, Request } from "express";
+import type { SDKSessionInfo } from "@anthropic-ai/claude-agent-sdk";
+import { validId } from "../../../packages/protocol/src/index.js";
+import {
+  validThreadId,
+  validThreadIcon,
+  type ThreadCatalog,
+  type ThreadIdentity,
+  type ThreadItem,
+  type ThreadSnapshot,
+  type ThreadSummary,
+  type ThreadTurn,
+  type ThreadUpdate,
+} from "../../../packages/protocol/src/threads.js";
+import { CodexThreads } from "./codex-threads.js";
+import { entries, object, string } from "./codex-connection.js";
+import {
+  boundedTurns,
+  codexSummary,
+  readCodexTurns,
+  threadTextLimit,
+  threadTitle,
+} from "./thread-projection.js";
+import { ServiceError } from "./errors.js";
+import type { Logger } from "./logger.js";
+import type { SessionServiceClient } from "./session-service-client.js";
+import type { WorkspaceService } from "./workspace.js";
+import type { headsetCodexLaunch } from "./preview-launch.js";
+import { resumeThreadTerminal } from "./codex-http.js";
+import { ThreadIconCache } from "./thread-icons.js";
+
+const directoryExists = (cwd: string) =>
+  stat(cwd).then(
+    (s) => s.isDirectory(),
+    () => false,
+  );
+const notFound = () =>
+  new ServiceError("This thread is unavailable on the Mac.", 404);
+const claudeSDK = () => import("@anthropic-ai/claude-agent-sdk");
+const codexFilter = {
+  archived: false,
+  currentAccountOnly: true,
+  modelProviders: [],
+  sourceKinds: ["cli", "vscode", "appServer", "exec"],
+};
+
+function identity(req: Request): ThreadIdentity {
+  const { provider, id } = req.params;
+  if ((provider !== "codex" && provider !== "claude") || !validThreadId(id))
+    throw notFound();
+  return { provider, id };
+}
+
+class ThreadHistory {
+  constructor(private readonly codex: CodexThreads) {}
+
+  async listCodex(): Promise<ThreadSummary[]> {
+    return this.codex.withReader(async (rpc) => {
+      const recent = await rpc.request("thread/list", {
+        ...codexFilter,
+        limit: 25,
+        sortKey: "updated_at",
+      });
+      const sections = await rpc
+        .request("threadSection/list", {})
+        .catch(() => ({}));
+      const pinned = entries(object(sections).data).find(
+        (section) => section.name === "Pinned",
+      );
+      const pins = pinned
+        ? entries(
+            (
+              (await rpc
+                .request("thread/list", {
+                  ...codexFilter,
+                  limit: 25,
+                  sectionId: pinned.id,
+                  sortKey: "section_position",
+                })
+                .catch(() => ({}))) as { data?: unknown }
+            ).data,
+          )
+        : [];
+      const pinnedIDs = new Set(pins.map((row) => row.id));
+      const threads = new Map<string, ThreadSummary>();
+      for (const row of [...pins, ...entries(recent.data)]) {
+        const summary = codexSummary(row);
+        if (summary && !threads.has(summary.id))
+          threads.set(summary.id, {
+            ...summary,
+            pinned: pinnedIDs.has(summary.id),
+          });
+      }
+      return [...threads.values()];
+    });
+  }
+
+  async listClaude(): Promise<ThreadSummary[]> {
+    const sdk = await claudeSDK();
+    return (await sdk.listSessions({ limit: 30 })).flatMap(
+      (row) => this.claudeSummary(row) ?? [],
+    );
+  }
+
+  async claude(id: string): Promise<ThreadSummary> {
+    const sdk = await claudeSDK();
+    const row = await sdk.getSessionInfo(id);
+    const summary = row && this.claudeSummary(row);
+    if (!summary) throw notFound();
+    return {
+      ...summary,
+      canResumeTerminal: await directoryExists(summary.cwd),
+    };
+  }
+
+  private claudeSummary(row: SDKSessionInfo): ThreadSummary | undefined {
+    if (
+      !row ||
+      !validThreadId(row.sessionId) ||
+      !row.cwd ||
+      !path.isAbsolute(row.cwd) ||
+      row.cwd.includes("\0")
+    )
+      return;
+    return {
+      provider: "claude",
+      id: row.sessionId,
+      cwd: row.cwd,
+      title: threadTitle(row.customTitle || row.summary, "Claude Code session"),
+      updatedAt: row.lastModified,
+      canResumeTerminal: false,
+    };
+  }
+
+  async codexSummary(id: string): Promise<ThreadSummary> {
+    return this.codex.withReader(async (rpc) => {
+      const result = await rpc.request("thread/list", {
+        ...codexFilter,
+        includedThreadIds: [id],
+        limit: 1,
+      });
+      const row = entries(result.data).find((row) => row.id === id);
+      // Older builds may ignore includedThreadIds. The exact result is required.
+      const summary = row && codexSummary(row);
+      if (!summary) throw notFound();
+      return {
+        ...summary,
+        canResumeTerminal: await directoryExists(summary.cwd),
+      };
+    });
+  }
+
+  async snapshot(
+    target: ThreadIdentity,
+    liveCapable: boolean,
+    instance: string,
+  ): Promise<ThreadSnapshot> {
+    if (target.provider === "codex") {
+      const thread = await this.codexSummary(target.id);
+      const turns = await readCodexTurns(this.codex, target.id);
+      return {
+        thread,
+        revision: `history:${instance}`,
+        turns: boundedTurns(turns),
+        approvals: [],
+        canSend: liveCapable && thread.canResumeTerminal,
+        busy: false,
+      };
+    }
+    const thread = await this.claude(target.id);
+    const sdk = await claudeSDK();
+    const history = await sdk.getSessionMessages(target.id, {
+      dir: thread.cwd,
+    });
+    const turns: ThreadTurn[] = [];
+    let turn: ThreadTurn | undefined;
+    for (const row of history.slice(-100)) {
+      const message = object(row.message);
+      const blocks =
+        typeof message.content === "string"
+          ? [{ type: "text", text: message.content }]
+          : entries(message.content);
+      const items = blocks.flatMap((part, i): ThreadItem[] => {
+        const id = `${row.uuid}:${i}`;
+        if (part.type === "text")
+          return [
+            {
+              id,
+              kind: row.type === "user" ? "prompt" : "answer",
+              text: string(part.text).slice(0, threadTextLimit),
+            },
+          ];
+        return part.type === "tool_use"
+          ? [
+              {
+                id,
+                kind: "activity",
+                label: "Tool",
+                text: string(part.name).slice(0, 160),
+              },
+            ]
+          : [];
+      });
+      if (!items.length) continue;
+      if (!turn || items.some((item) => item.kind === "prompt")) {
+        turn = { id: row.uuid, state: "completed", items: [] };
+        turns.push(turn);
+      }
+      turn.items.push(...items);
+    }
+    return {
+      thread,
+      revision: `history:${instance}`,
+      turns: boundedTurns(turns),
+      approvals: [],
+      canSend: false,
+      busy: false,
+    };
+  }
+}
+
+function publicUpdate(update: ThreadUpdate): ThreadUpdate {
+  const { snapshot } = update;
+  if (!snapshot) return update;
+  return {
+    snapshot: {
+      ...snapshot,
+      turns: snapshot.turns.map((turn) => ({
+        ...turn,
+        items: turn.items.map((item) => ({
+          ...item,
+          imagePath: undefined,
+          ...(item.sources
+            ? {
+                sources: item.sources.map(({ id, name }) => ({ id, name })),
+              }
+            : {}),
+        })),
+      })),
+    },
+  };
+}
+
+export function installThreadRoutes(
+  app: Express,
+  codex: CodexThreads,
+  sessions: SessionServiceClient,
+  workspaces: WorkspaceService,
+  logger: Logger,
+  supportsLive: () => boolean,
+  bindPreview?: ReturnType<typeof headsetCodexLaunch>,
+): void {
+  const history = new ThreadHistory(codex);
+  const icons = new ThreadIconCache(codex);
+  app.get("/api/threads/icon/:kind/:id", async (req, res) => {
+    const { kind, id } = req.params;
+    if (
+      (kind !== "app" && kind !== "site" && kind !== "mcp") ||
+      !validThreadIcon(kind, id)
+    )
+      throw notFound();
+    res.set("Cache-Control", "no-store").json(await icons.get({ kind, id }));
+  });
+  const instance = randomUUID();
+  let catalog: Promise<ThreadCatalog> | undefined;
+  app.get("/api/threads", async (_req, res) => {
+    catalog ??= loadCatalog().finally(() => {
+      catalog = undefined;
+    });
+    res.json(await catalog);
+  });
+  async function loadCatalog(): Promise<ThreadCatalog> {
+    const warnings: ThreadCatalog["warnings"] = {};
+    const safe = (
+      provider: ThreadIdentity["provider"],
+      read: Promise<ThreadSummary[]>,
+    ) =>
+      read.catch(() => {
+        logger.warn("catalog.unavailable", { provider });
+        warnings[provider] =
+          `${provider === "claude" ? "Claude Code" : "Codex"} history is unavailable on this Mac.`;
+        return [];
+      });
+    const canStartCodex = supportsLive();
+    const [codexRows, claudeRows, projects, active] = await Promise.all([
+      safe("codex", history.listCodex()),
+      safe("claude", history.listClaude()),
+      workspaces.listWorkspaces(30),
+      canStartCodex
+        ? sessions.request<{ threads: ThreadSummary[] }>("/live-codex")
+        : { threads: [] },
+    ]);
+    const local = new Map(codexRows.map((thread) => [thread.id, thread]));
+    for (const thread of active.threads)
+      local.set(thread.id, { ...local.get(thread.id), ...thread });
+    const rows = [...local.values(), ...claudeRows];
+    const threads = await Promise.all(
+      rows.map(async (thread) => ({
+        ...thread,
+        canResumeTerminal: await directoryExists(thread.cwd),
+      })),
+    );
+    return {
+      threads,
+      warnings,
+      canStartCodex,
+      workspaces: projects
+        .filter((project) => project.existsOnDisk)
+        .map((project) => ({
+          id: project.workspaceId,
+          title: project.name ?? project.repo.name,
+        })),
+    };
+  }
+
+  app.post("/api/threads/codex", async (req, res) => {
+    const { requestId, workspaceId } = req.body ?? {};
+    if (!validId(requestId) || !validId(workspaceId))
+      throw new ServiceError("Choose a project first.", 400);
+    requireLive();
+    const workspace = await workspaces.getWorkspace(workspaceId);
+    const cwd = await realpath(workspace.worktreePath).catch(() => {
+      throw new ServiceError("The project folder is missing.", 409);
+    });
+    res
+      .status(201)
+      .json(await sessions.request("/live-codex", "POST", { requestId, cwd }));
+  });
+
+  const pending = new Set<AbortController>();
+  app.get("/api/threads/:provider/:id", async (req, res) => {
+    const target = identity(req);
+    const after = string(req.query.after).slice(0, 100);
+    const canSend = target.provider === "codex" && supportsLive();
+    if (res.destroyed) return;
+    if (canSend) {
+      if (pending.size >= 64)
+        throw new ServiceError("Too many viewers. Try again shortly.", 503);
+      const controller = new AbortController();
+      res.once("close", () => controller.abort());
+      pending.add(controller);
+      try {
+        const { update } = await sessions.request<{
+          update: ThreadUpdate | null;
+        }>(
+          `/live-codex/${target.id}?after=${encodeURIComponent(after)}`,
+          "GET",
+          undefined,
+          undefined,
+          controller.signal,
+        );
+        if (res.destroyed) return;
+        if (update) {
+          res.json(publicUpdate(update));
+          return;
+        }
+      } catch (error) {
+        if (res.destroyed) return;
+        throw error;
+      } finally {
+        pending.delete(controller);
+      }
+    }
+    const historyRevision = `${instance}:${canSend}`;
+    if (after === `history:${historyRevision}`) {
+      res.json({});
+      return;
+    }
+    res.json(
+      publicUpdate({
+        snapshot: await history.snapshot(target, canSend, historyRevision),
+      }),
+    );
+  });
+
+  app.get("/api/threads/:provider/:id/context", async (req, res) => {
+    const target = identity(req);
+    const owned =
+      target.provider === "codex" && supportsLive()
+        ? await sessions.request<{ update: ThreadUpdate | null }>(
+            `/live-codex/${target.id}`,
+          )
+        : undefined;
+    const thread =
+      owned?.update?.snapshot?.thread ??
+      (target.provider === "codex"
+        ? await history.codexSummary(target.id)
+        : await history.claude(target.id));
+    res.set("Cache-Control", "no-store").json(await threadContext(thread.cwd));
+  });
+
+  app.post("/api/threads/:provider/:id/turns", async (req, res) => {
+    const thread = identity(req);
+    const { requestId, text } = req.body ?? {};
+    if (
+      thread.provider !== "codex" ||
+      !validId(requestId) ||
+      typeof text !== "string" ||
+      !text.trim() ||
+      text.length > 16_000
+    )
+      throw new ServiceError("Invalid message.", 400);
+    requireLive();
+    const owned = await sessions.request<{ update: ThreadUpdate | null }>(
+      `/live-codex/${thread.id}`,
+    );
+    const summary =
+      owned.update?.snapshot?.thread ?? (await history.codexSummary(thread.id));
+    res.json(
+      await sessions.request(`/live-codex/${thread.id}/turns`, "POST", {
+        requestId,
+        text,
+        thread: summary,
+      }),
+    );
+  });
+
+  app.post("/api/threads/:provider/:id/interrupt", async (req, res) => {
+    const thread = identity(req);
+    if (thread.provider !== "codex") throw notFound();
+    const { turnId } = req.body ?? {};
+    if (!validId(turnId)) throw new ServiceError("Invalid turn request.", 400);
+    requireLive();
+    res.json(
+      await sessions.request(`/live-codex/${thread.id}/interrupt`, "POST", {
+        turnId,
+      }),
+    );
+  });
+
+  app.post("/api/threads/:provider/:id/approvals", async (req, res) => {
+    const thread = identity(req);
+    if (thread.provider !== "codex") throw notFound();
+    const { approvalId, decision } = req.body ?? {};
+    requireLive();
+    res.json(
+      await sessions.request(`/live-codex/${thread.id}/approvals`, "POST", {
+        approvalId,
+        decision,
+      }),
+    );
+  });
+
+  const previewDocuments = new Map<string, { html: string; expires: number }>();
+  app.get("/thread/preview/:token", (req, res) => {
+    const preview = previewDocuments.get(req.params.token);
+    if (!preview || preview.expires < Date.now()) throw notFound();
+    res
+      .set({
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": threadPreviewCSP,
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+      })
+      .type("html")
+      .send(preview.html);
+  });
+
+  app.post("/api/threads/:provider/:id/artifact", async (req, res) => {
+    const target = identity(req);
+    if (target.provider !== "codex") throw notFound();
+    const owned = supportsLive()
+      ? await sessions.request<{ update: ThreadUpdate | null }>(
+          `/live-codex/${target.id}`,
+        )
+      : undefined;
+    const { reference, edits } = req.body ?? {};
+    const viewed =
+      typeof reference === "string"
+        ? /^(viewed|viewed-thumbnail)\/(.+)$/.exec(reference)
+        : null;
+    if (viewed) {
+      const itemId = viewed[2];
+      if (!validId(itemId)) throw notFound();
+      const snapshot =
+        owned?.update?.snapshot ??
+        (await history.snapshot(target, false, instance));
+      const imagePath = snapshot.turns
+        .flatMap((turn) => turn.items)
+        .flatMap((item) => [
+          ...(item.imagePath
+            ? [{ id: item.id, imagePath: item.imagePath }]
+            : []),
+          ...(item.sources ?? []),
+        ])
+        .find((entry) => entry.id === itemId)?.imagePath;
+      if (!imagePath) throw notFound();
+      res
+        .set("Cache-Control", "no-store")
+        .json(
+          await viewedThreadImage(
+            snapshot.thread,
+            imagePath,
+            viewed[1] === "viewed-thumbnail",
+          ),
+        );
+      return;
+    }
+    const thread =
+      owned?.update?.snapshot?.thread ??
+      (await history.codexSummary(target.id));
+    const artifact = await threadArtifact(thread, reference, edits);
+    res.set("Cache-Control", "no-store");
+    if (
+      artifact.type !== "text/html" ||
+      !artifact.text ||
+      req.body?.native === true
+    ) {
+      res.json(artifact);
+      return;
+    }
+    while (previewDocuments.size >= 24)
+      previewDocuments.delete(previewDocuments.keys().next().value!);
+    const token = randomUUID();
+    previewDocuments.set(token, {
+      html: artifact.text,
+      expires: Date.now() + 5 * 60_000,
+    });
+    res.json({
+      name: artifact.name,
+      type: artifact.type,
+      previewURL: "/thread/preview/" + token,
+    });
+  });
+
+  app.post("/api/threads/:provider/:id/resume", async (req, res) => {
+    const target = identity(req);
+    const { sessionId } = req.body ?? {};
+    if (!validId(sessionId))
+      throw new ServiceError("Invalid terminal request.", 400);
+    const thread =
+      target.provider === "codex"
+        ? await history.codexSummary(target.id)
+        : await history.claude(target.id);
+    const session = await resumeThreadTerminal(
+      thread,
+      target.provider,
+      sessionId,
+      sessions,
+      workspaces,
+      target.provider === "codex" && bindPreview
+        ? () => bindPreview(req, sessionId)
+        : undefined,
+    );
+    res.status(201).json({ session });
+  });
+
+  function requireLive(): void {
+    if (!supportsLive())
+      throw new ServiceError(
+        "Restart the Mac session service to enable live Codex threads.",
+        503,
+      );
+  }
+}

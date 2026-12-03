@@ -57,18 +57,54 @@ Portless is optional. The registry adapter is tested against the Portless 0.14 s
 
 Agent commands use their normal permission behavior.
 
-## Codex threads
+## Threads
 
-The headset's **Repos → Codex threads** reads the latest 25 saved threads
-through the installed Codex CLI's app-server interface, using the same login-shell
-command as terminal launches (`SLOPZOOKA_CODEX_COMMAND`, or `codex`). Codex owns its
-history under `CODEX_HOME` (normally `~/.codex`); SlopZooka does not parse its
-database or transcripts. Update Codex if the catalog reports it is unavailable.
+Open **Threads** from the Mac dashboard or Vision Pro launcher. The catalog shows
+recent local Codex and Claude Code threads. It includes local Codex pins when the
+installed App Server exposes them. New Codex threads start in one of your existing
+SlopZooka projects. Open the same thread on the Mac and headset to follow one
+running turn.
 
-Resume requires an updated session service. If prompted, use **Restart Session
-Service** when ready to end its existing terminals; updating the HTTP companion
-alone preserves the older service. Thread titles and conversation contents are
-not written to SlopZooka diagnostics.
+Codex history and execution use the installed CLI's App Server
+(`SLOPZOOKA_CODEX_COMMAND`, or `codex`). Claude Code browsing uses the Agent SDK
+to read local history. **Resume in Terminal** runs the installed Claude Code
+binary (`SLOPZOOKA_CLAUDE_COMMAND`, or `claude`) in the original folder.
+In a live Codex thread, progress appears between messages and folds into an
+activity row when the turn ends. When Codex publishes a running summary or an
+active plan step, it appears as one expandable row with the tool calls underneath.
+Active commands and writes show a short label
+with a horizontal shimmer. Activity and Sources show connector logos and
+website favicons when available. Custom MCP activity prefers the icon
+advertised by the tool, then the server icon. For public sites, Google's favicon service
+receives the domain name. Viewed images appear in an expandable thumbnail
+strip and open at full size when selected. Choose **Stop turn** in the composer to
+interrupt the active turn from either viewer. Claude Code continues in its
+terminal. Threads started in other apps are available as saved history. Thread
+messages render Markdown, including tables with aligned columns and code blocks
+with a **Copy** button. Mermaid, display math, and supported code languages
+render on demand.
+
+The **Thread details** button beside the conversation status opens the repository
+and branch, tracked changes against HEAD, linked outputs, sources, and active
+work reported by the thread.
+
+Codex previews can read files from a chat’s generated `outputs` folder under
+`~/Documents/Codex` and its thread-scoped visualization folder. They show still
+images, GIFs, short audio and video, and interactive HTML. Choose **Run preview**
+for HTML. Local file links open a sheet in the thread viewer. The sheet supports
+Markdown, PDF, TeX source with an existing sibling PDF, Word documents, slides,
+and spreadsheet drafts. PDF previews show up to the first 24 pages. Word and
+slide previews use LibreOffice on the Mac
+(the standard Applications install, a command-line installation, or
+`SLOPZOOKA_SOFFICE`). Spreadsheet draft
+edits recalculate supported formulas in the preview and leave the source file
+intact.
+
+Live Codex and Claude Code terminal resume require the updated session service.
+If prompted, choose **Restart Session Service** when ready to end its existing
+terminals and live turns. Closing the dashboard, window, or HTTP companion
+leaves the retained session service running. Thread text and tool arguments
+stay out of SlopZooka diagnostics.
 
 ## Diagnostics
 

@@ -8,7 +8,7 @@ import { ServiceError } from "./errors.js";
 // URLs, credentials, focus, and physical geometry never belong in this store.
 export type WindowRecord = {
   id: string;
-  kind: "terminal" | "preview";
+  kind: "terminal" | "preview" | "thread";
   targetID: string;
   name?: string;
   ownerSessionIds?: string[];
@@ -41,7 +41,7 @@ function parseWindowRecords(value: unknown): WindowRecord[] {
       !record ||
       !text(record.id) ||
       !text(record.targetID) ||
-      !["terminal", "preview"].includes(record.kind) ||
+      !["terminal", "preview", "thread"].includes(record.kind) ||
       ids.has(record.id) ||
       (record.ownerSessionIds !== undefined &&
         (record.kind !== "preview" ||

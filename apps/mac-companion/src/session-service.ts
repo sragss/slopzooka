@@ -4,6 +4,11 @@ import {
 } from "../../../packages/protocol/src/diagnostics.js";
 import { CodexWorkers, WORKER_CAPABILITY } from "./codex-workers.js";
 import { installWorkerRoutes } from "./worker-http.js";
+import {
+  LiveCodex,
+  installLiveCodexRoutes,
+  LIVE_CODEX_CAPABILITY,
+} from "./codex-live.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import http from "node:http";
@@ -24,7 +29,8 @@ import {
   SESSION_SERVICE_VERSION,
   CODEX_RESUME_CAPABILITY,
   PREVIEW_ROUTE_CAPABILITY,
-  validCodexThreadId,
+  CLAUDE_RESUME_CAPABILITY,
+  validThreadResume,
   type ServiceInfo,
 } from "./session-service-protocol.js";
 
@@ -80,6 +86,14 @@ async function main() {
     manager,
     diagnostics.logger("codex-workers"),
   );
+  const liveCodex = new LiveCodex(diagnostics.logger("codex-live"), (id) =>
+    manager
+      .summaries()
+      .some(
+        (session) =>
+          session.codexThreadId === id && session.status === "running",
+      ),
+  );
   const eventLoop = monitorEventLoopDelay({ resolution: 20 });
   eventLoop.enable();
   const diagnosticsTimer = setInterval(() => {
@@ -119,6 +133,8 @@ async function main() {
         CODEX_RESUME_CAPABILITY,
         PREVIEW_ROUTE_CAPABILITY,
         WORKER_CAPABILITY,
+        CLAUDE_RESUME_CAPABILITY,
+        LIVE_CODEX_CAPABILITY,
       ],
       logFilePath: diagnostics.store.file,
     } satisfies ServiceInfo),
@@ -127,6 +143,7 @@ async function main() {
     res.json({ ok: await diagnostics.store.flush() }),
   );
   installWorkerRoutes(app, workers);
+  installLiveCodexRoutes(app, liveCodex);
   app.post("/sessions", (req, res) => {
     const {
       workspaceId,
@@ -136,6 +153,7 @@ async function main() {
       environment,
       codexResume,
       previewMcp,
+      claudeResume,
     } = req.body ?? {};
     if (
       !validId(workspaceId) ||
@@ -155,14 +173,16 @@ async function main() {
           previewMcp.args.length > 10 ||
           previewMcp.args.some((arg: unknown) => typeof arg !== "string"))) ||
       (codexResume !== undefined &&
-        (profile !== "codex" ||
-          !validCodexThreadId(codexResume?.threadId) ||
-          typeof codexResume?.title !== "string" ||
-          !codexResume.title.length ||
-          codexResume.title.length > 160 ||
-          /\p{Cc}/u.test(codexResume.title)))
+        (profile !== "codex" || !validThreadResume(codexResume))) ||
+      (claudeResume !== undefined &&
+        (profile !== "claude" || !validThreadResume(claudeResume)))
     )
       throw new ServiceError("Invalid session launch", 400);
+    if (codexResume && liveCodex.owns(codexResume.threadId))
+      throw new ServiceError(
+        "This Codex thread is open in the live viewer.",
+        409,
+      );
     res.json(
       manager.create(
         workspaceId,
@@ -170,7 +190,7 @@ async function main() {
         profile,
         id,
         environment,
-        codexResume,
+        codexResume ?? claudeResume,
         previewMcp,
       ),
     );
@@ -306,6 +326,7 @@ async function main() {
     deadline.unref();
     for (const ws of wss.clients) ws.terminate();
     await workers.close();
+    liveCodex.stop();
     await manager.stop();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));

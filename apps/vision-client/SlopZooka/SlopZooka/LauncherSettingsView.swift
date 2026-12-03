@@ -7,6 +7,8 @@ struct LauncherSettingsView: View {
     @AppStorage("wristMenuHand") private var wrist: Wrist = .left
     @AppStorage(TerminalZoom.defaultStepsKey) private var defaultTerminalZoomSteps = TerminalZoom.initialDefaultSteps
     @AppStorage(TerminalKeyboard.optionAsMetaKey) private var optionAsMeta = false
+    @AppStorage(ThreadApprovalObservation.chimeEnabledKey)
+    private var threadApprovalChimeEnabled = ThreadApprovalObservation.chimeDefault
 
     var body: some View {
         NavigationStack {
@@ -22,6 +24,13 @@ struct LauncherSettingsView: View {
                     Text("Terminal")
                 } footer: {
                     Text("Reset Zoom applies the saved default. Use Option as Meta for shortcuts like Option+B in Codex and Claude Code.")
+                }
+                Section {
+                    Toggle("Spatial approval chime", isOn: $threadApprovalChimeEnabled)
+                } header: {
+                    Text("Threads")
+                } footer: {
+                    Text("Play a short sound from the chat window when a new approval request arrives.")
                 }
                 Section {
                     Text("Hold to talk · Release to send")

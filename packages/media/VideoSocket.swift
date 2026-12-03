@@ -40,9 +40,9 @@ nonisolated final class VideoSocket: @unchecked Sendable {
             self.connection.stateUpdateHandler = { [weak self] state in
                 guard let self else { return }
                 if case .ready = state {
-                    self.connection.send(content: self.request, completion: .contentProcessed { [weak self] error in
-                        guard let self else { return }
-                        if error != nil { self.finish(.connection) } else { self.receive() }
+                    self.connection.send(content: self.request, completion: .contentProcessed { [weak connectionOwner = self] error in
+                        guard let connectionOwner else { return }
+                        if error != nil { connectionOwner.finish(.connection) } else { connectionOwner.receive() }
                     })
                 } else if case .failed = state { self.finish(.connection) }
             }
@@ -101,8 +101,8 @@ nonisolated final class VideoSocket: @unchecked Sendable {
                         for packet in packets where packet.header.kind == .h264 || packet.header.kind == .state {
                             let header = VideoHeader(kind: packet.header.kind == .state ? .stateAcknowledgement : .acknowledgement, streamID: packet.header.streamID, sequence: packet.header.sequence)
                             if let ack = try? VideoPacket(header: header).encoded() {
-                                self.connection.send(content: ack, completion: .contentProcessed { [weak self] error in
-                                    if error != nil { self?.finish(.connection) }
+                                self.connection.send(content: ack, completion: .contentProcessed { [weak connectionOwner = self] error in
+                                    if error != nil { connectionOwner?.finish(.connection) }
                                 })
                             }
                         }

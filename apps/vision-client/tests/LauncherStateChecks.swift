@@ -41,8 +41,9 @@ enum Fixture {
 @main
 struct LauncherStateChecks {
     @MainActor
-    static func main() async {
+    static func main() async throws {
         defer { CompanionTestPreferences.clean() }
+        try checkWidgetProjects()
         var speech = SpeechEndpoint()
         precondition(!speech.shouldFinish(at: 100), "Silence without words must never send")
         speech.received("hello", at: 100)
@@ -238,6 +239,32 @@ struct LauncherStateChecks {
         try! await catalogSwitchChecks(sharedHostIdentity: false, mutateDuringLoad: true)
     }
 
+    private static func checkWidgetProjects() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("slz-widget-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try LauncherWidgetCatalog.publish(hostID: "mac-a", repositories: ["owner/Repo", "owner/other"], to: file)
+        try LauncherWidgetCatalog.publish(hostID: "mac-a", workspaceRepositories: ["owner/repo", "owner/workspace"], to: file)
+        let catalog = LauncherWidgetCatalog.read(from: file)
+        precondition(Set(catalog?.projects.map(\.repository) ?? []) == ["owner/Repo", "owner/other", "owner/workspace"])
+
+        let project = LauncherWidgetProject(hostID: "mac-a", repository: "owner/Repo")!
+        precondition(LauncherWidgetProject(url: project.url) == project)
+        let escaped = LauncherWidgetProject(hostID: "mac+other&host", repository: "owner/repo+% #")!
+        precondition(LauncherWidgetProject(url: escaped.url) == escaped)
+        precondition(project.matches(hostID: "mac-a", repository: "Owner/repo"))
+        precondition(!project.matches(hostID: "mac-b", repository: "owner/Repo"))
+        precondition(!project.matches(hostID: "mac-a", repository: "owner/RepoFork"))
+        precondition(LauncherWidgetProject(url: LauncherWidgetProject.launcherURL) == nil)
+        precondition(LauncherWidgetProject(url: URL(string: "slopzooka://launcher/project?host=a&host=b&repo=owner/name")!) == nil)
+        precondition(LauncherWidgetProject(url: URL(string: "slopzooka://launcher/open?host=a&repo=owner/name")!) == nil)
+
+        try LauncherWidgetCatalog.publish(hostID: "mac-b", workspaceRepositories: ["owner/new"], to: file)
+        let next = LauncherWidgetCatalog.read(from: file)
+        precondition(next?.projects == [LauncherWidgetProject(hostID: "mac-b", repository: "owner/new")!])
+        precondition(LauncherWidgetProject(url: project.url) == project, "Placed widgets retain their original project")
+        print("PASS: widget project links round-trip, match the exact repository and Mac, and survive catalog replacement")
+    }
+
     @MainActor
     static func catalogSwitchChecks(sharedHostIdentity: Bool, mutateDuringLoad: Bool = false) async throws {
         let first = URL(string: "http://first.invalid")!, second = URL(string: "http://second.invalid")!
@@ -247,10 +274,10 @@ struct LauncherStateChecks {
         try credentials.pair(second, hostID: secondID, token: "secret")
         var releaseSessions: CheckedContinuation<Void, Never>?
         var releaseWorkspaces: CheckedContinuation<Void, Never>?
-        var releaseCodex: CheckedContinuation<Void, Never>?
+        var releaseThreads: CheckedContinuation<Void, Never>?
         var pruned = false
         var finishedOldLoad = false
-        var finishedOldCodexLoad = false
+        var finishedOldThreadLoad = false
         let client = CompanionClient(defaults: CompanionTestPreferences.defaults, credentials: credentials) { request in
             let id = request.url!.host! == "first.invalid" ? "first" : "second"
             let path = request.url!.path
@@ -266,17 +293,17 @@ struct LauncherStateChecks {
                 if id == "second" { await withCheckedContinuation { releaseSessions = $0 } }
                 return try json(["sessions": []], for: request)
             case "/api/frontends": return try json(["frontends": []], for: request)
-            case "/api/codex/threads":
+            case "/api/threads":
                 if id == "second" {
-                    await withCheckedContinuation { releaseCodex = $0 }
-                    finishedOldCodexLoad = true
+                    await withCheckedContinuation { releaseThreads = $0 }
+                    finishedOldThreadLoad = true
                 }
                 let threads = (0..<30).map { index in
-                    var thread: [String: Any] = ["id": "\(id)-\(index)", "title": "\(id) thread \(index)", "cwd": "/\(id)/project", "updatedAt": 2000 - index, "available": true]
+                    var thread: [String: Any] = ["id": "\(id)-\(index)", "title": "\(id) thread \(index)", "cwd": "/\(id)/project", "updatedAt": 2000 - index, "provider": "codex", "canResumeTerminal": true]
                     if index == 0 { thread["repository"] = "other/actual-repo" }
                     return thread
                 }
-                return try json(["threads": threads], for: request)
+                return try json(["threads": threads, "warnings": [:], "workspaces": [], "canStartCodex": true], for: request)
             case "/api/workspaces":
                 let workspaces: [[String: Any]] = pruned ? [] : [["workspaceId": id, "repo": repo, "localCheckoutPath": "/clone/\(id)",
                     "worktreePath": "/\(id)", "branchName": "main", "baseRef": "main", "createdAt": "2026-01-01T00:00:00Z",
@@ -300,40 +327,34 @@ struct LauncherStateChecks {
         while state.availableOwners.isEmpty || state.recentWorkspaces.isEmpty || state.recentRepos.isEmpty { await Task.yield() }
         precondition(state.recentRepos.first?.id == "test/first" && state.recentWorkspaces.first?.id == "first")
         precondition(state.availableOwners.first?.login == "first")
-        while state.filteredCodexThreads.isEmpty { await Task.yield() }
-        precondition(state.filteredCodexThreads.count == 25 && state.filteredCodexThreads.first?.id == "first-0")
-        let threads = state.filteredCodexThreads
-        precondition(state.threadRepository(threads[0]) == "other/actual-repo")
-        precondition(state.threadRepository(threads[1]) == "test/first", "Older thread replies can match a known worktree")
-        let updated = Date(timeIntervalSince1970: threads[0].updatedAt)
+        await state.loadThreads(hostID: "first")
+        precondition(state.threadState.value?.threads.first?.id == "first-0")
+        let threads = state.threadState.value!.threads
+        let updated = Date(timeIntervalSince1970: threads[0].updatedAt / 1000)
         precondition(threads[0].age(at: updated.addingTimeInterval(415)) ==
             Duration.seconds(360).formatted(.units(allowed: [.minutes], width: .abbreviated)))
-        precondition(threads[0].age(at: updated.addingTimeInterval(7199)) ==
-            Duration.seconds(3600).formatted(.units(allowed: [.hours], width: .abbreviated)))
-        state.searchText = "actual-repo"
-        precondition(state.filteredCodexThreads.map(\.id) == ["first-0"])
-        state.searchText = "FIRST THREAD 2"
-        precondition(state.filteredCodexThreads.map(\.id) == ["first-2", "first-20", "first-21", "first-22", "first-23", "first-24"],
-            "Thread search must filter only the first 25, preserving catalog order")
-        state.searchText = ""
+        precondition(state.threadRepository(threads[0]) == "other/actual-repo")
+        precondition(state.threadRepository(threads[1]) == "test/first", "Older thread replies can match a known worktree")
         let switching = Task { await client.select(second.absoluteString) }
         while releaseSessions == nil { await Task.yield() }
         precondition(client.current?.id == secondID && client.isReady)
         precondition(client.launcherConnectionLabel == "SlopZooka-second-7777", "Older companions retain their advertised name")
         precondition(state.recentRepos.allSatisfy { $0.id == "test/second" }
             && state.recentWorkspaces.allSatisfy { $0.id == "second" }
-            && state.filteredCodexThreads.allSatisfy { $0.id.hasPrefix("second-") }
+            && state.threadState.value == nil
             && state.availableOwners.allSatisfy { $0.login == "second" },
             "Accepting another Mac must immediately clear the previous Mac's launch choices, even while refresh is stalled")
         releaseSessions!.resume()
-        while releaseWorkspaces == nil || releaseCodex == nil || state.availableOwners.isEmpty || state.recentRepos.isEmpty { await Task.yield() }
+        let staleThreads = Task { await state.loadThreads(hostID: secondID) }
+        while releaseWorkspaces == nil || releaseThreads == nil || state.availableOwners.isEmpty || state.recentRepos.isEmpty { await Task.yield() }
         precondition(state.recentWorkspaces.isEmpty && state.availableOwners.first?.login == "second" && state.recentRepos.first?.id == "test/second",
             "A stalled workspace request must not block repositories or repository owners")
         if mutateDuringLoad {
             await state.pruneMissingWorkspaces()
             precondition(state.recentWorkspaces.isEmpty)
             releaseWorkspaces!.resume()
-            releaseCodex!.resume()
+            releaseThreads!.resume()
+            await staleThreads.value
             while !finishedOldLoad { await Task.yield() }
             precondition(state.recentWorkspaces.isEmpty,
                 "An old initial catalog cannot resurrect workspaces hidden by a later mutation")
@@ -342,13 +363,15 @@ struct LauncherStateChecks {
             return
         }
         await client.select(first.absoluteString)
-        while state.availableOwners.isEmpty || state.recentWorkspaces.isEmpty || state.recentRepos.isEmpty || state.filteredCodexThreads.isEmpty { await Task.yield() }
+        await state.loadThreads(hostID: "first")
+        while state.availableOwners.isEmpty || state.recentWorkspaces.isEmpty || state.recentRepos.isEmpty { await Task.yield() }
         releaseWorkspaces!.resume()
-        releaseCodex!.resume()
+        releaseThreads!.resume()
         await switching.value
-        while !finishedOldCodexLoad { await Task.yield() }
+        await staleThreads.value
+        while !finishedOldThreadLoad { await Task.yield() }
         precondition(state.recentWorkspaces.first?.id == "first" && state.availableOwners.first?.login == "first")
-        precondition(state.filteredCodexThreads.first?.id == "first-0", "A late Codex catalog cannot replace the selected Mac's threads")
+        precondition(state.threadState.value?.threads.first?.id == "first-0", "A late Codex catalog cannot replace the selected Mac's threads")
         guard case .loaded = state.workspaceState else { preconditionFailure("A superseded route cannot replace the loaded workspace state with an error") }
         print("PASS: connection changes clear launch choices, catalogs load independently, and superseded results cannot replace the new state")
     }

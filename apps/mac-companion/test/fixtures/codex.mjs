@@ -68,7 +68,7 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
     }
     draw();
   });
-} else if (args.includes("resume")) {
+} else if (args.includes("resume") || args.includes("--resume")) {
   console.log("RESUMED_FIXTURE");
   process.stdin.on("data", () => process.exit(0));
 } else if (args.includes("app-server")) {
@@ -91,19 +91,26 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
           : null,
     turns: [],
   }));
+  let streamTimer;
+  let turnNumber = 0;
+  let approval;
+  const reply = (id, result) => console.log(JSON.stringify({ id, result }));
+  const notify = (method, params) => console.log(JSON.stringify({ method, params }));
   const lines = readline.createInterface({ input: process.stdin });
   lines.on("line", (line) => {
     const message = JSON.parse(line);
     record({ method: message.method, params: message.params });
     if (mode === "hang" || message.id === undefined) return;
-    if (mode === "oversize") {
-      process.stdout.write("x".repeat(5 * 1024 * 1024));
+    if (mode === "live" && message.id === "approval-fixture" && approval) {
+      const {threadId, turnId} = approval;
+      approval = undefined;
+      notify("serverRequest/resolved", {threadId, requestId: message.id});
+      notify("item/completed", {threadId, turnId, item: {type: "agentMessage", id: "answer", phase: "final_answer", text: "A saved **answer**"}});
+      notify("turn/completed", {threadId, turn: {id: turnId, status: "completed"}});
       return;
     }
-    if (mode === "malformed") {
-      console.log(JSON.stringify({ id: message.id, result: { data: null } }));
-      return;
-    }
+    if (mode === "oversize") { process.stdout.write("x".repeat(5 * 1024 * 1024)); return; }
+    if (mode === "malformed") { console.log(JSON.stringify({ id: message.id, result: { data: null } })); return; }
     let result;
     if (message.method === "initialize") result = {};
     if (message.method === "thread/list")
@@ -144,7 +151,76 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
       }
       result = { thread };
     }
-    console.log(JSON.stringify({ id: message.id, result }));
+    if (mode === "live") {
+      if (message.method === "config/read") {
+        result = { config: { mcp_servers: { fixture_mcp: { url: "https://mcp.example.com/rpc" } } } };
+      }
+      if (message.method === "mcpServerStatus/list") {
+        fs.appendFileSync(path.join(home, "mcp-icon-discoveries"), JSON.stringify(message.params) + "\n");
+        result = { data: [{
+          name: "fixture_mcp",
+          serverInfo: { icons: [{ src: "data:image/png;base64,c2VydmVy" }] },
+          tools: {
+            "mcp__fixture_mcp__inspect_record": { name: "inspect_record", icons: [
+              { theme: "light", src: "data:image/png;base64,dG9vbA==" },
+              { theme: "dark", src: "https://mcp.example.com/icons/dark.png" },
+            ] },
+            "mcp__fixture_mcp__archive_record": { name: "archive_record", icons: [
+              { src: "https://unrelated.example.net/icons/wrong.png" },
+              { src: "data:text/html;base64,dG9vbA==" },
+            ] },
+          },
+        }] };
+      }
+      if (message.method === "app/read") {
+        result = { apps: [
+          { id: "connector_fixture", iconUrl: "https://chatgpt.com/images/ecosystem/apps/gmail/icon.png", iconUrlDark: "/images/ecosystem/apps/gmail/icon-dark.png" },
+          { id: "connector_untrusted", iconUrl: "https://example.invalid/icon.png" },
+        ] };
+      }
+      if (message.method === "threadSection/list") result = { data: [] };
+      if (message.method === "thread/turns/list") result = { data: [] };
+      if (message.method === "thread/start" || message.method === "thread/resume") result = { thread: threads[0] };
+      if (message.method === "turn/interrupt") {
+        const {threadId, turnId} = message.params;
+        clearInterval(streamTimer);
+        if (approval) notify("serverRequest/resolved", {threadId, requestId: "approval-fixture"});
+        approval = undefined;
+        reply(message.id, {});
+        notify("turn/completed", {threadId, turn: {id: turnId, status: "interrupted"}});
+        return;
+      }
+      if (message.method === "turn/start") {
+        const threadId = message.params.threadId;
+        const turn = {id: `turn-fixture-${++turnNumber}`, status: "inProgress", items: []};
+        const turnId = turn.id;
+        reply(message.id, {turn});
+        notify("turn/started", {threadId, turn});
+        notify("item/completed", {threadId, turnId, item: {type: "userMessage", id: "prompt", content: [...message.params.input, {type: "localImage", path: path.join(home, "project", "fixture.png")}]}});
+        notify("item/started", {threadId, turnId, item: {type: "agentMessage", id: "progress", phase: "commentary", text: ""}});
+        const command = {type: "commandExecution", id: "command", command: "cat readme.md", status: "inProgress", commandActions: [{type: "read", path: "readme.md"}]};
+        const plan = {threadId, turnId, plan: [{step: "Check the release files", status: "inProgress"}]};
+        notify("turn/plan/updated", plan);
+        notify("turn/plan/updated", plan);
+        notify("item/started", {threadId, turnId, item: command});
+        notify("item/completed", {threadId, turnId, item: {type: "mcpToolCall", id: "summary-test", server: "codex_app", tool: "update_running_summary", status: "completed", arguments: {labels: ["## Send eight approved emails", "## Update the tracker"], privateField: "private-summary-argument"}}});
+        notify("item/started", {threadId, turnId, item: {type: "mcpToolCall", id: "connector-test", tool: "gmail.search", status: "inProgress", appContext: {connectorId: "connector_fixture", appName: "Gmail"}}});
+        notify("item/started", {threadId, turnId, item: {type: "mcpToolCall", id: "mcp-test", server: "fixture_mcp", tool: "inspect_record", status: "inProgress"}});
+        notify("item/started", {threadId, turnId, item: {type: "webSearch", id: "site-test", query: "", action: {type: "openPage", url: "https://developer.apple.com/documentation?test=example"}}});
+        notify("item/completed", {threadId, turnId, item: {type: "imageView", id: "view-image", path: path.join(home, "project", "fixture.png")}});
+        notify("item/agentMessage/delta", {threadId, turnId, itemId: "progress", delta: "Checking "});
+        streamTimer = setInterval(() => {
+          if (!fs.existsSync(path.join(home, "request-approval"))) return;
+          clearInterval(streamTimer);
+          notify("item/completed", {threadId, turnId, item: {type: "agentMessage", id: "progress", phase: "commentary", text: "Checking files"}});
+          notify("item/completed", {threadId, turnId, item: {...command, status: "completed"}});
+          approval = {threadId, turnId};
+          console.log(JSON.stringify({id: "approval-fixture", method: "item/commandExecution/requestApproval", params: {threadId, turnId, command: "pwd"}}));
+        }, 20);
+        return;
+      }
+    }
+    reply(message.id, result);
   });
   lines.on("close", () => process.exit(0));
 }

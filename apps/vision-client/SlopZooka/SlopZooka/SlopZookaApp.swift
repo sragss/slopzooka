@@ -20,6 +20,7 @@ struct SlopZookaApp: App {
         .windowStyle(.plain)
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.presented)
+        .handlesExternalEvents(matching: [LauncherWidgetProject.sceneMatch])
 
         WindowGroup("Ask SlopZooka", id: CoordinatorState.sceneID, for: String.self) { _ in
             WindowScene(windows: appDelegate.windows, isCoordinator: true) {
@@ -51,6 +52,14 @@ struct SlopZookaApp: App {
         .defaultSize(width: 1200, height: 820)
         .windowStyle(.plain)
         .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+
+        WindowGroup("Thread", id: "thread", for: String.self) { threadWindowID in
+            WindowScene(windows: appDelegate.windows, id: threadWindowID.wrappedValue) {
+                ThreadWindowView(id: threadWindowID.wrappedValue)
+            }
+        }
+        .defaultSize(width: 900, height: 760)
         .defaultLaunchBehavior(.suppressed)
 
         ImmersiveSpace(id: ImmersiveWorkspaceState.sceneID) {

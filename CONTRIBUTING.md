@@ -171,6 +171,11 @@ CI opts into ad-hoc signing with `SLOPZOOKA_SIGN_IDENTITY=-`. Local builds norma
 
 ### Physical Vision Pro checks
 
+For Project Shortcut widget testing, sign both `SlopZooka` and `LauncherWidget`
+with the same development team. Set up `group.com.samragsdale.SlopZooka` for
+both App IDs. If using different bundle identifiers, update the App Group in
+`LauncherWidgetShared.entitlements` and `LauncherWidgetProject.swift` together.
+
 For an isolated Mac notification check, run `pnpm test:terminal-notifications`.
 This builds a small native app around the production terminal renderer, WebView
 bridge, notification state, and a real PTY. A synthetic focus-aware program emits
