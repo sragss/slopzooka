@@ -15,6 +15,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { ServiceError } from "./errors.js";
+import { workspaceVisualizationPrefix } from "./thread-visualization.js";
 import {
   validThreadImageId,
   type ThreadArtifact,
@@ -23,6 +24,7 @@ import {
 
 const execute = promisify(execFile);
 const maxBytes = 10 * 1024 * 1024;
+const maxTextBytes = 512 * 1024;
 const types: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -50,7 +52,8 @@ const unavailable = () =>
 async function resolveArtifact(
   thread: ThreadSummary,
   reference: unknown,
-): Promise<string> {
+  allowWorkspacePreview = false,
+): Promise<{ file: string; info: Stats }> {
   if (
     thread.provider !== "codex" ||
     typeof reference !== "string" ||
@@ -72,6 +75,17 @@ async function resolveArtifact(
     base = path.join(home, "Documents", "Codex");
     if (!inside(base, thread.cwd)) throw unavailable();
     requested = path.join(thread.cwd, ...parts);
+  } else if (
+    allowWorkspacePreview &&
+    reference.startsWith(workspaceVisualizationPrefix) &&
+    (parts[1] === "output" || parts[1] === "outputs") &&
+    parts.length >= 3 &&
+    parts.length <= 6 &&
+    path.extname(parts.at(-1)!).toLowerCase() === ".html" &&
+    path.isAbsolute(thread.cwd)
+  ) {
+    base = path.resolve(thread.cwd);
+    requested = path.join(base, ...parts.slice(1));
   } else if (
     parts[0] === "visualizations" &&
     parts.length === 5 &&
@@ -102,7 +116,7 @@ async function resolveArtifact(
     !Object.hasOwn(types, path.extname(resolved).toLowerCase())
   )
     throw unavailable();
-  return resolved;
+  return { file: resolved, info };
 }
 
 function sameRevision(actual: Stats, expected: Stats): boolean {
@@ -115,7 +129,7 @@ function sameRevision(actual: Stats, expected: Stats): boolean {
   );
 }
 
-async function readViewedImage(file: string, expected: Stats): Promise<Buffer> {
+async function readStableFile(file: string, expected: Stats): Promise<Buffer> {
   const handle = await open(
     file,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -186,7 +200,7 @@ export async function viewedThreadImage(
       ? filename.slice(66)
       : filename;
   if (!thumbnail) {
-    const bytes = await readViewedImage(resolved, info);
+    const bytes = await readStableFile(resolved, info);
     return { name, type, base64: bytes.toString("base64") };
   }
   const key = JSON.stringify([resolved, info.ino, info.mtimeMs, info.size]);
@@ -220,7 +234,7 @@ async function resizeViewedImage(
   const folder = await mkdtemp(path.join(tmpdir(), "slz-viewed-image-"));
   try {
     const input = path.join(folder, `source${path.extname(name)}`);
-    await writeFile(input, await readViewedImage(resolved, revision));
+    await writeFile(input, await readStableFile(resolved, revision));
     const output = path.join(folder, "thumbnail.png");
     await execute(
       "/usr/bin/sips",
@@ -517,11 +531,12 @@ async function spreadsheet(bytes: Buffer, edits: unknown) {
 }
 
 export const threadPreviewCSP =
-  "sandbox allow-scripts; default-src 'none'; base-uri 'none'; style-src 'unsafe-inline'; img-src data: blob:; script-src 'unsafe-inline' https://persistent.oaistatic.com/plugins/visualize/widgets/1.0.59/; form-action 'none'";
+  "sandbox allow-scripts; default-src 'none'; base-uri 'none'; style-src 'unsafe-inline'; img-src data: blob:; script-src 'unsafe-inline' https://persistent.oaistatic.com/plugins/visualize/widgets/1.0.59/ https://persistent.oaistatic.com/plugins/visualize/charts/; form-action 'none'";
 
 function previewDocument(text: string): string {
   return (
     `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="referrer" content="no-referrer">
     <meta http-equiv="Content-Security-Policy" content="${threadPreviewCSP.replace("sandbox allow-scripts; ", "")}">
     <style>
       :root { color-scheme: light dark; font: 15px system-ui; --font-size-base: 15px; --viz-series-1: light-dark(#315ab7,#79aeec); --viz-series-2: light-dark(#a45c27,#e3985d); --viz-series-3: light-dark(#29775c,#68be9a); --viz-series-4: light-dark(#9e4976,#d687b6); }
@@ -540,10 +555,18 @@ export async function threadArtifact(
   thread: ThreadSummary,
   reference: unknown,
   edits: unknown,
+  allowWorkspacePreview = false,
 ): Promise<ThreadArtifact> {
-  const file = await resolveArtifact(thread, reference);
+  const { file, info } = await resolveArtifact(
+    thread,
+    reference,
+    allowWorkspacePreview,
+  );
   const type = types[path.extname(file).toLowerCase()]!;
-  const bytes = await readFile(file);
+  if (allowWorkspacePreview && info.size > maxTextBytes) throw unavailable();
+  const bytes = allowWorkspacePreview
+    ? await readStableFile(file, info)
+    : await readFile(file);
   if (bytes.length > maxBytes) throw unavailable();
   const name = path.basename(file);
   if (type === "office" || type === "spreadsheet") checkOfficeArchive(bytes);
@@ -554,7 +577,7 @@ export async function threadArtifact(
     return { name, type: "document-pages", ...(await pdfPages(pdf)) };
   }
   if (type.startsWith("text/")) {
-    if (bytes.length > 512 * 1024) throw unavailable();
+    if (bytes.length > maxTextBytes) throw unavailable();
     const text = bytes.toString("utf8");
     const compiled =
       type === "text/x-tex" && typeof reference === "string"
@@ -564,7 +587,7 @@ export async function threadArtifact(
           ).catch(() => undefined)
         : undefined;
     const pages = compiled
-      ? await pdfPages(await readFile(compiled)).catch(() => undefined)
+      ? await pdfPages(await readFile(compiled.file)).catch(() => undefined)
       : undefined;
     return {
       ...pages,

@@ -205,7 +205,9 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
             id: "saved-answer",
             type: "agentMessage",
             phase: "final_answer",
-            text: "Saved pinned transcript",
+            text: "Saved pinned transcript\n\n" + ["sampler", "alias"].map((name) =>
+              `\uE200visualize\uE202${JSON.stringify({ path: path.join(threads[29].cwd, "output", name + ".html") })}\uE201`,
+            ).join("\n"),
           }],
         };
         result = { data: message.params.threadId === threads[29].id ? [savedTurn] : [] };

@@ -43,6 +43,12 @@ import { ThreadImages } from "./thread-images.js";
 import type { headsetCodexLaunch } from "./preview-launch.js";
 import { resumeThreadTerminal } from "./codex-http.js";
 import { ThreadIconCache } from "./thread-icons.js";
+import {
+  visualizationMarker,
+  visualizationSpec,
+  workspaceVisualization,
+  workspaceVisualizationPrefix,
+} from "./thread-visualization.js";
 
 const directoryExists = (cwd: string) =>
   stat(cwd).then(
@@ -631,10 +637,40 @@ export function installThreadRoutes(
         );
       return;
     }
-    const thread =
-      owned?.update?.snapshot?.thread ??
-      (await history.codexSummary(target.id));
-    const artifact = await threadArtifact(thread, reference, edits);
+    const workspacePreview =
+      typeof reference === "string" &&
+      reference.length <= 400 &&
+      reference.startsWith(workspaceVisualizationPrefix);
+    const snapshot =
+      owned?.update?.snapshot ??
+      (workspacePreview
+        ? await history.snapshot(target, false, instance, false)
+        : undefined);
+    const thread = snapshot?.thread ?? (await history.codexSummary(target.id));
+    if (workspacePreview) {
+      // A workspace outside the generated Codex directories can serve only HTML
+      // referenced by a visualization marker in this thread's assistant output.
+      const marked = snapshot?.turns.some((turn) =>
+        turn.items.some(
+          (item) =>
+            (item.kind === "answer" || item.kind === "commentary") &&
+            item.text.split(/\r?\n/).some((line) => {
+              const match = visualizationMarker.exec(line.trimStart());
+              const spec = match && visualizationSpec(match[1]!);
+              return (
+                spec && workspaceVisualization(thread, spec.path) === reference
+              );
+            }),
+        ),
+      );
+      if (!marked) throw notFound();
+    }
+    const artifact = await threadArtifact(
+      thread,
+      reference,
+      edits,
+      workspacePreview,
+    );
     res.set("Cache-Control", "no-store");
     if (
       artifact.type !== "text/html" ||

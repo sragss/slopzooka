@@ -5,6 +5,11 @@ import type {
 } from "../../../packages/protocol/src/threads.js";
 import type { diagram as DiagramRenderer } from "./thread-diagram.js";
 import type { rich as RichRenderer } from "./thread-rich.js";
+import {
+  visualizationMarker,
+  visualizationSpec,
+  workspaceVisualization,
+} from "./thread-visualization.js";
 
 type Markdown = ReturnType<typeof MarkdownIt>;
 
@@ -18,7 +23,6 @@ export type PreviewContext = { thread: ThreadSummary; read: Read };
 const extensions =
   /\.(?:png|jpe?g|gif|webp|mp4|webm|mp3|wav|m4a|pdf|md|tex|html|xlsx|docx|pptx)$/i;
 const inlineMedia = /\.(?:png|jpe?g|gif|webp|mp4|webm|mp3|wav|m4a)$/i;
-const marker = /^\uE200visualize\uE202(.{1,1500})\uE201$/;
 const libs = window as Window & {
   slzThreadRich?: { rich: typeof RichRenderer };
   slzThreadDiagram?: { diagram: typeof DiagramRenderer };
@@ -110,7 +114,7 @@ export function installPreviews(markdown: Markdown): void {
           state.eMarks[row]!,
         );
       const first = line(start);
-      const viz = marker.exec(first);
+      const viz = visualizationMarker.exec(first);
       if (viz) {
         if (silent) return true;
         const token = state.push("threadWidget", "", 0);
@@ -142,25 +146,21 @@ export function installPreviews(markdown: Markdown): void {
   markdown.renderer.rules.threadMath = (tokens, index) =>
     `<pre class="preview-math" data-math>${esc(tokens[index]!.content)}</pre>`;
   markdown.renderer.rules.threadWidget = (tokens, index, _options, env) => {
-    try {
-      const spec = JSON.parse(tokens[index]!.content) as {
-        path?: string;
-        mode?: string;
-      };
-      const local =
-        typeof spec.path === "string" &&
-        reference(spec.path, env?.preview as PreviewContext | undefined);
-      if (local) {
-        const width = spec.mode === "wide" ? "wide" : "regular";
-        const label = local
-          .split("/")
-          .at(-1)!
-          .replace(/\.html$/i, "")
-          .replaceAll("-", " ");
-        return `<div class="preview-widget" data-width="${width}" data-output="${esc(local)}"><button type="button" data-widget="${esc(local)}">Run preview · ${esc(label)}</button></div>`;
-      }
-    } catch {
-      /* A malformed visualization marker gets the text fallback. */
+    const spec = visualizationSpec(tokens[index]!.content);
+    const context = env?.preview as PreviewContext | undefined;
+    const local =
+      spec &&
+      context &&
+      (workspaceVisualization(context.thread, spec.path) ??
+        reference(spec.path, context));
+    if (local) {
+      const width = spec.wide ? "wide" : "regular";
+      const label = local
+        .split("/")
+        .at(-1)!
+        .replace(/\.html$/i, "")
+        .replaceAll("-", " ");
+      return `<div class="preview-widget" data-width="${width}" data-output="${esc(local)}"><button type="button" data-widget="${esc(local)}">Run preview · ${esc(label)}</button></div>`;
     }
     return '<p class="preview-status">Interactive preview unavailable</p>';
   };
