@@ -183,7 +183,7 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         // outside the recent page. Exact lookups must use thread/read.
         result = {
           data: message.params.sectionId === "pins"
-            ? [threads[29]]
+            ? [threads[29], threads[28]]
             : threads.slice(0, message.params.limit),
         };
       }
@@ -203,7 +203,17 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         };
         result = { data: message.params.threadId === threads[29].id ? [savedTurn] : [] };
       }
-      if (message.method === "thread/start" || message.method === "thread/resume") result = { thread: threads[0] };
+      if (message.method === "thread/resume") {
+        if (message.params.threadId === threads[28].id) {
+          console.log(JSON.stringify({
+            id: message.id,
+            error: { code: -32000, message: "Thread already has an active writer" },
+          }));
+          return;
+        }
+        result = { thread: threads.find((thread) => thread.id === message.params.threadId) };
+      }
+      if (message.method === "thread/start") result = { thread: threads[0] };
       if (message.method === "turn/interrupt") {
         const {threadId, turnId} = message.params;
         clearInterval(streamTimer);

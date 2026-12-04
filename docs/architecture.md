@@ -137,7 +137,10 @@ terminal resumes on the headset keep the pairing-bound preview registration
 used by normal terminal launches.
 
 `codex-live.ts` owns a single App Server connection and a bounded live projection
-in the retained session service. It serializes launch and send intent, owns
+in the retained session service. **Enable writing** acquires the Codex writer
+before exposing the composer for saved threads. The same retained owner shares
+that attachment with both viewers. An older retained service keeps its existing
+send behavior until restarted. The service serializes launch and send intent, owns
 upstream approvals, and reconciles completed items over deltas. It validates
 interrupts against the running turn ID. A versioned snapshot includes typed
 commentary, tool activity, unfinished answer text, and pending approvals. Viewers send the last

@@ -29,6 +29,9 @@ four-digit pairing flow. The original feature worktree remains available.
 - **Worktrees test data.** The disposable workspace record omitted the repository fields required by the Swift decoder. Added those fields in the test companion data. The Mac verified listing, reopening, and starting a shell in the test workspace.
 - **Existing writer on a saved thread.** The first send from the headset reached the companion over LAN. The App Server returned a writer conflict on resume, before turn submission. A separate reader reported `notLoaded` with `canAcceptDirectInput: null`, the same values it reported for the live test thread. Browsing alone did not reveal external ownership.
 
+- **Explicit write attachment.** Saved threads now open for reading and show **Enable writing** when the retained service supports it. Verified the user’s desktop-owned thread returned a conflict and stayed readable. The disposable thread enabled the composer without starting a turn. Installed the updated test build on the Vision Pro.
+- **Prompt file metadata.** Six examples in the local chat put the file listing and `## My request:` in the same introductory text part, with inline image payloads in separate parts. Treat the listing as display metadata only after recognizing the complete generated wrapper. Keep file labels separate from the prompt and use the actual structured attachment references for previews.
+
 ## Implementation notes
 
 The retained Mac session service owns one Codex App Server connection. The paired HTTP API uses revisioned, bounded snapshots with cancellable long polling over both existing transports. The headset bundles the dashboard's generated renderer and sends typed requests through its current accepted route. Claude Code reads local history through the SDK and resumes with the installed CLI via the session service.

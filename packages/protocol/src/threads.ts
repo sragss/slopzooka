@@ -99,6 +99,7 @@ export type ThreadSnapshot = {
   turns: ThreadTurn[];
   approvals: ThreadApproval[];
   canSend: boolean;
+  canEnableWriting?: boolean;
   busy: boolean;
 };
 export type ThreadUpdate = { snapshot?: ThreadSnapshot };

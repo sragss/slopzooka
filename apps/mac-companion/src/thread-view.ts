@@ -142,7 +142,7 @@ async function api<T>(
 
 async function threadRequest<T>(
   thread: ThreadIdentity,
-  action: "snapshot" | "send" | "approve" | "interrupt" | "context",
+  action: "snapshot" | "attach" | "send" | "approve" | "interrupt" | "context",
   args: Record<string, string>,
   signal?: AbortSignal,
 ): Promise<T> {
@@ -158,6 +158,8 @@ async function threadRequest<T>(
       );
     case "context":
       return api<T>(path + "/context");
+    case "attach":
+      return api<T>(path + "/attach", {});
     case "send":
       return api<T>(path + "/turns", args);
     case "interrupt":
@@ -641,7 +643,13 @@ function activeTurn(): ThreadTurn | undefined {
   return current?.busy && turn?.state === "running" ? turn : undefined;
 }
 
+const enableWriting = $<HTMLButtonElement>("enable-writing");
+let attaching = false;
+
 function syncComposer(): void {
+  enableWriting.hidden =
+    current?.canEnableWriting !== true || !!current.canSend;
+  enableWriting.disabled = !connected || attaching;
   const active = activeTurn();
   send.type = active ? "button" : "submit";
   send.dataset.mode = active ? "stop" : "send";
@@ -854,6 +862,8 @@ function open(thread: ThreadIdentity): void {
   requesting = false;
   interrupting = undefined;
   pendingSend = undefined;
+  attaching = false;
+  syncComposer();
   input.value = "";
   clearPreviews(turnList);
   turns.clear();
@@ -871,6 +881,23 @@ function open(thread: ThreadIdentity): void {
   }
   void watch(thread, signal);
 }
+
+enableWriting.onclick = () => {
+  const thread = target;
+  if (!thread || enableWriting.disabled || enableWriting.hidden) return;
+  attaching = true;
+  $("message").textContent = "";
+  syncComposer();
+  void threadRequest(thread, "attach", {})
+    .catch((error) => {
+      if (same(target, thread)) $("message").textContent = message(error);
+    })
+    .finally(() => {
+      if (!same(target, thread)) return;
+      attaching = false;
+      syncComposer();
+    });
+};
 
 composer.onsubmit = (event) => {
   event.preventDefault();

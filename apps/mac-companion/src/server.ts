@@ -42,7 +42,10 @@ import { DashboardAddress } from "./dashboard-address.js";
 import { CodexThreads } from "./codex-threads.js";
 import { installCodexThreadRoutes } from "./codex-http.js";
 import { installThreadRoutes } from "./thread-http.js";
-import { LIVE_CODEX_CAPABILITY } from "./codex-live.js";
+import {
+  CODEX_WRITE_ATTACH_CAPABILITY,
+  LIVE_CODEX_CAPABILITY,
+} from "./codex-live.js";
 import {
   installWindowLayoutRoutes,
   WindowLayoutStore,
@@ -214,6 +217,9 @@ installThreadRoutes(
     sessionServiceAvailable &&
     sessionStatus?.capabilities?.includes(LIVE_CODEX_CAPABILITY) === true,
   bindPreview,
+  () =>
+    sessionStatus?.capabilities?.includes(CODEX_WRITE_ATTACH_CAPABILITY) ===
+    true,
 );
 installBugReportRoutes(app, diagnostics.store.directory, gitHubClient);
 installDiagnosticsRoutes(app, diagnostics, pairing.hostId, () =>

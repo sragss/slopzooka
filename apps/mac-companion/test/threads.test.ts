@@ -321,6 +321,37 @@ test(
         savedHistory.snapshot?.turns[0]?.items[0]?.text,
         "Saved pinned transcript",
       );
+      assert.equal(savedHistory.snapshot?.canSend, false);
+      assert.equal(savedHistory.snapshot?.canEnableWriting, true);
+      const locked = catalog.threads.find(
+        (row) => row.pinned && row.id !== pinned.id,
+      );
+      assert.ok(locked);
+      const lockedRoute = `/api/threads/codex/${locked.id}`;
+      const lockedReply = await first.request(lockedRoute + "/attach", {});
+      assert.equal(lockedReply.status, 409);
+      assert.match(
+        (await lockedReply.json()).error,
+        /open in another Codex app/i,
+      );
+      const afterConflict = (await (
+        await first.request(lockedRoute)
+      ).json()) as ThreadUpdate;
+      assert.equal(afterConflict.snapshot?.canSend, false);
+      assert.equal(afterConflict.snapshot?.canEnableWriting, true);
+
+      const pinnedRoute = `/api/threads/codex/${pinned.id}`;
+      const attached = await Promise.all([
+        first.request(pinnedRoute + "/attach", {}),
+        first.request(pinnedRoute + "/attach", {}),
+      ]);
+      assert.ok(attached.every((reply) => reply.status === 200));
+      const writable = (await (
+        await first.request(pinnedRoute)
+      ).json()) as ThreadUpdate;
+      assert.equal(writable.snapshot?.canSend, true);
+      assert.equal(writable.snapshot?.busy, false);
+      assert.deepEqual(writable.snapshot?.turns, savedHistory.snapshot?.turns);
       const claude = catalog.threads.find((row) => row.provider === "claude")!;
       assert.equal(claude?.id, claudeID);
       const claudeRoute = `/api/threads/claude/${claudeID}`;

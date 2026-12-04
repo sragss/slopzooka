@@ -163,6 +163,7 @@ class ThreadHistory {
     target: ThreadIdentity,
     liveCapable: boolean,
     instance: string,
+    requiresAttach: boolean,
   ): Promise<ThreadSnapshot> {
     if (target.provider === "codex") {
       const thread = await this.codexSummary(target.id);
@@ -172,7 +173,9 @@ class ThreadHistory {
         revision: `history:${instance}`,
         turns: boundedTurns(turns),
         approvals: [],
-        canSend: liveCapable && thread.canResumeTerminal,
+        canSend: liveCapable && !requiresAttach && thread.canResumeTerminal,
+        canEnableWriting:
+          liveCapable && requiresAttach && thread.canResumeTerminal,
         busy: false,
       };
     }
@@ -258,6 +261,7 @@ export function installThreadRoutes(
   logger: Logger,
   supportsLive: () => boolean,
   bindPreview?: ReturnType<typeof headsetCodexLaunch>,
+  supportsWriteAttach = supportsLive,
 ): void {
   const history = new ThreadHistory(codex);
   const icons = new ThreadIconCache(codex);
@@ -370,14 +374,20 @@ export function installThreadRoutes(
         pending.delete(controller);
       }
     }
-    const historyRevision = `${instance}:${canSend}`;
+    const requiresAttach = canSend && supportsWriteAttach();
+    const historyRevision = `${instance}:${canSend}:${requiresAttach}`;
     if (after === `history:${historyRevision}`) {
       res.json({});
       return;
     }
     res.json(
       publicUpdate({
-        snapshot: await history.snapshot(target, canSend, historyRevision),
+        snapshot: await history.snapshot(
+          target,
+          canSend,
+          historyRevision,
+          requiresAttach,
+        ),
       }),
     );
   });
@@ -396,6 +406,35 @@ export function installThreadRoutes(
         ? await history.codexSummary(target.id)
         : await history.claude(target.id));
     res.set("Cache-Control", "no-store").json(await threadContext(thread.cwd));
+  });
+
+  app.post("/api/threads/:provider/:id/attach", async (req, res) => {
+    const target = identity(req);
+    if (target.provider !== "codex") throw notFound();
+    requireLive();
+    if (!supportsWriteAttach())
+      throw new ServiceError(
+        "Restart the Mac session service to enable writing.",
+        503,
+      );
+    const owned = await sessions.request<{ update: ThreadUpdate | null }>(
+      `/live-codex/${target.id}`,
+    );
+    const thread =
+      owned.update?.snapshot?.thread ?? (await history.codexSummary(target.id));
+    if (!owned.update?.snapshot && !thread.canResumeTerminal)
+      throw new ServiceError(
+        "This thread’s folder is missing on the Mac.",
+        409,
+      );
+    res.json(
+      await sessions.request(
+        `/live-codex/${target.id}/attach`,
+        "POST",
+        { thread },
+        30_000,
+      ),
+    );
   });
 
   app.post("/api/threads/:provider/:id/turns", async (req, res) => {
@@ -483,7 +522,7 @@ export function installThreadRoutes(
       if (!validId(itemId)) throw notFound();
       const snapshot =
         owned?.update?.snapshot ??
-        (await history.snapshot(target, false, instance));
+        (await history.snapshot(target, false, instance, false));
       const imagePath = snapshot.turns
         .flatMap((turn) => turn.items)
         .flatMap((item) => [

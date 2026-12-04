@@ -33,6 +33,7 @@ import { ServiceError } from "./errors.js";
 import type { Logger } from "./logger.js";
 
 export const LIVE_CODEX_CAPABILITY = "live-codex-v1";
+export const CODEX_WRITE_ATTACH_CAPABILITY = "codex-write-attach-v1";
 const idleRetention = 10 * 60_000;
 const retryWindow = 60 * 60_000;
 const definitive = (error: unknown) =>
@@ -47,6 +48,7 @@ type Run = {
   interrupt?: { turnID: string; result: Promise<void> };
   busy: boolean;
   attached: boolean;
+  attaching?: Promise<void>;
   actions: Map<string, { text: string; result: Promise<void> }>;
   waiters: Set<() => void>;
   lastAccess: number;
@@ -75,7 +77,7 @@ export class LiveCodex {
 
   owns(id: string): boolean {
     const run = this.runs.get(id);
-    return !!run && (run.attached || run.busy);
+    return !!run && (run.attached || run.busy || !!run.attaching);
   }
 
   catalog(): ThreadSummary[] {
@@ -115,14 +117,44 @@ export class LiveCodex {
     return result;
   }
 
-  send(thread: ThreadSummary, requestID: string, text: string): Promise<void> {
-    let run = this.runs.get(thread.id);
-    if (!run) {
-      if (this.runs.size >= 32)
-        throw new ServiceError("The live thread limit was reached.", 409);
-      run = this.newRun(thread);
-      this.runs.set(thread.id, run);
+  private runFor(thread: ThreadSummary): Run {
+    const existing = this.runs.get(thread.id);
+    if (existing) return existing;
+    if (this.runs.size >= 32)
+      throw new ServiceError("The live thread limit was reached.", 409);
+    const run = this.newRun(thread);
+    this.runs.set(thread.id, run);
+    this.armIdle(run);
+    return run;
+  }
+
+  async attach(thread: ThreadSummary): Promise<void> {
+    if (this.terminalOwns(thread.id))
+      throw new ServiceError("This thread is open in a terminal.", 409);
+    const run = this.runFor(thread);
+    if (run.attached) return;
+    if (run.attaching) return run.attaching;
+    run.attaching = this.resume(run).finally(() => {
+      run.attaching = undefined;
+      this.changed(run);
+    });
+    return run.attaching;
+  }
+
+  private async resume(run: Run): Promise<void> {
+    if (!run.turns.length) {
+      // Load history before subscribing so it cannot overwrite live events.
+      run.turns = await readCodexTurns(this.history, run.thread.id);
     }
+    await this.rpc().request("thread/resume", {
+      threadId: run.thread.id,
+      excludeTurns: true,
+    });
+    run.attached = true;
+  }
+
+  send(thread: ThreadSummary, requestID: string, text: string): Promise<void> {
+    const run = this.runFor(thread);
     const previous = run.actions.get(requestID);
     if (previous) {
       if (previous.text !== text)
@@ -155,19 +187,8 @@ export class LiveCodex {
     text: string,
   ): Promise<void> {
     try {
-      const rpc = this.rpc();
-      if (!run.attached) {
-        if (!run.turns.length) {
-          // Capture history before subscribing so older data cannot overwrite live events.
-          run.turns = await readCodexTurns(this.history, run.thread.id);
-        }
-        await rpc.request("thread/resume", {
-          threadId: run.thread.id,
-          excludeTurns: true,
-        });
-        run.attached = true;
-      }
-      await rpc.request("turn/start", {
+      await this.attach(run.thread);
+      await this.rpc().request("turn/start", {
         threadId: run.thread.id,
         clientUserMessageId: requestID,
         input: [{ type: "text", text, text_elements: [] }],
@@ -222,7 +243,7 @@ export class LiveCodex {
     signal: AbortSignal,
   ): Promise<ThreadUpdate | null> {
     const run = this.runs.get(id);
-    if (!run) return null;
+    if (!run || (!run.attached && !run.busy)) return null;
     run.lastAccess = Date.now();
     if (after === this.revision(run) && run.waiters.size < 32) {
       await new Promise<void>((resolve) => {
@@ -247,7 +268,7 @@ export class LiveCodex {
       approvals: [...run.approvals.values()]
         .filter((a) => !a.resolving)
         .map(({ id, title, detail }) => ({ id, title, detail })),
-      canSend: true,
+      canSend: run.attached,
       busy: run.busy,
     });
     return { snapshot };
@@ -524,6 +545,17 @@ export function installLiveCodexRoutes(app: Express, live: LiveCodex): void {
       controller.signal,
     );
     if (!res.destroyed) res.json({ update });
+  });
+  app.post("/live-codex/:id/attach", async (req, res) => {
+    const { thread } = req.body ?? {};
+    if (
+      !validThreadId(req.params.id) ||
+      thread?.id !== req.params.id ||
+      thread?.provider !== "codex"
+    )
+      throw new ServiceError("Invalid thread.", 400);
+    await live.attach(thread as ThreadSummary);
+    res.json({ ok: true });
   });
   app.post("/live-codex/:id/turns", async (req, res) => {
     const { requestId, text, thread } = req.body ?? {};

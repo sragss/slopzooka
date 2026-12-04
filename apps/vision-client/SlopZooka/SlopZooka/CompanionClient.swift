@@ -684,6 +684,10 @@ final class CompanionClient: NSObject, ObservableObject {
         guard let path = components.string else { throw URLError(.badURL) }
         return try await request(hostID: target.hostID, path: path, timeout: 30)
     }
+    func enableThreadWriting(_ target: ThreadWindowTarget) async throws {
+        let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/attach", method: "POST",
+            body: Self.json([:]), timeout: 35)
+    }
     func sendThreadMessage(_ target: ThreadWindowTarget, requestID: String, text: String) async throws {
         let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/turns", method: "POST",
             body: Self.json(["requestId": requestID, "text": text]))

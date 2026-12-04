@@ -65,6 +65,10 @@ installed App Server exposes them. New Codex threads start in one of your existi
 SlopZooka projects. Open the same thread on the Mac and headset to follow one
 running turn.
 
+Saved Codex threads open for reading. Choose **Enable writing** to continue
+one in SlopZooka. If another Codex app owns the writer, the thread stays
+readable and you can retry after releasing it there.
+
 Codex history and execution use the installed CLI's App Server
 (`SLOPZOOKA_CODEX_COMMAND`, or `codex`). Claude Code browsing uses the Agent SDK
 to read local history. **Resume in Terminal** runs the installed Claude Code

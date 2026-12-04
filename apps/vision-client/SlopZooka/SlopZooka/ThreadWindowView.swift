@@ -221,6 +221,9 @@ private struct ThreadWebViewer: UIViewRepresentable {
                     observeApprovals(snapshot.approvals)
                 }
                 return String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
+            case "attach":
+                try await client.enableThreadWriting(target)
+                return "{}"
             case "send":
                 if let requestID = body["requestId"], UUID(uuidString: requestID) != nil,
                     let text = body["text"], text.utf16.count <= 16_000 {

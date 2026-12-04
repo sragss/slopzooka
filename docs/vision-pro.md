@@ -36,6 +36,10 @@ watch alongside the headset. Activity can be expanded and running turns survive
 closing or reconnecting a viewer. Threads use your selected Local Network or
 Direct connection.
 
+Saved Codex threads open for reading. Choose **Enable writing** to continue
+one in SlopZooka. If another Codex app owns the writer, the thread stays
+readable and you can retry after releasing it there.
+
 Use the row menu's **Resume in Terminal** to continue a Claude Code conversation
 with its installed CLI in the original folder. This also works for saved Codex
 threads that are available to the terminal. Missing folders still allow reading

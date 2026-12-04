@@ -20,6 +20,7 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
     private var updated = false
     private var unavailable = false
     private var saved = false
+    private var writeConflict = true
     private var seen: [(String, String)] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -96,6 +97,14 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
                 saved = true
                 try await check("document.querySelector('#connection').textContent === 'Saved history' && !document.querySelector('.text-shimmer, .working')")
                 try await checkControls(status: "saved", details: "false")
+                try await check("!document.querySelector('#enable-writing').hidden && document.querySelector('#composer').hidden")
+                _ = try await view.evaluateJavaScript("document.querySelector('#enable-writing').click(); 0")
+                try await check("document.querySelector('#message').textContent.includes('open in another Codex app') && document.querySelector('#composer').hidden")
+                writeConflict = false
+                _ = try await view.evaluateJavaScript("document.querySelector('#enable-writing').click(); 0")
+                try await check("document.querySelector('#enable-writing').hidden && !document.querySelector('#composer').hidden")
+                precondition(seen.count(where: { $0.0 == "attach" }) == 2)
+                precondition(seen.count(where: { $0.0 == "send" }) == 1, "Enabling writing never sends a turn")
                 print("PASS: bundled real WebKit renderer reconnects by revision, renders safe Markdown, keeps activity expanded, and sends, interrupts, and copies through its bridge")
                 exit(0)
             } catch {
@@ -112,6 +121,15 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
         }
         seen.append((action, body["text"] ?? body["turnId"] ?? body["after"] ?? body["id"] ?? ""))
         if ["send", "interrupt", "copy"].contains(action) { replyHandler("{}", nil); return }
+        if action == "attach" {
+            if writeConflict {
+                replyHandler(nil, "This thread is open in another Codex app.")
+            } else {
+                saved = false
+                replyHandler("{}", nil)
+            }
+            return
+        }
         if action == "window-controls" {
             controls = body
             replyHandler("{}", nil)
@@ -175,7 +193,7 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
         let snapshot: [String: Any] = [
             "thread": ["provider": "codex", "id": "fixture", "title": "Review the release notes", "cwd": "/workspace/slopzooka", "updatedAt": 1, "canResumeTerminal": true],
             "revision": revision, "turns": [["id": "turn", "state": updated && !saved ? "completed" : "running", "items": items, "startedAt": Date().timeIntervalSince1970 * 1000 - 24_000, "durationMs": 24_000]],
-            "approvals": [], "busy": !updated, "canSend": !saved]
+            "approvals": [], "busy": !updated, "canSend": !saved, "canEnableWriting": saved]
         let data = try! JSONSerialization.data(withJSONObject: ["snapshot": snapshot])
         let native = try! JSONDecoder().decode(ThreadUpdate.self, from: data)
         replyHandler(String(decoding: try! JSONEncoder().encode(native), as: UTF8.self), nil)
