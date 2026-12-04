@@ -7,6 +7,7 @@ import {
   viewedThumbnail,
   type PreviewContext,
 } from "./thread-previews.js";
+import { threadComposerControls } from "./thread-composer-controls.js";
 import { threadDetails } from "./thread-details.js";
 import { activityIcon, threadIconRenderer } from "./thread-icon-view.js";
 import type {
@@ -16,6 +17,8 @@ import type {
   ThreadIconImages,
   ThreadIdentity,
   ThreadItem,
+  ThreadModel,
+  ThreadTurnOptions,
   ThreadSnapshot,
   ThreadSummary,
   ThreadTurn,
@@ -81,6 +84,23 @@ const native = (
     };
   }
 ).webkit?.messageHandlers?.thread;
+const composerControls = threadComposerControls({
+  input,
+  loadModels: async () =>
+    native
+      ? (
+          JSON.parse(await native.postMessage({ action: "models" })) as {
+            models: ThreadModel[];
+          }
+        ).models
+      : (await api<{ models: ThreadModel[] }>("/api/threads/models")).models,
+  nativeDictate: native
+    ? (draft) => native.postMessage({ action: "dictate", draft })
+    : undefined,
+  report: (message) => {
+    $("message").textContent = message;
+  },
+});
 const providerName = (provider: ThreadIdentity["provider"]) =>
   provider === "claude" ? "Claude Code" : "Codex";
 const key = (thread: ThreadIdentity) => `${thread.provider}/${thread.id}`;
@@ -94,7 +114,9 @@ let current: ThreadSnapshot | undefined;
 let catalog: ThreadCatalog | undefined;
 let requesting = false;
 let interrupting: string | undefined;
-let pendingSend: { requestId: string; text: string } | undefined;
+let pendingSend:
+  | ({ requestId: string; text: string } & ThreadTurnOptions)
+  | undefined;
 let pendingStart: { requestId: string; workspaceId: string } | undefined;
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -645,11 +667,29 @@ function activeTurn(): ThreadTurn | undefined {
 
 const enableWriting = $<HTMLButtonElement>("enable-writing");
 let attaching = false;
+let writeError = "";
 
 function syncComposer(): void {
   enableWriting.hidden =
     current?.canEnableWriting !== true || !!current.canSend;
   enableWriting.disabled = !connected || attaching;
+  enableWriting.textContent = attaching
+    ? "Checking…"
+    : writeError
+      ? "Try again"
+      : "Enable writing";
+  const locked = !!current && !current.canSend;
+  composer.toggleAttribute("data-locked", locked);
+  $("composer-fields").inert = locked;
+  $("composer-lock").hidden = !locked;
+  $("lock-message").textContent =
+    writeError ||
+    (current?.thread.provider === "claude"
+      ? "Continue in Claude Code"
+      : "Read-only thread");
+  composerControls.setEnabled(
+    connected && !!current?.canSend && !current.busy && !requesting,
+  );
   const active = activeTurn();
   send.type = active ? "button" : "submit";
   send.dataset.mode = active ? "stop" : "send";
@@ -768,7 +808,9 @@ function render(snapshot: ThreadSnapshot, thread: ThreadIdentity): void {
       clearPreviews(turns.get(id)!.node);
       turns.delete(id);
     }
-  composer.hidden = !snapshot.canSend;
+  if (snapshot.canSend) writeError = "";
+  composer.hidden = false;
+  composerControls.setThread(snapshot.thread);
   syncComposer();
   resume.hidden =
     !!native || !snapshot.thread.canResumeTerminal || snapshot.busy;
@@ -863,6 +905,8 @@ function open(thread: ThreadIdentity): void {
   interrupting = undefined;
   pendingSend = undefined;
   attaching = false;
+  writeError = "";
+  composerControls.setThread(undefined);
   syncComposer();
   input.value = "";
   clearPreviews(turnList);
@@ -886,11 +930,12 @@ enableWriting.onclick = () => {
   const thread = target;
   if (!thread || enableWriting.disabled || enableWriting.hidden) return;
   attaching = true;
+  writeError = "";
   $("message").textContent = "";
   syncComposer();
   void threadRequest(thread, "attach", {})
     .catch((error) => {
-      if (same(target, thread)) $("message").textContent = message(error);
+      if (same(target, thread)) writeError = message(error);
     })
     .finally(() => {
       if (!same(target, thread)) return;
@@ -912,13 +957,24 @@ composer.onsubmit = (event) => {
     !text
   )
     return;
+  const settings = composerControls.selection();
   const payload =
-    pendingSend?.text === text ? pendingSend : { requestId: requestId(), text };
+    pendingSend?.text === text &&
+    pendingSend.model === settings.model &&
+    pendingSend.effort === settings.effort
+      ? pendingSend
+      : { requestId: requestId(), text, ...settings };
+  const fields = {
+    requestId: payload.requestId,
+    text,
+    ...(payload.model ? { model: payload.model } : {}),
+    ...(payload.effort ? { effort: payload.effort } : {}),
+  };
   pendingSend = payload;
   requesting = true;
-  send.disabled = true;
+  syncComposer();
   $("message").textContent = "";
-  void threadRequest(thread, "send", payload)
+  void threadRequest(thread, "send", fields)
     .then(() => {
       if (!same(target, thread)) return;
       if (input.value.trim() === text) input.value = "";

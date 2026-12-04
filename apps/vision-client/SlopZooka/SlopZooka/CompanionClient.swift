@@ -688,9 +688,24 @@ final class CompanionClient: NSObject, ObservableObject {
         let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/attach", method: "POST",
             body: Self.json([:]), timeout: 35)
     }
-    func sendThreadMessage(_ target: ThreadWindowTarget, requestID: String, text: String) async throws {
+    struct ThreadModels: Codable {
+        struct Model: Codable {
+            let id: String
+            let label: String
+            let isDefault: Bool
+            let efforts: [String]
+            let defaultEffort: String?
+        }
+        let models: [Model]
+    }
+    func threadModels(hostID: String) async throws -> ThreadModels {
+        try await request(hostID: hostID, path: "/api/threads/models", timeout: 22)
+    }
+    func sendThreadMessage(
+        _ target: ThreadWindowTarget, requestID: String, text: String, model: String? = nil, effort: String? = nil
+    ) async throws {
         let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/turns", method: "POST",
-            body: Self.json(["requestId": requestID, "text": text]))
+            body: Self.json(["requestId": requestID, "text": text, "model": model, "effort": effort]))
     }
     struct ThreadContext: Codable {
         struct Repository: Codable {

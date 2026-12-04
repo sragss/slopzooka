@@ -380,6 +380,8 @@ struct ThreadSummary: Codable, Identifiable {
     let updatedAt: Double
     let canResumeTerminal: Bool
     var repository: String? = nil
+    var model: String? = nil
+    var effort: String? = nil
     let pinned: Bool?
     let live: Bool?
 

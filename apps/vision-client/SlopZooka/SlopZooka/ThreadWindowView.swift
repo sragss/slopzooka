@@ -8,6 +8,7 @@ struct ThreadWindowView: View {
     @State private var controls = ThreadWindowControls()
 
     var body: some View {
+        @Bindable var controls = controls
         if let id, let target = windows.threadTarget(for: id),
             let entry = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "thread") {
             ThreadWebViewer(entry: entry, target: target, client: client, controls: controls)
@@ -17,6 +18,9 @@ struct ThreadWindowView: View {
                     }
                 }
                 .ignoresSafeArea()
+                .sheet(item: $controls.dictation) { draft in
+                    ThreadDictationSheet(draft: draft, finish: controls.finishDictation)
+                }
                 .ornament(attachmentAnchor: .scene(.topTrailing), contentAlignment: .bottomTrailing) {
                     threadControls
                         .padding(.bottom, 12)
@@ -92,6 +96,12 @@ private final class ThreadWindowControls {
         }
     }
 
+    struct Dictation: Identifiable {
+        let id = UUID().uuidString
+        let text: String
+    }
+
+    var dictation: Dictation?
     var status: Status = .connecting
     var hasPendingApproval = false
     var detailsOpen = false
@@ -104,10 +114,55 @@ private final class ThreadWindowControls {
         view?.evaluateJavaScript("window.dispatchEvent(new Event('slz-toggle-thread-details'))", completionHandler: nil)
     }
 
+    func finishDictation(_ text: String) {
+        dictation = nil
+        view?.callAsyncJavaScript(
+            "window.dispatchEvent(new CustomEvent('slz-thread-dictation', { detail: text }))",
+            arguments: ["text": text], in: nil, in: .page, completionHandler: nil
+        )
+    }
+
     func reset() {
         status = .connecting
         detailsOpen = false
         canShowDetails = false
+    }
+}
+
+private struct ThreadDictationSheet: View {
+    let draft: ThreadWindowControls.Dictation
+    let finish: (String) -> Void
+    @EnvironmentObject private var voice: TerminalVoiceController
+    @Environment(\.dismiss) private var dismiss
+    @State private var unavailable = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Dictate message", systemImage: "mic")
+                .font(.title3.weight(.semibold))
+            if unavailable {
+                Text("Finish or discard the other voice draft first.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    Text(voice.transcript.isEmpty ? voice.statusText : voice.transcript)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 160)
+                if let error = voice.error { Text(error).foregroundStyle(.secondary) }
+            }
+            HStack {
+                Button("Cancel") { dismiss() }
+                Spacer()
+                Button("Use text") { voice.send() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(voice.targetID != draft.id || !voice.canSend)
+            }
+        }
+        .padding(24)
+        .frame(width: 420)
+        .task { unavailable = !voice.activateDraft(draft.id, text: draft.text, onReview: finish) }
+        .onDisappear { if voice.targetID == draft.id { voice.stop() } }
     }
 }
 
@@ -224,10 +279,19 @@ private struct ThreadWebViewer: UIViewRepresentable {
             case "attach":
                 try await client.enableThreadWriting(target)
                 return "{}"
+            case "models":
+                let models = try await client.threadModels(hostID: target.hostID)
+                return String(decoding: try JSONEncoder().encode(models), as: UTF8.self)
+            case "dictate":
+                if let draft = body["draft"], draft.utf16.count <= 16_000, controls.dictation == nil {
+                    controls.dictation = .init(text: draft)
+                    return "{}"
+                }
             case "send":
                 if let requestID = body["requestId"], UUID(uuidString: requestID) != nil,
                     let text = body["text"], text.utf16.count <= 16_000 {
-                    try await client.sendThreadMessage(target, requestID: requestID, text: text)
+                    try await client.sendThreadMessage(target, requestID: requestID, text: text,
+                        model: body["model"], effort: body["effort"])
                     return "{}"
                 }
             case "context":

@@ -13,6 +13,7 @@ import { validId } from "../../../packages/protocol/src/index.js";
 import {
   validThreadId,
   validThreadIcon,
+  validThreadModelOption,
   type ThreadCatalog,
   type ThreadIdentity,
   type ThreadItem,
@@ -262,9 +263,19 @@ export function installThreadRoutes(
   supportsLive: () => boolean,
   bindPreview?: ReturnType<typeof headsetCodexLaunch>,
   supportsWriteAttach = supportsLive,
+  supportsModels = supportsLive,
 ): void {
   const history = new ThreadHistory(codex);
   const icons = new ThreadIconCache(codex);
+  app.get("/api/threads/models", async (_req, res) => {
+    if (!supportsLive() || !supportsModels()) {
+      res.json({ models: [] });
+      return;
+    }
+    res.json(
+      await sessions.request("/live-codex/models", "GET", undefined, 20_000),
+    );
+  });
   app.get("/api/threads/icon/:kind/:id", async (req, res) => {
     const { kind, id } = req.params;
     if (
@@ -439,16 +450,23 @@ export function installThreadRoutes(
 
   app.post("/api/threads/:provider/:id/turns", async (req, res) => {
     const thread = identity(req);
-    const { requestId, text } = req.body ?? {};
+    const { requestId, text, model, effort } = req.body ?? {};
     if (
       thread.provider !== "codex" ||
       !validId(requestId) ||
       typeof text !== "string" ||
       !text.trim() ||
-      text.length > 16_000
+      text.length > 16_000 ||
+      (model !== undefined && !validThreadModelOption(model)) ||
+      (effort !== undefined && !validThreadModelOption(effort))
     )
       throw new ServiceError("Invalid message.", 400);
     requireLive();
+    if ((model || effort) && !supportsModels())
+      throw new ServiceError(
+        "Restart the Mac session service to change models.",
+        503,
+      );
     const owned = await sessions.request<{ update: ThreadUpdate | null }>(
       `/live-codex/${thread.id}`,
     );
@@ -459,6 +477,8 @@ export function installThreadRoutes(
         requestId,
         text,
         thread: summary,
+        model,
+        effort,
       }),
     );
   });

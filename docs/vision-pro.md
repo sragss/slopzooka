@@ -39,6 +39,7 @@ Direct connection.
 Saved Codex threads open for reading. Choose **Enable writing** to continue
 one in SlopZooka. If another Codex app owns the writer, the thread stays
 readable and you can retry after releasing it there.
+The model picker lists the models and reasoning levels available to the paired Mac. The microphone uses the headset’s shared voice input. Choose **Use text** to put the draft in the composer.
 
 Use the row menu's **Resume in Terminal** to continue a Claude Code conversation
 with its installed CLI in the original folder. This also works for saved Codex

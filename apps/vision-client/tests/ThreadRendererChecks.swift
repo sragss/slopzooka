@@ -21,6 +21,7 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
     private var unavailable = false
     private var saved = false
     private var writeConflict = true
+    private var sentOptions: [String: String]?
     private var seen: [(String, String)] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -91,18 +92,32 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
                 try await check("document.querySelector('.copy-code').textContent === 'Copied'")
                 precondition(seen.contains(where: { $0.0 == "copy" && $0.1 == "git diff --stat\n" }))
                 precondition(seen.contains(where: { $0.0 == "snapshot" && $0.1 == "fixture:1" }))
-                _ = try await view.evaluateJavaScript("document.querySelector('textarea').value = 'Follow up'; document.querySelector('textarea').dispatchEvent(new Event('input')); document.querySelector('#composer').requestSubmit(); 0")
+                _ = try await view.evaluateJavaScript("document.querySelector('#model-picker').click(); 0")
+                try await check("Array.from(document.querySelector('#model-select').options).some(option => option.value === 'fixture-model')")
+                _ = try await view.evaluateJavaScript("""
+                document.querySelector('#model-select').value = 'fixture-model';
+                document.querySelector('#model-select').dispatchEvent(new Event('change'));
+                document.querySelector('#effort-select').value = '1';
+                document.querySelector('#effort-select').dispatchEvent(new Event('input'));
+                document.querySelector('#model-options').hidePopover();
+                document.querySelector('#dictate').click();
+                0
+                """)
+                try await check("document.querySelector('#model-title').textContent === 'Fixture Model' && document.querySelector('#effort-title').textContent === 'High'")
+                try await check("document.querySelector('textarea').value === 'Follow up'")
+                _ = try await view.evaluateJavaScript("document.querySelector('#composer').requestSubmit(); 0")
                 try await check("document.querySelector('textarea').value === ''")
                 precondition(seen.contains(where: { $0.0 == "send" && $0.1 == "Follow up" }))
+                precondition(sentOptions?["model"] == "fixture-model" && sentOptions?["effort"] == "high")
                 saved = true
                 try await check("document.querySelector('#connection').textContent === 'Saved history' && !document.querySelector('.text-shimmer, .working')")
                 try await checkControls(status: "saved", details: "false")
-                try await check("!document.querySelector('#enable-writing').hidden && document.querySelector('#composer').hidden")
+                try await check("!document.querySelector('#enable-writing').hidden && !document.querySelector('#composer').hidden && document.querySelector('#composer-fields').inert")
                 _ = try await view.evaluateJavaScript("document.querySelector('#enable-writing').click(); 0")
-                try await check("document.querySelector('#message').textContent.includes('open in another Codex app') && document.querySelector('#composer').hidden")
+                try await check("document.querySelector('#lock-message').textContent.includes('open in another Codex app') && document.querySelector('#composer-fields').inert")
                 writeConflict = false
                 _ = try await view.evaluateJavaScript("document.querySelector('#enable-writing').click(); 0")
-                try await check("document.querySelector('#enable-writing').hidden && !document.querySelector('#composer').hidden")
+                try await check("document.querySelector('#enable-writing').hidden && !document.querySelector('#composer-fields').inert")
                 precondition(seen.count(where: { $0.0 == "attach" }) == 2)
                 precondition(seen.count(where: { $0.0 == "send" }) == 1, "Enabling writing never sends a turn")
                 print("PASS: bundled real WebKit renderer reconnects by revision, renders safe Markdown, keeps activity expanded, and sends, interrupts, and copies through its bridge")
@@ -120,6 +135,16 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
             replyHandler(nil, "invalid message"); return
         }
         seen.append((action, body["text"] ?? body["turnId"] ?? body["after"] ?? body["id"] ?? ""))
+        if action == "models" {
+            replyHandler(#"{"models":[{"id":"fixture-model","label":"Fixture Model","isDefault":true,"efforts":["low","high"],"defaultEffort":"low"}]}"#, nil)
+            return
+        }
+        if action == "dictate" {
+            web?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('slz-thread-dictation', { detail: 'Follow up' }))", completionHandler: nil)
+            replyHandler("{}", nil)
+            return
+        }
+        if action == "send" { sentOptions = body }
         if ["send", "interrupt", "copy"].contains(action) { replyHandler("{}", nil); return }
         if action == "attach" {
             if writeConflict {

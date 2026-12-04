@@ -57,6 +57,7 @@ struct SlopZookaApp: App {
         WindowGroup("Thread", id: "thread", for: String.self) { threadWindowID in
             WindowScene(windows: appDelegate.windows, id: threadWindowID.wrappedValue) {
                 ThreadWindowView(id: threadWindowID.wrappedValue)
+                    .environmentObject(appDelegate.voice)
             }
         }
         .defaultSize(width: 900, height: 760)

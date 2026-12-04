@@ -382,7 +382,22 @@ test(
       };
       const initial = await snapshot(first);
       assert.equal(initial?.turns.length, 0);
-      const payload = { requestId: "send-once", text: "Read test files" };
+      const choices = await (await first.request("/api/threads/models")).json();
+      assert.deepEqual(choices.models, [
+        {
+          id: "fixture-model",
+          label: "Fixture Model",
+          isDefault: true,
+          efforts: ["low", "high"],
+          defaultEffort: "low",
+        },
+      ]);
+      const payload = {
+        requestId: "send-once",
+        text: "Read test files",
+        model: "fixture-model",
+        effort: "high",
+      };
       const replies = await Promise.all([
         first.request(route + "/turns", payload),
         first.request(route + "/turns", payload),
@@ -397,6 +412,13 @@ test(
           : undefined;
       });
       assert.ok(checking.busy);
+      assert.equal(checking.thread.model, "fixture-model");
+      assert.equal(checking.thread.effort, "high");
+      assert.equal(
+        (await first.request(route + "/turns", { ...payload, effort: "low" }))
+          .status,
+        409,
+      );
       const items = checking.turns[0]!.items;
       assert.deepEqual(
         items

@@ -32,6 +32,24 @@ four-digit pairing flow. The original feature worktree remains available.
 - **Explicit write attachment.** Saved threads now open for reading and show **Enable writing** when the retained service supports it. Verified the user’s desktop-owned thread returned a conflict and stayed readable. The disposable thread enabled the composer without starting a turn. Installed the updated test build on the Vision Pro.
 - **Prompt file metadata.** Six examples in the local chat put the file listing and `## My request:` in the same introductory text part, with inline image payloads in separate parts. Treat the listing as display metadata only after recognizing the complete generated wrapper. Keep file labels separate from the prompt and use the actual structured attachment references for previews.
 
+### Prompt attachments in Codex storage
+
+The local rollout stores a user message as typed response parts (`input_text`
+and separate `input_image` entries). The history index
+(`thread_history_1.sqlite`, `thread_items.item_json`) stores the same prompts
+as App Server `userMessage` items. Seven screenshot examples in this chat had
+a text part with the file heading and request, zero annotated text spans, and
+one to three separate `localImage` parts. For thumbnails, use the typed image
+parts exposed by the App Server. The file heading and request boundary require
+recognizing the generated wrapper when present.
+
+The separate `state_5.sqlite` `thread_attachments` table also has an App Server
+interface, `thread/attachment/list`. It returned a browser preview for this
+chat. Other local entries include pull requests and worktrees. Keep those
+thread-level attachments separate from the files associated with a user prompt.
+Production integration should use the App Server projection instead of opening
+the internal databases.
+
 ## Implementation notes
 
 The retained Mac session service owns one Codex App Server connection. The paired HTTP API uses revisioned, bounded snapshots with cancellable long polling over both existing transports. The headset bundles the dashboard's generated renderer and sends typed requests through its current accepted route. Claude Code reads local history through the SDK and resumes with the installed CLI via the session service.

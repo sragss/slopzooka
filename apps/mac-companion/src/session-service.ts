@@ -9,6 +9,7 @@ import {
   installLiveCodexRoutes,
   LIVE_CODEX_CAPABILITY,
   CODEX_WRITE_ATTACH_CAPABILITY,
+  CODEX_MODEL_CAPABILITY,
 } from "./codex-live.js";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -137,6 +138,7 @@ async function main() {
         CLAUDE_RESUME_CAPABILITY,
         LIVE_CODEX_CAPABILITY,
         CODEX_WRITE_ATTACH_CAPABILITY,
+        CODEX_MODEL_CAPABILITY,
       ],
       logFilePath: diagnostics.store.file,
     } satisfies ServiceInfo),

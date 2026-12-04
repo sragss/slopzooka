@@ -54,13 +54,37 @@
     <footer>
       <p id="message" class="notice" role="status"></p>
       <div id="approvals"></div>
-      <button type="button" id="enable-writing" class="quiet" hidden>Enable writing</button>
       <form id="composer" hidden>
-        <label class="sr-only" for="input">Message</label>
-        <textarea id="input" rows="1" maxlength="16000" placeholder="Message Codex"></textarea>
-        <div class="composer-tools flex items-center justify-between gap-3">
-          <span id="project"></span>
-          <button type="submit" id="send" aria-label="Send message" title="Send message"><span aria-hidden="true">↑</span></button>
+        <div id="composer-fields">
+          <label class="sr-only" for="input">Message</label>
+          <textarea id="input" rows="1" maxlength="16000" placeholder="Message Codex"></textarea>
+          <div class="composer-tools">
+            <span id="project"></span>
+            <button type="button" id="model-picker" class="composer-button" popovertarget="model-options" aria-label="Model and reasoning">
+              <span class="model-icon" aria-hidden="true">✦</span><span id="model-title">Model</span><span id="effort-title"></span>
+            </button>
+            <button type="button" id="dictate" class="composer-button composer-mic" aria-label="Dictate message" title="Dictate message">
+              <span class="mic-icon" aria-hidden="true"></span>
+            </button>
+            <button type="submit" id="send" aria-label="Send message" title="Send message"><span aria-hidden="true">↑</span></button>
+          </div>
+        </div>
+        <div id="composer-lock" class="composer-lock" hidden>
+          <div class="lock-content">
+            <span class="lock-icon" aria-hidden="true"></span>
+            <p id="lock-message" role="status">Read-only thread</p>
+            <button type="button" id="enable-writing" class="quiet" hidden>Enable writing</button>
+          </div>
+        </div>
+        <div id="model-options" popover aria-label="Model and reasoning">
+          <label for="model-select">Model</label>
+          <select id="model-select"></select>
+          <div id="effort-options" hidden>
+            <label for="effort-select">Reasoning <output id="effort-value" for="effort-select"></output></label>
+            <input id="effort-select" type="range" min="0" step="1">
+            <div id="effort-ticks" aria-hidden="true"></div>
+          </div>
+          <p id="model-notice" class="notice" role="status"></p>
         </div>
       </form>
     </footer>

@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { Express } from "express";
 import {
   validThreadId,
+  validThreadModelOption,
+  type ThreadModel,
+  type ThreadTurnOptions,
   type ThreadApproval,
   type ThreadItem,
   type ThreadSnapshot,
@@ -33,6 +36,7 @@ import { ServiceError } from "./errors.js";
 import type { Logger } from "./logger.js";
 
 export const LIVE_CODEX_CAPABILITY = "live-codex-v1";
+export const CODEX_MODEL_CAPABILITY = "codex-turn-model-v1";
 export const CODEX_WRITE_ATTACH_CAPABILITY = "codex-write-attach-v1";
 const idleRetention = 10 * 60_000;
 const retryWindow = 60 * 60_000;
@@ -49,7 +53,10 @@ type Run = {
   busy: boolean;
   attached: boolean;
   attaching?: Promise<void>;
-  actions: Map<string, { text: string; result: Promise<void> }>;
+  actions: Map<
+    string,
+    { text: string; options: ThreadTurnOptions; result: Promise<void> }
+  >;
   waiters: Set<() => void>;
   lastAccess: number;
   snapshot?: ThreadSnapshot;
@@ -78,6 +85,33 @@ export class LiveCodex {
   owns(id: string): boolean {
     const run = this.runs.get(id);
     return !!run && (run.attached || run.busy || !!run.attaching);
+  }
+
+  async models(): Promise<ThreadModel[]> {
+    return this.history.withReader(async (rpc) => {
+      const response = await rpc.request("model/list", {
+        limit: 100,
+        includeHidden: false,
+      });
+      return entries(response.data).flatMap((row) => {
+        if (!validThreadModelOption(row.model) || row.hidden === true)
+          return [];
+        const efforts = entries(row.supportedReasoningEfforts)
+          .map((entry) => entry.reasoningEffort)
+          .filter(validThreadModelOption);
+        return [
+          {
+            id: row.model,
+            label: string(row.displayName).trim().slice(0, 100) || row.model,
+            isDefault: row.isDefault === true,
+            efforts,
+            defaultEffort: efforts.find(
+              (effort) => effort === row.defaultReasoningEffort,
+            ),
+          },
+        ];
+      });
+    });
   }
 
   catalog(): ThreadSummary[] {
@@ -146,18 +180,36 @@ export class LiveCodex {
       // Load history before subscribing so it cannot overwrite live events.
       run.turns = await readCodexTurns(this.history, run.thread.id);
     }
-    await this.rpc().request("thread/resume", {
+    const result = await this.rpc().request("thread/resume", {
       threadId: run.thread.id,
       excludeTurns: true,
     });
+    const resumed = object(result.thread);
+    run.thread = {
+      ...run.thread,
+      model: string(resumed.model) || string(result.model) || run.thread.model,
+      effort:
+        string(resumed.reasoningEffort) ||
+        string(result.reasoningEffort) ||
+        run.thread.effort,
+    };
     run.attached = true;
   }
 
-  send(thread: ThreadSummary, requestID: string, text: string): Promise<void> {
+  send(
+    thread: ThreadSummary,
+    requestID: string,
+    text: string,
+    options: ThreadTurnOptions,
+  ): Promise<void> {
     const run = this.runFor(thread);
     const previous = run.actions.get(requestID);
     if (previous) {
-      if (previous.text !== text)
+      if (
+        previous.text !== text ||
+        previous.options.model !== options.model ||
+        previous.options.effort !== options.effort
+      )
         throw new ServiceError("Send request was already used.", 409);
       return previous.result;
     }
@@ -173,8 +225,8 @@ export class LiveCodex {
       );
     run.busy = true;
     this.changed(run);
-    const result = this.sendTurn(run, requestID, text);
-    run.actions.set(requestID, { text, result });
+    const result = this.sendTurn(run, requestID, text, options);
+    run.actions.set(requestID, { text, options, result });
     void result.catch((error) => {
       if (definitive(error)) run.actions.delete(requestID);
     });
@@ -185,6 +237,7 @@ export class LiveCodex {
     run: Run,
     requestID: string,
     text: string,
+    options: ThreadTurnOptions,
   ): Promise<void> {
     try {
       await this.attach(run.thread);
@@ -192,7 +245,16 @@ export class LiveCodex {
         threadId: run.thread.id,
         clientUserMessageId: requestID,
         input: [{ type: "text", text, text_elements: [] }],
+        ...options,
       });
+      if (options.model || options.effort) {
+        run.thread = {
+          ...run.thread,
+          model: options.model ?? run.thread.model,
+          effort: options.effort ?? run.thread.effort,
+        };
+        this.changed(run);
+      }
     } catch (error) {
       if (!run.turns.some((turn) => turn.state === "running")) run.busy = false;
       this.changed(run);
@@ -534,6 +596,9 @@ export function installLiveCodexRoutes(app: Express, live: LiveCodex): void {
       throw new ServiceError("Invalid thread launch.", 400);
     res.json({ thread: await live.start(cwd, requestId) });
   });
+  app.get("/live-codex/models", async (_req, res) => {
+    res.json({ models: await live.models() });
+  });
   app.get("/live-codex/:id", async (req, res) => {
     if (!validThreadId(req.params.id))
       throw new ServiceError("Invalid thread.", 400);
@@ -558,18 +623,23 @@ export function installLiveCodexRoutes(app: Express, live: LiveCodex): void {
     res.json({ ok: true });
   });
   app.post("/live-codex/:id/turns", async (req, res) => {
-    const { requestId, text, thread } = req.body ?? {};
+    const { requestId, text, thread, model, effort } = req.body ?? {};
     if (
       !validThreadId(req.params.id) ||
       !validId(requestId) ||
       typeof text !== "string" ||
       !text.trim() ||
       text.length > 16_000 ||
+      (model !== undefined && !validThreadModelOption(model)) ||
+      (effort !== undefined && !validThreadModelOption(effort)) ||
       thread?.id !== req.params.id ||
       thread?.provider !== "codex"
     )
       throw new ServiceError("Invalid turn request.", 400);
-    await live.send(thread as ThreadSummary, requestId, text);
+    await live.send(thread as ThreadSummary, requestId, text, {
+      model,
+      effort,
+    });
     res.json({ ok: true });
   });
   app.post("/live-codex/:id/interrupt", async (req, res) => {

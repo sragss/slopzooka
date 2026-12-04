@@ -152,6 +152,13 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
       result = { thread };
     }
     if (mode === "live") {
+      if (message.method === "model/list") {
+        result = { data: [{
+          model: "fixture-model", displayName: "Fixture Model", isDefault: true,
+          supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }],
+          defaultReasoningEffort: "low",
+        }] };
+      }
       if (message.method === "config/read") {
         result = { config: { mcp_servers: { fixture_mcp: { url: "https://mcp.example.com/rpc" } } } };
       }

@@ -44,6 +44,8 @@ export function codexSummary(row: RpcObject): ThreadSummary | undefined {
     updatedAt: Number.isFinite(updatedAt) ? updatedAt * 1000 : 0,
     canResumeTerminal: false,
     repository: codexRepository(object(row.gitInfo).originUrl),
+    model: string(row.model) || undefined,
+    effort: string(row.reasoningEffort) || undefined,
   };
 }
 

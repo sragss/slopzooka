@@ -44,6 +44,7 @@ import { installCodexThreadRoutes } from "./codex-http.js";
 import { installThreadRoutes } from "./thread-http.js";
 import {
   CODEX_WRITE_ATTACH_CAPABILITY,
+  CODEX_MODEL_CAPABILITY,
   LIVE_CODEX_CAPABILITY,
 } from "./codex-live.js";
 import {
@@ -220,6 +221,7 @@ installThreadRoutes(
   () =>
     sessionStatus?.capabilities?.includes(CODEX_WRITE_ATTACH_CAPABILITY) ===
     true,
+  () => sessionStatus?.capabilities?.includes(CODEX_MODEL_CAPABILITY) === true,
 );
 installBugReportRoutes(app, diagnostics.store.directory, gitHubClient);
 installDiagnosticsRoutes(app, diagnostics, pairing.hostId, () =>

@@ -6,9 +6,22 @@ export type ThreadSummary = ThreadIdentity & {
   updatedAt: number;
   canResumeTerminal: boolean;
   repository?: string;
+  model?: string;
+  effort?: string;
   pinned?: boolean;
   live?: boolean;
 };
+export type ThreadTurnOptions = { model?: string; effort?: string };
+export type ThreadModel = {
+  id: string;
+  label: string;
+  isDefault: boolean;
+  efforts: string[];
+  defaultEffort?: string;
+};
+export const validThreadModelOption = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,119}$/.test(value);
 export type ThreadCatalog = {
   threads: ThreadSummary[];
   warnings: Partial<Record<ThreadProvider, string>>;
