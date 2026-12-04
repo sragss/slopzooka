@@ -59,7 +59,9 @@ Agent commands use their normal permission behavior.
 
 ## Threads
 
-Open **Threads** from the Mac dashboard or Vision Pro launcher. The catalog shows
+Open **Threads** from the Mac dashboard or Vision Pro launcher. In the browser,
+use the left rail to return to the dashboard or jump to Worktrees or Frontends.
+Hover an icon or focus it with the keyboard to see its label. The catalog shows
 recent local Codex and Claude Code threads. It includes local Codex pins when the
 installed App Server exposes them. New Codex threads start in one of your existing
 SlopZooka projects. Open the same thread on the Mac and headset to follow one

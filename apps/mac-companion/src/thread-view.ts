@@ -1173,17 +1173,38 @@ async function loadCatalog(): Promise<void> {
 function bindDashboard(): void {
   const panel = $("catalog");
   const toggle = $("toggle-catalog");
-  panel.hidden = false;
-  toggle.hidden = false;
-  toggle.onclick = () => {
+  const navigation = $<HTMLTemplateElement>("dashboard-navigation");
+  panel.before(navigation.content.cloneNode(true));
+  const route = new URL(location.href).searchParams.get("thread");
+  const [provider, id] = route?.split("/") ?? [];
+  const initialThread: ThreadIdentity | undefined =
+    (provider === "codex" || provider === "claude") &&
+    id &&
+    /^[0-9a-f-]{36}$/i.test(id)
+      ? { provider, id }
+      : undefined;
+  const compact = matchMedia("(max-width: 44rem)");
+  const showCatalog = (visible: boolean) => {
     const atEnd = nearEnd();
-    panel.hidden = !panel.hidden;
-    toggle.setAttribute("aria-expanded", String(!panel.hidden));
-    const label = panel.hidden ? "Show thread list" : "Hide thread list";
+    panel.hidden = !visible;
+    toggle.setAttribute("aria-expanded", String(visible));
+    const label = visible ? "Hide thread list" : "Show thread list";
     toggle.setAttribute("aria-label", label);
     toggle.title = label;
     if (atEnd) follow();
   };
+  showCatalog(!compact.matches || !initialThread);
+  toggle.hidden = false;
+  toggle.onclick = () => showCatalog(panel.hidden);
+  compact.addEventListener("change", () =>
+    showCatalog(!compact.matches || !target),
+  );
+  panel.addEventListener("click", (event) => {
+    if (compact.matches && (event.target as Element).closest(".thread-row")) {
+      showCatalog(false);
+      toggle.focus();
+    }
+  });
   $("refresh").onclick = () => {
     void loadCatalog();
   };
@@ -1232,14 +1253,7 @@ function bindDashboard(): void {
         resume.disabled = false;
       });
   };
-  const route = new URL(location.href).searchParams.get("thread");
-  const [provider, id] = route?.split("/") ?? [];
-  if (
-    (provider === "codex" || provider === "claude") &&
-    id &&
-    /^[0-9a-f-]{36}$/i.test(id)
-  )
-    open({ provider, id });
+  if (initialThread) open(initialThread);
   else $("message").textContent = "Select a thread to view its conversation.";
   void loadCatalog();
 }

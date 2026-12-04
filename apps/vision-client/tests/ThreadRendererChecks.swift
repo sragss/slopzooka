@@ -41,6 +41,7 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
         Task { @MainActor in
             do {
                 try await checkControls(status: "connecting", details: "false", available: false)
+                try await check("!document.querySelector('.dashboard-rail') && document.querySelector('#catalog').hidden && document.querySelector('#toggle-catalog').hidden")
                 try await check("document.querySelector('#title').textContent === '' && document.querySelector('#thread-loading').hidden")
                 awaitingInitialSnapshot = false
                 try await check("document.getElementById('title').textContent === 'Review the release notes' && document.querySelector('.commentary')?.textContent.includes('workspace') && document.querySelector('summary .text-shimmer')?.textContent === 'Running git diff --stat' && Array.from(document.querySelectorAll('.text-shimmer')).some(node => node.textContent === 'Writing notes.md') && document.querySelector('summary[data-kind=Images]')?.textContent === 'Viewed 2 images' && document.querySelectorAll('#turns .turn > .commentary').length === 2 && document.querySelector('#send').getAttribute('aria-label') === 'Stop turn'")

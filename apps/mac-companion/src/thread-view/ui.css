@@ -82,6 +82,39 @@ h1 { font-size: 1.02rem; font-weight: 650; letter-spacing: -.018em; }
 .thread-row b { font-size: .85rem; font-weight: 530; }
 .thread-row small { margin-top: .14rem; font-size: .72rem; color: var(--muted); }
 
+/* Only the browser mounts the rail. */
+body:has(> .dashboard-rail) { --rail-width: 3.65rem; --composer-sidebar: var(--rail-width); }
+body:has(> .dashboard-rail):has(#catalog:not([hidden])) { --composer-sidebar: calc(var(--rail-width) + var(--catalog-width)); }
+.dashboard-rail + #catalog .back { display: none; }
+.dashboard-rail {
+  box-sizing: border-box; flex: 0 0 var(--rail-width); z-index: 6;
+  display: flex; flex-direction: column; align-items: center; gap: .35rem;
+  padding: .85rem .35rem;
+  background: color-mix(in srgb, var(--sidebar) 66%, var(--canvas));
+  border-inline-end: 1px solid var(--line);
+}
+.dashboard-rail a {
+  position: relative; display: grid; place-items: center;
+  inline-size: 2.7rem; block-size: 2.7rem; flex: none;
+  color: var(--muted); border-radius: .7rem; text-decoration: none;
+}
+.dashboard-rail a:is(:hover, :focus-visible, [aria-current="page"]) { background: var(--hover); color: var(--ink); }
+.dashboard-rail svg { width: 1.42rem; height: 1.42rem; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.dashboard-rail a > span {
+  display: none; position: absolute; inset-inline-start: calc(100% + .18rem); inset-block-start: 50%;
+  transform: translateY(-50%); white-space: nowrap; font-size: .84rem; font-weight: 550;
+  border: 1px solid var(--line); border-radius: 999px; padding: .32rem .68rem;
+  color: var(--ink); background: var(--canvas); box-shadow: var(--shadow);
+}
+.dashboard-rail a:hover > span,
+.dashboard-rail:not(:has(a:hover)) a:focus-visible > span { display: block; }
+@media (max-width: 44rem) {
+  .dashboard-rail + #catalog {
+    position: absolute; z-index: 5; inset: 3.15rem auto 0 var(--rail-width);
+    width: min(17rem, calc(100% - var(--rail-width) - .75rem)); box-shadow: var(--shadow);
+  }
+}
+
 #conversation { flex: 1; min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 header { display: flex; align-items: center; justify-content: space-between; gap: .8rem; min-height: 3.15rem; padding: .47rem clamp(.9rem, 2.5vw, 1.45rem); }
 #toggle-catalog span { display: block; width: .92rem; height: .75rem; border: 1px solid currentColor; border-radius: .2rem; background: linear-gradient(to right, transparent .28rem, currentColor .28rem, currentColor calc(.28rem + 1px), transparent calc(.28rem + 1px)); }
