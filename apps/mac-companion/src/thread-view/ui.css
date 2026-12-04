@@ -77,10 +77,44 @@ h1 { font-size: 1.02rem; font-weight: 650; letter-spacing: -.018em; }
 #new-thread button:hover, .thread-row:hover { background: var(--hover); }
 #thread-list h3 { margin: 1.08rem .48rem .28rem; font-size: .75rem; color: var(--muted); font-weight: 600; }
 .thread-row { display: block; border-radius: .46rem; width: 100%; color: inherit; text-align: start; padding: .38rem .55rem; margin: .09rem 0; }
-.thread-row[aria-current="true"] { background: var(--hover); box-shadow: inset 2px 0 var(--muted); }
+.thread-row[aria-current="true"] { background: var(--hover); }
 .thread-row b, .thread-row small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .thread-row b { font-size: .85rem; font-weight: 530; }
 .thread-row small { margin-top: .14rem; font-size: .72rem; color: var(--muted); }
+
+/* Only the browser mounts the rail. */
+body:has(> .dashboard-rail) { --rail-width: 3.65rem; --composer-sidebar: var(--rail-width); }
+body:has(> .dashboard-rail):has(#catalog:not([hidden])) { --composer-sidebar: calc(var(--rail-width) + var(--catalog-width)); }
+.dashboard-rail + #catalog .back { display: none; }
+.dashboard-rail {
+  box-sizing: border-box; flex: 0 0 var(--rail-width); z-index: 6;
+  display: flex; flex-direction: column; align-items: center; gap: .35rem;
+  padding: .85rem .35rem;
+  background: color-mix(in srgb, var(--sidebar) 66%, var(--canvas));
+  border-inline-end: 1px solid var(--line);
+}
+.dashboard-rail a {
+  position: relative; display: grid; place-items: center;
+  inline-size: 2.7rem; block-size: 2.7rem; flex: none;
+  color: var(--muted); border-radius: .7rem; text-decoration: none;
+}
+.dashboard-rail a:is(:hover, :focus-visible, [aria-current="page"]) { background: var(--hover); color: var(--ink); }
+.dashboard-rail svg { width: 1.42rem; height: 1.42rem; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.dashboard-rail .slopzooka-mark { width: 1.9rem; height: auto; stroke: none; }
+.dashboard-rail a > span {
+  display: none; position: absolute; inset-inline-start: calc(100% + .18rem); inset-block-start: 50%;
+  transform: translateY(-50%); white-space: nowrap; font-size: .84rem; font-weight: 550;
+  border: 1px solid var(--line); border-radius: 999px; padding: .32rem .68rem;
+  color: var(--ink); background: var(--canvas); box-shadow: var(--shadow);
+}
+.dashboard-rail a:hover > span,
+.dashboard-rail:not(:has(a:hover)) a:focus-visible > span { display: block; }
+@media (max-width: 44rem) {
+  .dashboard-rail + #catalog {
+    position: absolute; z-index: 5; inset: 3.15rem auto 0 var(--rail-width);
+    width: min(17rem, calc(100% - var(--rail-width) - .75rem)); box-shadow: var(--shadow);
+  }
+}
 
 #conversation { flex: 1; min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 header { display: flex; align-items: center; justify-content: space-between; gap: .8rem; min-height: 3.15rem; padding: .47rem clamp(.9rem, 2.5vw, 1.45rem); }

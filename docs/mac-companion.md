@@ -59,7 +59,9 @@ Agent commands use their normal permission behavior.
 
 ## Threads
 
-Open **Threads** from the Mac dashboard or Vision Pro launcher. The catalog shows
+Open **Threads** from the Mac dashboard or Vision Pro launcher. In the browser,
+use the left rail to return to the dashboard or jump to Worktrees or Frontends.
+Hover an icon or focus it with the keyboard to see its label. The catalog shows
 recent local Codex and Claude Code threads. It includes local Codex pins when the
 installed App Server exposes them. New Codex threads start in one of your existing
 SlopZooka projects. Open the same thread on the Mac and headset to follow one
@@ -112,11 +114,12 @@ work reported by the thread.
 
 Codex previews can read files from a chat’s generated `outputs` folder under
 `~/Documents/Codex` and its thread-scoped visualization folder. They show still
-images, GIFs, short audio and video, and interactive HTML. Choose **Run preview**
-for HTML. Local file links open a sheet in the thread viewer. The sheet supports
-Markdown, PDF, TeX source with an existing sibling PDF, Word documents, slides,
-and spreadsheet drafts. PDF previews show up to the first 24 pages. Word and
-slide previews use LibreOffice on the Mac
+images, GIFs, short audio and video, and interactive HTML. Inline visualizations
+can also open HTML generated in the chat workspace’s `output` or `outputs`
+folder. Choose **Run preview** for HTML. Local file links open a sheet in the
+thread viewer. The sheet supports Markdown, PDF, TeX source with an existing
+sibling PDF, Word documents, slides, and spreadsheet drafts. PDF previews show
+up to the first 24 pages. Word and slide previews use LibreOffice on the Mac
 (the standard Applications install, a command-line installation, or
 `SLOPZOOKA_SOFFICE`). Spreadsheet draft
 edits recalculate supported formulas in the preview and leave the source file

@@ -200,6 +200,13 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         result = { data: [{ id: "pins", name: "Pinned" }] };
       }
       if (message.method === "thread/turns/list") {
+        const pinnedThread = message.params.threadId === threads[29].id;
+        let savedText = lockedThread && releasedWriter() ? "Saved while another app held the writer" : "Saved pinned transcript";
+        if (pinnedThread) {
+          savedText += "\n\n" + ["sampler", "alias"].map((name) =>
+            `\uE200visualize\uE202${JSON.stringify({ path: path.join(threads[29].cwd, "output", name + ".html") })}\uE201`,
+          ).join("\n");
+        }
         const savedTurn = {
           id: "saved-turn",
           status: "completed",
@@ -207,10 +214,10 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
             id: "saved-answer",
             type: "agentMessage",
             phase: "final_answer",
-            text: lockedThread && releasedWriter() ? "Saved while another app held the writer" : "Saved pinned transcript",
+            text: savedText,
           }],
         };
-        result = { data: lockedThread || message.params.threadId === threads[29].id ? [savedTurn] : [] };
+        result = { data: lockedThread || pinnedThread ? [savedTurn] : [] };
       }
       if (message.method === "thread/resume") {
         if (lockedThread && !releasedWriter()) {

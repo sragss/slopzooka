@@ -107,6 +107,14 @@ test(
         fs.mkdir(claudeProjects, { recursive: true }),
         fs.mkdir(path.join(home, "workspaces")),
       ]);
+      const output = path.join(cwd, "output");
+      await fs.mkdir(output);
+      const sampler = path.join(output, "sampler.html");
+      await Promise.all([
+        fs.writeFile(sampler, "<button>Sampler</button>"),
+        fs.writeFile(path.join(output, "unlisted.html"), "<p>Unlisted</p>"),
+        fs.symlink(sampler, path.join(output, "alias.html")),
+      ]);
       const now = new Date().toISOString();
       await Promise.all([
         fs.writeFile(
@@ -358,9 +366,9 @@ test(
       assert.equal(saved.status, 200);
       const savedHistory = (await saved.json()) as ThreadUpdate;
       assert.equal(savedHistory.snapshot?.thread.id, pinned.id);
-      assert.equal(
-        savedHistory.snapshot?.turns[0]?.items[0]?.text,
-        "Saved pinned transcript",
+      assert.match(
+        savedHistory.snapshot?.turns[0]?.items[0]?.text ?? "",
+        /^Saved pinned transcript\n\n\uE200visualize\uE202/,
       );
       assert.equal(savedHistory.snapshot?.canSend, false);
       assert.equal(savedHistory.snapshot?.canEnableWriting, true);
@@ -382,6 +390,41 @@ test(
       assert.equal(afterConflict.snapshot?.canEnableWriting, true);
 
       const pinnedRoute = `/api/threads/codex/${pinned.id}`;
+      const artifactRoute = pinnedRoute + "/artifact";
+      const reference = "workspace-visualization/output/sampler.html";
+      const browserPreview = await first.request(artifactRoute, { reference });
+      assert.equal(browserPreview.status, 200);
+      const { previewURL } = await browserPreview.json();
+      const frame = await first.request(previewURL);
+      assert.equal(frame.status, 200);
+      assert.match(
+        frame.headers.get("content-security-policy") ?? "",
+        /sandbox allow-scripts; default-src 'none'/,
+      );
+      assert.match(await frame.text(), /<button>Sampler<\/button>/);
+      const nativePreview = await first.request(artifactRoute, {
+        reference,
+        native: true,
+      });
+      assert.equal(nativePreview.status, 200);
+      assert.match(
+        (await nativePreview.json()).text,
+        /<button>Sampler<\/button>/,
+      );
+      for (const file of ["unlisted.html", "alias.html", "../sampler.html"]) {
+        assert.equal(
+          (
+            await first.request(artifactRoute, {
+              reference: "workspace-visualization/output/" + file,
+            })
+          ).status,
+          404,
+        );
+      }
+      assert.equal(
+        (await first.request(lockedRoute + "/artifact", { reference })).status,
+        404,
+      );
       const attached = await Promise.all([
         first.request(pinnedRoute + "/attach", {}),
         first.request(pinnedRoute + "/attach", {}),
@@ -393,6 +436,10 @@ test(
       assert.equal(writable.snapshot?.canSend, true);
       assert.equal(writable.snapshot?.busy, false);
       assert.deepEqual(writable.snapshot?.turns, savedHistory.snapshot?.turns);
+      assert.equal(
+        (await first.request(artifactRoute, { reference })).status,
+        200,
+      );
       const claude = catalog.threads.find((row) => row.provider === "claude")!;
       assert.equal(claude?.id, claudeID);
       const claudeRoute = `/api/threads/claude/${claudeID}`;
