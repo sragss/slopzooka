@@ -13,6 +13,9 @@ Historical plans in `docs/archive` are context, not current requirements.
   to try headset terminal UX changes before integrating them.
 - Edit browser sources in `apps/mac-companion/src`, then regenerate the checked-in
   assets with `pnpm build:harness`. Do not hand-edit bundled JavaScript.
+- Reproduce Threads rendering bugs in the Mac dashboard first. It serves the
+  same renderer that visionOS bundles. See [Debug Threads rendering](CONTRIBUTING.md#debug-threads-rendering)
+  for the browser workflow and native checks.
 - Keep shared protocol changes compatible with the Swift client and update the
   relevant regression coverage and fixtures.
 - Update the relevant usage guide for user-facing changes.
