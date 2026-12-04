@@ -189,7 +189,7 @@ nonisolated private final class WindowMediaServer: @unchecked Sendable {
                     default: break
                     }
                 }
-                self.listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
+                self.listener.newConnectionHandler = { [weak owner = self] connection in owner?.accept(connection) }
                 self.listener.start(queue: self.queue)
             }
         }

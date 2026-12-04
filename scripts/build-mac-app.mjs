@@ -80,9 +80,12 @@ try {
   await fs.copyFile(path.join(root, "apps/mac-companion/native/transport-host"), path.join(resources, "host/native/transport-host"));
   await fs.chmod(path.join(resources, "host/native/transport-host"), 0o755);
   run("codesign", ["--force", "--sign", signingIdentity, path.join(resources, "host/native/transport-host")]);
-  await fs.copyFile(path.join(root, "apps/mac-companion/native/window-host"), path.join(resources, "host/native/window-host"));
-  await fs.chmod(path.join(resources, "host/native/window-host"), 0o755);
-  run("codesign", ["--force", "--sign", signingIdentity, "--identifier", "com.slopzooka.window-host", path.join(resources, "host/native/window-host")]);
+  for (const binary of ["window-host", "pdf-raster"]) {
+    const destination = path.join(resources, "host/native", binary);
+    await fs.copyFile(path.join(root, "apps/mac-companion/native", binary), destination);
+    await fs.chmod(destination, 0o755);
+    run("codesign", ["--force", "--sign", signingIdentity, "--identifier", "com.slopzooka." + binary, destination]);
+  }
   // Legacy deploy leaves a workspace self-link pointing back to the checkout.
   await fs.rm(
     path.join(

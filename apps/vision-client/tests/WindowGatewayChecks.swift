@@ -28,6 +28,7 @@ enum Fixture {
     static var beforeRenameReply: (() async throws -> Void)?
     static var beforeResumeReply: (() async throws -> Void)?
     static var resumeIDs: [String] = []
+    static var closedThreadViewers: [String] = []
     static var api: CompanionClient {
         let client = CompanionClient(defaults: CompanionTestPreferences.defaults, credentials: testCredentials(), exchange: exchange)
         let base = URL(string: "http://fixture.invalid:7777")!
@@ -44,7 +45,12 @@ enum Fixture {
         let base = origin(request.url!)
         let path = request.url!.path, method = request.httpMethod ?? "GET", body = request.httpBody
         requests.append("\(method) \(path)")
-        if method == "POST", path.hasPrefix("/api/codex/threads/"), path.hasSuffix("/resume") {
+        if method == "POST", path.hasPrefix("/api/threads/"), path.hasSuffix("/viewer-close") {
+            let input = try JSONSerialization.jsonObject(with: body!) as! [String: String]
+            closedThreadViewers.append(input["viewerId"]!)
+            return try json(["ok": true], for: request)
+        }
+        if method == "POST", path.hasPrefix("/api/threads/"), path.hasSuffix("/resume") {
             let input = try JSONSerialization.jsonObject(with: body!) as! [String: String]
             let id = input["sessionId"]!
             resumeIDs.append(id)
@@ -56,7 +62,6 @@ enum Fixture {
             if let callback = beforeResumeReply { beforeResumeReply = nil; try await callback() }
             return try json(["session": sessionJSON(sessions[key]![0])], for: request)
         }
-        if path == "/api/codex/threads" { return try json(["threads": []], for: request) }
         if method == "DELETE", path.hasPrefix("/api/sessions/") {
             if let callback = beforeEndSessionReply { beforeEndSessionReply = nil; try await callback() }
             let key = base.host!, id = String(path.dropFirst("/api/sessions/".count))
@@ -843,6 +848,29 @@ struct WindowGatewayChecks {
         try await checkPreviewRenameRebase()
 
         try await checkCodexResume()
+        checkThreadApprovalObservation()
+    }
+
+    static func checkThreadApprovalObservation() {
+        let suite = "ApprovalChime.\(UUID().uuidString)"
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        precondition(ThreadApprovalObservation.chimeEnabled(in: preferences))
+        preferences.set(false, forKey: ThreadApprovalObservation.chimeEnabledKey)
+        precondition(!ThreadApprovalObservation.chimeEnabled(in: preferences), "An explicit mute overrides the default")
+        var approvals = ThreadApprovalObservation()
+        precondition(!approvals.hasPending)
+        precondition(!approvals.observe(["already-pending"]) && approvals.hasPending,
+            "Restoring a window should show existing approvals silently")
+        precondition(!approvals.observe(["already-pending"]))
+        precondition(approvals.observe(["new-approval", "already-pending"]))
+        precondition(!approvals.observe(["already-pending", "new-approval"]),
+            "Replayed or reordered snapshots should be silent")
+        precondition(!approvals.observe(["new-approval"]) && approvals.hasPending)
+        precondition(!approvals.observe([]) && !approvals.hasPending,
+            "Resolving the last approval should clear the badge silently")
+        precondition(approvals.observe(["next-approval"]))
+        print("PASS: thread approvals show a silent baseline, cue new requests, and clear on resolution")
     }
 
     @MainActor
@@ -899,12 +927,15 @@ struct WindowGatewayChecks {
         let gateway = WindowGateway(persistence: WindowPersistence(defaults: defaults), client: client)
         var opened: [String] = []
         gateway.attachPresenter(UUID()) { if case .open(let window) = $0 { opened.append(window.id) } }
-        let thread = CodexThreadSummary(id: "00000000-0000-4000-8000-000000000001", title: "Saved thread",
-            cwd: "/original/folder", updatedAt: 2000, available: true)
+        let thread = ThreadSummary(provider: .codex, id: "00000000-0000-4000-8000-000000000001", title: "Saved thread",
+            cwd: "/original/folder", updatedAt: 2000, canResumeTerminal: true, pinned: nil, live: nil)
         Fixture.beforeResumeReply = { throw URLError(.networkConnectionLost) }
-        await gateway.launcher.resume(thread)
-        precondition(opened.isEmpty && gateway.launcher.feedback?.style == .error)
-        await gateway.launcher.resume(thread)
+        do {
+            try await gateway.resumeThreadTerminal(thread, hostID: "codex-host")
+            preconditionFailure("Expected lost reply")
+        } catch {}
+        precondition(opened.isEmpty)
+        try await gateway.resumeThreadTerminal(thread, hostID: "codex-host")
         precondition(Fixture.resumeIDs.count == 2 && Fixture.resumeIDs[0] == Fixture.resumeIDs[1],
             "A lost resume reply must retain the operation ID")
         let id = Fixture.resumeIDs[0]
@@ -916,7 +947,7 @@ struct WindowGatewayChecks {
         precondition(Fixture.sessions[base.host!]!.first?.codexThreadId == thread.id)
         gateway.observe(id: id, isPresented: true, isFocused: true)
         gateway.close(id: id)
-        await gateway.launcher.resume(thread)
+        try await gateway.resumeThreadTerminal(thread, hostID: "codex-host")
         precondition(opened == [id, id] && Fixture.sessions[base.host!]?.count == 1,
             "Resuming after an explicit close must reopen the existing terminal")
         gateway.observe(id: id, isPresented: true, isFocused: true)
@@ -933,26 +964,45 @@ struct WindowGatewayChecks {
 
         var closeRelease: CheckedContinuation<Void, Never>?
         Fixture.beforeResumeReply = { await withCheckedContinuation { closeRelease = $0 } }
-        let closing = Task { await gateway.launcher.resume(thread) }
+        let closing = Task { try await gateway.resumeThreadTerminal(thread, hostID: "codex-host") }
         await until { closeRelease != nil }
         gateway.close(id: id)
         closeRelease!.resume()
-        await closing.value
+        try await closing.value
         precondition(opened == [id, id] && WindowPersistence(defaults: defaults).windows(hostID: "codex-host").isEmpty,
             "An explicit close must win over an older resume reply")
 
-        let other = CodexThreadSummary(id: "00000000-0000-4000-8000-000000000002", title: "Other",
-            cwd: "/original/folder", updatedAt: 2000, available: true)
+        let other = ThreadSummary(provider: .codex, id: "00000000-0000-4000-8000-000000000002", title: "Other",
+            cwd: "/original/folder", updatedAt: 2000, canResumeTerminal: true, pinned: nil, live: nil)
         var release: CheckedContinuation<Void, Never>?
         Fixture.beforeResumeReply = { await withCheckedContinuation { release = $0 } }
-        let late = Task { await gateway.launcher.resume(other) }
+        let late = Task { try? await gateway.resumeThreadTerminal(other, hostID: "codex-host") }
         await until { release != nil }
         let elsewhere = URL(string: "http://elsewhere.invalid:7777")!
         try client.accept(fixtureHealth("other-host", endpoint: elsewhere), endpoint: elsewhere, authenticated: true)
         release!.resume()
-        await late.value
+        _ = await late.value
         precondition(opened == [id, id], "A late resume cannot open a window after switching Macs")
-        print("PASS: Codex resumes preserve retry identity, reopen through the gateway, recover without launching, and reject late host replies")
+        let threadStore = WindowPersistence(defaults: defaults)
+        let threadRecord = WindowRecord(id: "codex-thread-scene", kind: .thread, targetID: thread.key)
+        try threadStore.set(WindowReference(hostID: "codex-host", window: threadRecord), isOpen: true)
+        let threadGateway = WindowGateway(persistence: WindowPersistence(defaults: defaults), client: client)
+        var restoredThreads: [WindowRecord] = []
+        threadGateway.attachPresenter(UUID()) { if case .open(let window) = $0 { restoredThreads.append(window) } }
+        precondition(restoredThreads == [threadRecord])
+        precondition(threadGateway.threadTarget(for: threadRecord.id)?.threadID == thread.id)
+        let viewerID = threadGateway.threadViewerID(for: threadRecord.id)!
+        threadGateway.observe(id: threadRecord.id, isPresented: false, isFocused: false)
+        precondition(threadGateway.threadViewerID(for: threadRecord.id) == viewerID)
+        precondition(Fixture.closedThreadViewers.isEmpty)
+        precondition(WindowPersistence(defaults: defaults).windows(hostID: "codex-host") == [threadRecord])
+        threadGateway.close(id: threadRecord.id)
+        precondition(threadGateway.threadViewerID(for: threadRecord.id) == nil)
+        precondition(WindowPersistence(defaults: defaults).windows(hostID: "codex-host").isEmpty)
+        try threadGateway.open(id: threadRecord.id)
+        precondition(threadGateway.threadViewerID(for: threadRecord.id) != viewerID)
+        await until { Fixture.closedThreadViewers == [viewerID.uuidString] }
+        print("PASS: Codex resumes preserve retry identity, and explicit thread close retires only the old viewer")
     }
 
     @MainActor

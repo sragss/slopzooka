@@ -2,7 +2,7 @@ import Foundation
 
 /// Stable content identity. The system owns scene identity and physical placement.
 struct WindowRecord: Codable, Hashable, Identifiable {
-    enum Kind: String, Codable { case terminal, preview }
+    enum Kind: String, Codable { case terminal, preview, thread }
     let id: String
     let kind: Kind
     let targetID: String

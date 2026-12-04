@@ -2,16 +2,18 @@
 import AVFAudio
 import Foundation
 
-/// Each terminal owns a player explicitly anchored to its native scene. Do not
+/// Each window owns a player explicitly anchored to its native scene. Do not
 /// change the shared audio session's anchor: dictation and other windows share it.
 @MainActor
-final class TerminalNotificationSound {
-    private let log = AppLog("terminal-notification-sound")
+final class WindowNotificationSound {
+    private let log: AppLog
     private var player: AVAudioPlayer?
     private var lastPlayed = Date.distantPast
 
+    init(log: AppLog) { self.log = log }
+
     func play(sceneID: String) {
-        // A burst of bells is one cue; each window has its own throttle.
+        // A burst of alerts is one cue; each window has its own throttle.
         guard Date().timeIntervalSince(lastPlayed) >= 1 else { return }
         let log = self.log.child(["sceneId": sceneID])
         do {

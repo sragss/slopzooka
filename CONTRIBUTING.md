@@ -51,6 +51,18 @@ native build; this workflow does not inject Swift code into a running app. The
 packaged Mac app serves its bundled assets, so use the development companion for
 this workflow.
 
+## Debug Threads rendering
+
+Start with **Threads** in the paired Mac dashboard. The browser and the visionOS
+WebView use the same generated renderer, so you can reproduce transcript, activity,
+Markdown, and artifact rendering bugs in desktop WebKit with the same thread.
+For interactive artifacts, choose **Run preview** and exercise the affected controls.
+
+Use the [development companion](#run-the-companion) and the `dev:web` watcher
+described above, then refresh the Threads page after each change. Rebuild the
+visionOS app to test its bundled assets. Verify changes to the Swift bridge,
+native window controls, or the native artifact URL scheme in the native client.
+
 ## Make changes
 
 Use the [architecture map](docs/architecture.md) to find the owner of the behavior you are changing. Keep lifecycle logic in that owner. In particular, preserve the [window invariants](AGENTS.md#window-architecture) and keep the TypeScript and Swift schemas compatible.
@@ -170,6 +182,11 @@ pnpm test:mac-app
 CI opts into ad-hoc signing with `SLOPZOOKA_SIGN_IDENTITY=-`. Local builds normally use a certificate; see [Mac signing](docs/mac-companion.md#signing-and-distribution). The packaged-app checks use an isolated home and port; they do not enable login startup or modify your live companion. They verify the signed bundle, assets, PTY runtime, supervision, session survival across UI/HTTP restarts, and startup timeout handling.
 
 ### Physical Vision Pro checks
+
+For Project Shortcut widget testing, sign both `SlopZooka` and `LauncherWidget`
+with the same development team. Set up `group.com.samragsdale.SlopZooka` for
+both App IDs. If using different bundle identifiers, update the App Group in
+`LauncherWidgetShared.entitlements` and `LauncherWidgetProject.swift` together.
 
 For an isolated Mac notification check, run `pnpm test:terminal-notifications`.
 This builds a small native app around the production terminal renderer, WebView

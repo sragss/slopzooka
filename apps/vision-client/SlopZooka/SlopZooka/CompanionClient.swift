@@ -670,13 +670,111 @@ final class CompanionClient: NSObject, ObservableObject {
         guard routes[hostID] == route else { throw URLError(.cancelled) }
         return result.image
     }
-    func codexThreads(hostID: String) async throws -> CodexThreadsResponse {
-        try await request(hostID: hostID, path: "/api/codex/threads", timeout: 25)
+    func threadCatalog(hostID: String) async throws -> ThreadCatalog {
+        try await request(hostID: hostID, path: "/api/threads", timeout: 30)
     }
-    func resumeCodexThread(hostID: String, threadID: String, sessionID: String) async throws -> CreatedSessionResponse {
-        try await request(hostID: hostID, path: "/api/codex/threads/\(threadID)/resume", method: "POST",
+    func createThread(hostID: String, workspaceID: String, requestID: String) async throws -> ThreadCreated {
+        try await request(hostID: hostID, path: "/api/threads/codex", method: "POST",
+            body: Self.json(["workspaceId": workspaceID, "requestId": requestID]))
+    }
+    func threadUpdate(_ target: ThreadWindowTarget, after: String, viewerID: UUID) async throws -> ThreadUpdate {
+        var components = URLComponents()
+        components.path = target.apiPath
+        var query = [URLQueryItem(name: "viewer", value: viewerID.uuidString)]
+        if !after.isEmpty { query.append(URLQueryItem(name: "after", value: after)) }
+        components.queryItems = query
+        guard let path = components.string else { throw URLError(.badURL) }
+        return try await request(hostID: target.hostID, path: path, timeout: 30)
+    }
+    func enableThreadWriting(_ target: ThreadWindowTarget, viewerID: UUID) async throws {
+        let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/attach", method: "POST",
+            body: Self.json(["viewerId": viewerID.uuidString]), timeout: 35)
+    }
+    func closeThreadViewer(_ target: ThreadWindowTarget, viewerID: UUID) async throws {
+        let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/viewer-close", method: "POST",
+            body: Self.json(["viewerId": viewerID.uuidString]))
+    }
+    struct ThreadModels: Codable {
+        struct Model: Codable {
+            let id: String
+            let label: String
+            let isDefault: Bool
+            let efforts: [String]
+            let defaultEffort: String?
+        }
+        let models: [Model]
+    }
+    func threadModels(hostID: String) async throws -> ThreadModels {
+        try await request(hostID: hostID, path: "/api/threads/models", timeout: 22)
+    }
+    struct ThreadImageReceipt: Codable { let id: String }
+
+    func uploadThreadImage(_ target: ThreadWindowTarget, name: String, data: Data) async throws -> ThreadImageReceipt {
+        var components = URLComponents()
+        components.path = target.apiPath + "/images"
+        components.queryItems = [URLQueryItem(name: "name", value: name)]
+        guard let path = components.string else { throw URLError(.badURL) }
+        return try await request(hostID: target.hostID, path: path, method: "POST", body: data,
+            timeout: 35, contentType: "application/octet-stream")
+    }
+
+    func sendThreadMessage(
+        _ target: ThreadWindowTarget, requestID: String, text: String, model: String? = nil, effort: String? = nil, images: [String] = [],
+        viewerID: UUID
+    ) async throws {
+        let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/turns", method: "POST",
+            body: Self.json(["requestId": requestID, "text": text, "model": model, "effort": effort, "images": images, "viewerId": viewerID.uuidString]))
+    }
+    struct ThreadContext: Codable {
+        struct Repository: Codable {
+            struct Changes: Codable { let added: Int; let removed: Int; let files: Int }
+            let name: String
+            let branch: String
+            let changes: Changes?
+        }
+        let repository: Repository?
+    }
+    func threadContext(_ target: ThreadWindowTarget) async throws -> ThreadContext {
+        try await request(hostID: target.hostID, path: target.apiPath + "/context")
+    }
+    struct ThreadIconImages: Codable {
+        let light: String?
+        let dark: String?
+    }
+    func threadIcon(_ target: ThreadWindowTarget, kind: String, id: String) async throws -> ThreadIconImages {
+        try await request(hostID: target.hostID, path: "/api/threads/icon/\(kind)/\(id)")
+    }
+    struct ThreadArtifact: Codable {
+        struct Sheet: Codable {
+            struct Cell: Codable { let address: String; let text: String; let editable: Bool }
+            let name: String
+            let rows: [[Cell]]
+        }
+        let name: String
+        let type: String
+        let text: String?
+        let base64: String?
+        let pages: [String]?
+        let pageCount: Int?
+        let sheets: [Sheet]?
+    }
+    func threadArtifact(_ target: ThreadWindowTarget, payload: Data) async throws -> ThreadArtifact {
+        try await request(hostID: target.hostID, path: target.apiPath + "/artifact", method: "POST", body: payload, timeout: 55)
+    }
+    func interruptThread(_ target: ThreadWindowTarget, turnID: String) async throws {
+        let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/interrupt", method: "POST",
+            body: Self.json(["turnId": turnID]))
+    }
+    func resolveThreadApproval(_ target: ThreadWindowTarget, approvalID: String, decision: String) async throws {
+        let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/approvals", method: "POST",
+            body: Self.json(["approvalId": approvalID, "decision": decision]))
+    }
+    func resumeThreadTerminal(_ target: ThreadWindowTarget, sessionID: String) async throws -> CreatedSessionResponse {
+        try await request(hostID: target.hostID, path: target.apiPath + "/resume", method: "POST",
             body: Self.json(["sessionId": sessionID]), timeout: 30)
     }
+    private struct ThreadActionReply: Decodable { let ok: Bool }
+
     func workspaces(hostID: String) async throws -> RecentWorkspacesResponse {
         try await request(hostID: hostID, path: "/api/workspaces?limit=100")
     }
@@ -811,13 +909,14 @@ final class CompanionClient: NSObject, ObservableObject {
     }
 
     private func request<T: Decodable>(
-        hostID: String, path: String, method: String = "GET", body: Data? = nil, timeout: TimeInterval = 20
+        hostID: String, path: String, method: String = "GET", body: Data? = nil, timeout: TimeInterval = 20,
+        contentType: String = "application/json"
     ) async throws -> T {
         let route = try route(for: hostID)
         let attempt = selection
         guard route.paired else { throw CompanionError(message: "Pair with this Mac first", statusCode: 401) }
         do {
-            let result: T = try await request(base: route.endpoint, transport: route.transport, path: path, hostID: hostID, method: method, body: body, timeout: timeout)
+            let result: T = try await request(base: route.endpoint, transport: route.transport, path: path, hostID: hostID, method: method, body: body, timeout: timeout, contentType: contentType)
             guard routes[hostID] == route else { throw URLError(.cancelled) }
             if current?.id == hostID, selection == attempt, !needsPairing, !isChecking, !recoveryPaused {
                 if case .reconnecting = healthState { healthState = .success }
@@ -836,7 +935,8 @@ final class CompanionClient: NSObject, ObservableObject {
     }
 
     private func request<T: Decodable>(
-        base: URL, transport: CompanionTransportRoute? = nil, path: String, hostID: String? = nil, method: String = "GET", body: Data? = nil, timeout: TimeInterval = 20
+        base: URL, transport: CompanionTransportRoute? = nil, path: String, hostID: String? = nil, method: String = "GET", body: Data? = nil, timeout: TimeInterval = 20,
+        contentType: String = "application/json"
     ) async throws -> T {
         guard let url = URL(string: path, relativeTo: base)?.absoluteURL else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
@@ -845,7 +945,7 @@ final class CompanionClient: NSObject, ObservableObject {
         request.timeoutInterval = timeout
         var trace = DiagnosticRequest(method: method, path: path, hostID: hostID, diagnostics: diagnostics)
         request.setValue(trace.actionID, forHTTPHeaderField: "X-SlopZooka-Action-ID")
-        if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if body != nil { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         do {
             let (data, response) = try await send(request, over: transport)
             guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }

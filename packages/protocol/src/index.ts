@@ -12,6 +12,7 @@ export type SessionSummary = {
   workspaceName?: string;
   /** Saved Codex conversation resumed by this terminal. */
   codexThreadId?: string;
+  claudeThreadId?: string;
   cwd: string;
   cols: number;
   rows: number;

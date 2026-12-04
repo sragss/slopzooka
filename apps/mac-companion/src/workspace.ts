@@ -120,7 +120,7 @@ export class WorkspaceService {
           (record) => record.workspaceId === session.workspaceId,
         );
         if (!record) return session;
-        if (session.codexThreadId)
+        if (session.codexThreadId || session.claudeThreadId)
           return {
             ...session,
             projectName: record.repo.name,

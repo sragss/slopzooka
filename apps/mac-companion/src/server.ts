@@ -41,6 +41,14 @@ import { loadDesktopPath } from "./desktop.js";
 import { DashboardAddress } from "./dashboard-address.js";
 import { CodexThreads } from "./codex-threads.js";
 import { installCodexThreadRoutes } from "./codex-http.js";
+import { installThreadRoutes } from "./thread-http.js";
+import {
+  CODEX_WRITE_ATTACH_CAPABILITY,
+  CODEX_VIEWER_CLOSE_CAPABILITY,
+  CODEX_MODEL_CAPABILITY,
+  CODEX_IMAGE_CAPABILITY,
+  LIVE_CODEX_CAPABILITY,
+} from "./codex-live.js";
 import {
   installWindowLayoutRoutes,
   WindowLayoutStore,
@@ -202,6 +210,30 @@ installCodexThreadRoutes(
   workspaceService,
   bindPreview,
 );
+installThreadRoutes(
+  app,
+  codexThreads,
+  sessionService,
+  workspaceService,
+  diagnostics.logger("threads"),
+  {
+    home: workspacePaths().slopzookaHome,
+    supportsLive: () =>
+      sessionServiceAvailable &&
+      sessionStatus?.capabilities?.includes(LIVE_CODEX_CAPABILITY) === true,
+    bindPreview,
+    supportsWriteAttach: () =>
+      sessionStatus?.capabilities?.includes(CODEX_WRITE_ATTACH_CAPABILITY) ===
+      true,
+    supportsViewerClose: () =>
+      sessionStatus?.capabilities?.includes(CODEX_VIEWER_CLOSE_CAPABILITY) ===
+      true,
+    supportsModels: () =>
+      sessionStatus?.capabilities?.includes(CODEX_MODEL_CAPABILITY) === true,
+    supportsImages: () =>
+      sessionStatus?.capabilities?.includes(CODEX_IMAGE_CAPABILITY) === true,
+  },
+);
 installBugReportRoutes(app, diagnostics.store.directory, gitHubClient);
 installDiagnosticsRoutes(app, diagnostics, pairing.hostId, () =>
   sessionService.flushLogs(),
@@ -292,7 +324,7 @@ app.post("/api/workspaces/:workspaceId/sessions", async (req, res) => {
           !(error instanceof ServiceError) ||
           error.statusCode !== 404 ||
           req.body.profile != null ||
-          !req.params.workspaceId!.startsWith("codex-")
+          !/^(codex|claude)-[0-9a-f]{24}$/.test(req.params.workspaceId!)
         )
           throw error;
         const source = (await sessionService.info()).sessions.find(

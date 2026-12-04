@@ -28,6 +28,55 @@ The sidebar separates **Repos**, **Worktrees**, and **Threads** from **Frontends
 
 Repo and worktree rows show a repository icon when their GitHub owner avatar is unavailable.
 
+**Threads** is a launcher tab for local Codex and Claude Code conversations. Tap
+a thread to read it. Choose **New Codex thread** and a SlopZooka project to send
+messages and watch progress live. The composer shows **Stop turn** while Codex
+is running. Open that same thread in the Mac dashboard to
+watch alongside the headset. Activity can be expanded and running turns survive
+closing or reconnecting a viewer. Threads use your selected Local Network or
+Direct connection.
+
+Saved Codex threads open for reading. Choose **Enable writing** to continue
+one in SlopZooka. If another Codex app owns the writer, the thread stays
+readable. After releasing it there, use the circular arrow to retry.
+When you close the final SlopZooka view of a thread, its writer is released
+after any running turn finishes. If the Mac dashboard still has that thread
+open, it keeps writing enabled. See [Codex Desktop's lock behavior](mac-companion.md#threads)
+when taking over a chat from Desktop.
+
+The model picker lists the models and reasoning levels available to the paired Mac. The microphone uses the headset’s shared voice input. Choose **Use text** to put the draft in the composer.
+
+Use the plus button or paste to add PNG, JPEG, GIF, or WebP images to a draft.
+Hover over or focus a thumbnail to remove it. Sent images open from the
+message transcript.
+
+Use the row menu's **Resume in Terminal** to continue a Claude Code conversation
+with its installed CLI in the original folder. This also works for saved Codex
+threads that are available to the terminal. Missing folders still allow reading
+saved history. The **Open with** picker under Repos and Worktrees continues to choose the
+CLI for repository and workspace launches.
+
+Each thread opens in its own window. The native **Details** button in the
+upper-right window ornament shows the repository, outputs, sources, and current
+activity. The ornament also shows the thread’s connection status. Tap the grid
+button to **Open Launcher** in a separate window and choose another thread.
+
+When a chat is waiting on you, it shows the same orange border as a terminal
+alert and **Needs approval** in the ornament. The indicator clears once all
+requests are resolved. New requests play the terminal's spatial chime from
+the chat window. Turn off **Spatial approval chime** under **Settings → Threads**
+to mute it. Existing requests appear silently when you open or restore a window.
+
+Thread messages can show diagrams, math, highlighted code, and local media. Tap
+**Run preview** to start an interactive example. Active tool labels shimmer
+while their tools run. Tap a running summary to inspect its individual tool
+calls. Viewed image thumbnails open at full size. Tool
+activity and Sources can show connector logos, custom MCP tool icons, and
+public-site favicons.
+Local file links open a sheet
+in the thread window. The Mac resolves generated files and serves them over the
+accepted paired route.
+
 Choose **Repos → New Repo** to create a Git repo on this Mac. It starts on `main` with its first worktree. Open the repo again to create a separate branch and worktree, or use **Worktrees** to return to the first one. Enable **Create on GitHub** only when you want the launcher to create a remote repo immediately. Repo browsing, GitHub owner lookup, and repo avatars use the Mac companion in either connection mode. Your Mac needs GitHub access for those features. Local repos, worktrees, and saved threads remain available if GitHub is unreachable.
 
 **Threads** shows the 25 most recently updated saved Codex threads on the selected Mac. Rows show the thread title, its repo or project folder, and its age in whole minutes, hours, or days. Search titles, folders, or repos, or refresh the list. Select one to resume in its original folder, including folders outside SlopZooka worktrees. Repeated opens reuse its running SlopZooka terminal. Missing folders cannot be resumed. Resumed terminals exit with Codex, and **New Shell** opens a separate shell in the same folder. Codex sessions running in other apps are not tracked here.
@@ -41,6 +90,19 @@ Expand **… → Previews** to see the worktree’s apps and discovery notices. 
 Frontend rows in the launcher and terminal dropdown use the same bordered, rectangular surfaces as repo rows, with compact titles, single-line details, and circular icons. The launcher list sits directly on the page without an extra glass panel. Choose **Add URL** to enter an address in a focused sheet. URL edits update all frontend lists for that Mac together. Windows connected to another Mac keep that Mac's listing; a slow terminal connection does not hold up frontend discovery.
 
 In preview windows, VoiceOver identifies the reload and close controls as **Reload preview** and **Close preview**. Status messages carry the meaning of their adjacent decorative icons.
+
+### Project Shortcut widget
+
+Open SlopZooka and connect to your Mac at least once to load its projects.
+Then open the system **Widgets** app, choose **SlopZooka → Project Shortcut**,
+and tap **Add Widget**. Pinch and drag the window bar onto a desk or wall.
+Open the widget's **More Options**, choose a **Project**, then tap **Done**.
+The picker lists projects from the last connected Mac. On visionOS 27 you
+can choose the compact rectangular style or the small square.
+
+Tap the widget to open that repository and its workspaces in the launcher.
+**All Projects** returns to the regular list. You can place a different
+shortcut in each room. An unconfigured shortcut opens Repos.
 
 ## Keyboard and zoom
 
