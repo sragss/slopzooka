@@ -41,6 +41,10 @@ one in SlopZooka. If another Codex app owns the writer, the thread stays
 readable and you can retry after releasing it there.
 The model picker lists the models and reasoning levels available to the paired Mac. The microphone uses the headset’s shared voice input. Choose **Use text** to put the draft in the composer.
 
+Use the plus button or paste to add PNG, JPEG, GIF, or WebP images to a draft.
+Hover over or focus a thumbnail to remove it. Sent images open from the
+message transcript.
+
 Use the row menu's **Resume in Terminal** to continue a Claude Code conversation
 with its installed CLI in the original folder. This also works for saved Codex
 threads that are available to the terminal. Missing folders still allow reading

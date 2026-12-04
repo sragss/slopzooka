@@ -10,6 +10,7 @@ import {
   LIVE_CODEX_CAPABILITY,
   CODEX_WRITE_ATTACH_CAPABILITY,
   CODEX_MODEL_CAPABILITY,
+  CODEX_IMAGE_CAPABILITY,
 } from "./codex-live.js";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -139,6 +140,7 @@ async function main() {
         LIVE_CODEX_CAPABILITY,
         CODEX_WRITE_ATTACH_CAPABILITY,
         CODEX_MODEL_CAPABILITY,
+        CODEX_IMAGE_CAPABILITY,
       ],
       logFilePath: diagnostics.store.file,
     } satisfies ServiceInfo),

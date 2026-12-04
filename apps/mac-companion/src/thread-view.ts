@@ -7,6 +7,11 @@ import {
   viewedThumbnail,
   type PreviewContext,
 } from "./thread-previews.js";
+import {
+  threadDraftImages,
+  imageBase64,
+  type DraftImage,
+} from "./thread-draft-images.js";
 import { threadComposerControls } from "./thread-composer-controls.js";
 import { threadDetails } from "./thread-details.js";
 import { activityIcon, threadIconRenderer } from "./thread-icon-view.js";
@@ -101,6 +106,9 @@ const composerControls = threadComposerControls({
     $("message").textContent = message;
   },
 });
+const draftImages = threadDraftImages(composer, syncComposer, (value) => {
+  $("message").textContent = value;
+});
 const providerName = (provider: ThreadIdentity["provider"]) =>
   provider === "claude" ? "Claude Code" : "Codex";
 const key = (thread: ThreadIdentity) => `${thread.provider}/${thread.id}`;
@@ -115,7 +123,11 @@ let catalog: ThreadCatalog | undefined;
 let requesting = false;
 let interrupting: string | undefined;
 let pendingSend:
-  | ({ requestId: string; text: string } & ThreadTurnOptions)
+  | ({
+      requestId: string;
+      text: string;
+      images: DraftImage[];
+    } & ThreadTurnOptions)
   | undefined;
 let pendingStart: { requestId: string; workspaceId: string } | undefined;
 
@@ -182,13 +194,52 @@ async function threadRequest<T>(
       return api<T>(path + "/context");
     case "attach":
       return api<T>(path + "/attach", {});
-    case "send":
-      return api<T>(path + "/turns", args);
+    case "send": {
+      const { images, ...fields } = args;
+      return api<T>(path + "/turns", {
+        ...fields,
+        ...(images ? { images: JSON.parse(images) } : {}),
+      });
+    }
     case "interrupt":
       return api<T>(path + "/interrupt", args);
     case "approve":
       return api<T>(path + "/approvals", args);
   }
+}
+
+async function uploadImage(
+  thread: ThreadIdentity,
+  { file }: DraftImage,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (native) {
+    const data = await imageBase64(file);
+    const reply = JSON.parse(
+      await native.postMessage({
+        action: "upload-image",
+        name: file.name.slice(0, 160),
+        data,
+      }),
+    ) as { id: string };
+    return reply.id;
+  }
+  const reply = await fetch(
+    "/api/threads/" +
+      key(thread) +
+      "/images?name=" +
+      encodeURIComponent(file.name),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+      signal,
+    },
+  );
+  const value = (await reply.json()) as { id?: string; error?: string };
+  if (!reply.ok || !value.id)
+    throw new Error(value.error || "Could not attach the image.");
+  return value.id;
 }
 
 const drawActivityIcon = threadIconRenderer(async ({ kind, id }) =>
@@ -343,6 +394,17 @@ function renderItem(view: TurnView, item: ThreadItem): HTMLElement {
     node.replaceChildren(
       viewedThumbnail(item.id, item.imageName, previewContext(), markdown),
     );
+  } else if (item.kind === "prompt" && item.sources?.length) {
+    const context = previewContext();
+    const strip = document.createElement("div");
+    strip.className = "prompt-image-strip";
+    strip.append(
+      ...item.sources.map((source) =>
+        viewedThumbnail(source.id, source.name, context, markdown),
+      ),
+    );
+    node.replaceChildren(strip);
+    if (item.text) node.append(document.createTextNode(item.text));
   } else if (item.kind === "answer" || item.kind === "commentary") {
     const context = previewContext();
     node.innerHTML = markdown.render(item.text, { preview: context });
@@ -691,6 +753,10 @@ function syncComposer(): void {
     connected && !!current?.canSend && !current.busy && !requesting,
   );
   const active = activeTurn();
+  draftImages.setEnabled(
+    current?.canAttachImages === true,
+    connected && !!current?.canSend && !current.busy && !requesting,
+  );
   send.type = active ? "button" : "submit";
   send.dataset.mode = active ? "stop" : "send";
   const label = active ? "Stop turn" : "Send message";
@@ -700,7 +766,9 @@ function syncComposer(): void {
     !connected ||
     (active
       ? interrupting === active.id
-      : requesting || !!current?.busy || !input.value.trim());
+      : requesting ||
+        !!current?.busy ||
+        (!input.value.trim() && !draftImages.list().length));
 }
 
 send.onclick = () => {
@@ -904,6 +972,7 @@ function open(thread: ThreadIdentity): void {
   requesting = false;
   interrupting = undefined;
   pendingSend = undefined;
+  draftImages.remove(draftImages.list());
   attaching = false;
   writeError = "";
   composerControls.setThread(undefined);
@@ -948,22 +1017,27 @@ composer.onsubmit = (event) => {
   event.preventDefault();
   const thread = target;
   const text = input.value.trim();
+  const images = draftImages.list();
   if (
     !thread ||
     !current?.canSend ||
     current.busy ||
     requesting ||
     send.disabled ||
-    !text
+    (!text && !images.length)
   )
     return;
+  const signal = viewer?.signal;
+  const stillHere = () => !signal?.aborted && same(target, thread);
   const settings = composerControls.selection();
   const payload =
     pendingSend?.text === text &&
+    pendingSend.images.length === images.length &&
+    pendingSend.images.every((image, index) => image === images[index]) &&
     pendingSend.model === settings.model &&
     pendingSend.effort === settings.effort
       ? pendingSend
-      : { requestId: requestId(), text, ...settings };
+      : { requestId: requestId(), text, images, ...settings };
   const fields = {
     requestId: payload.requestId,
     text,
@@ -974,17 +1048,28 @@ composer.onsubmit = (event) => {
   requesting = true;
   syncComposer();
   $("message").textContent = "";
-  void threadRequest(thread, "send", fields)
+  void (async () => {
+    const ids: string[] = [];
+    for (const image of payload.images) {
+      ids.push(await uploadImage(thread, image, signal));
+      if (!stillHere()) return;
+    }
+    await threadRequest(thread, "send", {
+      ...fields,
+      ...(ids.length ? { images: JSON.stringify(ids) } : {}),
+    });
+  })()
     .then(() => {
-      if (!same(target, thread)) return;
+      if (!stillHere()) return;
       if (input.value.trim() === text) input.value = "";
+      draftImages.remove(payload.images);
       pendingSend = undefined;
     })
     .catch((error) => {
-      if (same(target, thread)) $("message").textContent = message(error);
+      if (stillHere()) $("message").textContent = message(error);
     })
     .finally(() => {
-      if (same(target, thread)) {
+      if (stillHere()) {
         requesting = false;
         syncComposer();
       }

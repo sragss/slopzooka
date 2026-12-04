@@ -55,8 +55,8 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
                     "The summary and expanded row share one app icon lookup")
                 try await checkControls(status: "live", details: "false")
                 try await check("(() => { const style = getComputedStyle(document.querySelector('.text-shimmer')); return matchMedia('(prefers-reduced-motion: reduce)').matches ? style.animationName === 'none' : style.animationName === 'tool-shimmer'; })()")
-                try await check("Array.from(document.querySelectorAll('.viewed-thumbnail img')).filter(img => img.naturalWidth > 0).length === 2")
-                _ = try await view.evaluateJavaScript("document.querySelector('.viewed-thumbnail').click(); 0")
+                try await check("Array.from(document.querySelectorAll('.viewed-images .viewed-thumbnail img')).filter(img => img.naturalWidth > 0).length === 2")
+                _ = try await view.evaluateJavaScript("document.querySelector('.viewed-images .viewed-thumbnail').click(); 0")
                 try await check("document.querySelector('dialog img')?.naturalWidth > 0")
                 _ = try await view.evaluateJavaScript("document.querySelector('dialog').close(); 0")
                 _ = try await view.evaluateJavaScript("document.querySelector('details').open = true; document.querySelector('#send').click(); 0")
@@ -105,10 +105,35 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
                 """)
                 try await check("document.querySelector('#model-title').textContent === 'Fixture Model' && document.querySelector('#effort-title').textContent === 'High'")
                 try await check("document.querySelector('textarea').value === 'Follow up'")
+                _ = try await view.evaluateJavaScript("document.querySelector('.prompt-image-strip').scrollIntoView({block: 'center'}); 0")
+                try await check("document.querySelector('.prompt-image-strip img')?.naturalWidth > 0")
+                _ = try await view.evaluateJavaScript("""
+                const files = new DataTransfer();
+                files.items.add(new File([new Uint8Array([1])], 'keep.png', {type: 'image/png'}));
+                files.items.add(new File([new Uint8Array([2])], 'remove.png', {type: 'image/png'}));
+                const picker = document.querySelector('#image-picker');
+                picker.files = files.files;
+                picker.dispatchEvent(new Event('change'));
+                0
+                """)
+                try await check("document.querySelectorAll('.draft-image').length === 2 && getComputedStyle(document.querySelector('.remove-draft-image')).opacity === '0'")
+                _ = try await view.evaluateJavaScript("""
+                document.querySelectorAll('.draft-image')[1].dispatchEvent(
+                  new PointerEvent('pointerup', { pointerType: 'touch', bubbles: true })
+                );
+                0
+                """)
+                try await check("getComputedStyle(document.querySelectorAll('.remove-draft-image')[1]).opacity === '1'")
+                _ = try await view.evaluateJavaScript("document.querySelectorAll('.remove-draft-image')[1].click(); 0")
+                try await check("document.querySelectorAll('.draft-image').length === 1")
+
                 _ = try await view.evaluateJavaScript("document.querySelector('#composer').requestSubmit(); 0")
                 try await check("document.querySelector('textarea').value === ''")
                 precondition(seen.contains(where: { $0.0 == "send" && $0.1 == "Follow up" }))
                 precondition(sentOptions?["model"] == "fixture-model" && sentOptions?["effort"] == "high")
+                precondition(sentOptions?["images"] == #"["uploaded-image"]"#)
+                precondition(seen.filter { $0.0 == "upload-image" }.map { $0.1 } == ["keep.png"])
+                try await check("document.querySelector('#draft-images').hidden")
                 saved = true
                 try await check("document.querySelector('#connection').textContent === 'Saved history' && !document.querySelector('.text-shimmer, .working')")
                 try await checkControls(status: "saved", details: "false")
@@ -134,7 +159,7 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
         guard let body = message.body as? [String: String], let action = body["action"] else {
             replyHandler(nil, "invalid message"); return
         }
-        seen.append((action, body["text"] ?? body["turnId"] ?? body["after"] ?? body["id"] ?? ""))
+        seen.append((action, body["text"] ?? body["turnId"] ?? body["after"] ?? body["id"] ?? body["name"] ?? ""))
         if action == "models" {
             replyHandler(#"{"models":[{"id":"fixture-model","label":"Fixture Model","isDefault":true,"efforts":["low","high"],"defaultEffort":"low"}]}"#, nil)
             return
@@ -142,6 +167,10 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
         if action == "dictate" {
             web?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('slz-thread-dictation', { detail: 'Follow up' }))", completionHandler: nil)
             replyHandler("{}", nil)
+            return
+        }
+        if action == "upload-image" {
+            replyHandler(#"{"id":"uploaded-image"}"#, nil)
             return
         }
         if action == "send" { sentOptions = body }
@@ -218,7 +247,7 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
         let snapshot: [String: Any] = [
             "thread": ["provider": "codex", "id": "fixture", "title": "Review the release notes", "cwd": "/workspace/slopzooka", "updatedAt": 1, "canResumeTerminal": true],
             "revision": revision, "turns": [["id": "turn", "state": updated && !saved ? "completed" : "running", "items": items, "startedAt": Date().timeIntervalSince1970 * 1000 - 24_000, "durationMs": 24_000]],
-            "approvals": [], "busy": !updated, "canSend": !saved, "canEnableWriting": saved]
+            "approvals": [], "busy": !updated, "canSend": !saved, "canEnableWriting": saved, "canAttachImages": !saved]
         let data = try! JSONSerialization.data(withJSONObject: ["snapshot": snapshot])
         let native = try! JSONDecoder().decode(ThreadUpdate.self, from: data)
         replyHandler(String(decoding: try! JSONEncoder().encode(native), as: UTF8.self), nil)

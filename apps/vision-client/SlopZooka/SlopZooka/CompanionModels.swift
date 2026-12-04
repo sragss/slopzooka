@@ -447,6 +447,7 @@ struct ThreadUpdate: Codable {
         let turns: [Turn]
         let approvals: [Approval]
         let canSend: Bool
+        var canAttachImages: Bool? = nil
         var canEnableWriting: Bool? = nil
         let busy: Bool
     }

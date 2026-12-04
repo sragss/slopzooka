@@ -45,6 +45,7 @@ import { installThreadRoutes } from "./thread-http.js";
 import {
   CODEX_WRITE_ATTACH_CAPABILITY,
   CODEX_MODEL_CAPABILITY,
+  CODEX_IMAGE_CAPABILITY,
   LIVE_CODEX_CAPABILITY,
 } from "./codex-live.js";
 import {
@@ -214,14 +215,20 @@ installThreadRoutes(
   sessionService,
   workspaceService,
   diagnostics.logger("threads"),
-  () =>
-    sessionServiceAvailable &&
-    sessionStatus?.capabilities?.includes(LIVE_CODEX_CAPABILITY) === true,
-  bindPreview,
-  () =>
-    sessionStatus?.capabilities?.includes(CODEX_WRITE_ATTACH_CAPABILITY) ===
-    true,
-  () => sessionStatus?.capabilities?.includes(CODEX_MODEL_CAPABILITY) === true,
+  {
+    home: workspacePaths().slopzookaHome,
+    supportsLive: () =>
+      sessionServiceAvailable &&
+      sessionStatus?.capabilities?.includes(LIVE_CODEX_CAPABILITY) === true,
+    bindPreview,
+    supportsWriteAttach: () =>
+      sessionStatus?.capabilities?.includes(CODEX_WRITE_ATTACH_CAPABILITY) ===
+      true,
+    supportsModels: () =>
+      sessionStatus?.capabilities?.includes(CODEX_MODEL_CAPABILITY) === true,
+    supportsImages: () =>
+      sessionStatus?.capabilities?.includes(CODEX_IMAGE_CAPABILITY) === true,
+  },
 );
 installBugReportRoutes(app, diagnostics.store.directory, gitHubClient);
 installDiagnosticsRoutes(app, diagnostics, pairing.hostId, () =>

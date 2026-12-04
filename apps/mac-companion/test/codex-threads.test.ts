@@ -244,8 +244,7 @@ test(
       sessions,
       workspaces,
       f.diagnostics.logger("threads"),
-      () => false,
-      bindPreview,
+      { home: f.home, supportsLive: () => false, bindPreview },
     );
     app.use(
       (

@@ -287,11 +287,24 @@ private struct ThreadWebViewer: UIViewRepresentable {
                     controls.dictation = .init(text: draft)
                     return "{}"
                 }
+            case "upload-image":
+                if let name = body["name"], name.utf16.count <= 256,
+                    let encoded = body["data"], encoded.utf8.count <= 7_000_000,
+                    let data = Data(base64Encoded: encoded), data.count <= 5 * 1024 * 1024 {
+                    let image = try await client.uploadThreadImage(target, name: name, data: data)
+                    return String(decoding: try JSONEncoder().encode(image), as: UTF8.self)
+                }
             case "send":
                 if let requestID = body["requestId"], UUID(uuidString: requestID) != nil,
                     let text = body["text"], text.utf16.count <= 16_000 {
+                    var images: [String] = []
+                    if let encoded = body["images"] {
+                        guard encoded.utf8.count <= 2_048 else { break }
+                        images = try JSONDecoder().decode([String].self, from: Data(encoded.utf8))
+                        guard images.count <= 4 else { break }
+                    }
                     try await client.sendThreadMessage(target, requestID: requestID, text: text,
-                        model: body["model"], effort: body["effort"])
+                        model: body["model"], effort: body["effort"], images: images)
                     return "{}"
                 }
             case "context":

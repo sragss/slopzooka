@@ -7,10 +7,13 @@ import {
 import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import type { Express, Request } from "express";
+import express, { type Express, type Request } from "express";
 import type { SDKSessionInfo } from "@anthropic-ai/claude-agent-sdk";
 import { validId } from "../../../packages/protocol/src/index.js";
 import {
+  maxThreadImageBytes,
+  maxThreadImages,
+  validThreadImageId,
   validThreadId,
   validThreadIcon,
   validThreadModelOption,
@@ -35,6 +38,7 @@ import { ServiceError } from "./errors.js";
 import type { Logger } from "./logger.js";
 import type { SessionServiceClient } from "./session-service-client.js";
 import type { WorkspaceService } from "./workspace.js";
+import { ThreadImages } from "./thread-images.js";
 import type { headsetCodexLaunch } from "./preview-launch.js";
 import { resumeThreadTerminal } from "./codex-http.js";
 import { ThreadIconCache } from "./thread-icons.js";
@@ -232,12 +236,16 @@ class ThreadHistory {
   }
 }
 
-function publicUpdate(update: ThreadUpdate): ThreadUpdate {
+function publicUpdate(
+  update: ThreadUpdate,
+  supportsImages = false,
+): ThreadUpdate {
   const { snapshot } = update;
   if (!snapshot) return update;
   return {
     snapshot: {
       ...snapshot,
+      canAttachImages: supportsImages && snapshot.canSend,
       turns: snapshot.turns.map((turn) => ({
         ...turn,
         items: turn.items.map((item) => ({
@@ -260,12 +268,24 @@ export function installThreadRoutes(
   sessions: SessionServiceClient,
   workspaces: WorkspaceService,
   logger: Logger,
-  supportsLive: () => boolean,
-  bindPreview?: ReturnType<typeof headsetCodexLaunch>,
-  supportsWriteAttach = supportsLive,
-  supportsModels = supportsLive,
+  {
+    home,
+    supportsLive,
+    bindPreview,
+    supportsWriteAttach = supportsLive,
+    supportsModels = supportsLive,
+    supportsImages = supportsLive,
+  }: {
+    home: string;
+    supportsLive: () => boolean;
+    bindPreview?: ReturnType<typeof headsetCodexLaunch>;
+    supportsWriteAttach?: () => boolean;
+    supportsModels?: () => boolean;
+    supportsImages?: () => boolean;
+  },
 ): void {
   const history = new ThreadHistory(codex);
+  const uploads = new ThreadImages(home);
   const icons = new ThreadIconCache(codex);
   app.get("/api/threads/models", async (_req, res) => {
     if (!supportsLive() || !supportsModels()) {
@@ -375,7 +395,7 @@ export function installThreadRoutes(
         );
         if (res.destroyed) return;
         if (update) {
-          res.json(publicUpdate(update));
+          res.json(publicUpdate(update, supportsImages()));
           return;
         }
       } catch (error) {
@@ -448,20 +468,58 @@ export function installThreadRoutes(
     );
   });
 
+  app.post(
+    "/api/threads/:provider/:id/images",
+    express.raw({
+      type: "application/octet-stream",
+      limit: maxThreadImageBytes,
+    }),
+    async (req, res) => {
+      const target = identity(req);
+      if (target.provider !== "codex") throw notFound();
+      requireLive();
+      if (!supportsImages())
+        throw new ServiceError(
+          "Restart the Mac session service to attach images.",
+          503,
+        );
+      const owned = await sessions.request<{ update: ThreadUpdate | null }>(
+        `/live-codex/${target.id}`,
+      );
+      if (!owned.update?.snapshot?.canSend)
+        throw new ServiceError("Enable writing before attaching images.", 409);
+      if (!Buffer.isBuffer(req.body))
+        throw new ServiceError("Invalid image.", 400);
+      const id = await uploads.put(
+        target.id,
+        string(req.query.name).slice(0, 160),
+        req.body,
+      );
+      res.status(201).json({ id });
+    },
+  );
   app.post("/api/threads/:provider/:id/turns", async (req, res) => {
     const thread = identity(req);
-    const { requestId, text, model, effort } = req.body ?? {};
+    const { requestId, text, model, effort, images = [] } = req.body ?? {};
     if (
       thread.provider !== "codex" ||
       !validId(requestId) ||
       typeof text !== "string" ||
-      !text.trim() ||
+      !Array.isArray(images) ||
+      images.length > maxThreadImages ||
+      !images.every(validThreadImageId) ||
+      (!text.trim() && !images.length) ||
       text.length > 16_000 ||
       (model !== undefined && !validThreadModelOption(model)) ||
       (effort !== undefined && !validThreadModelOption(effort))
     )
       throw new ServiceError("Invalid message.", 400);
     requireLive();
+    if (images.length && !supportsImages())
+      throw new ServiceError(
+        "Restart the Mac session service to attach images.",
+        503,
+      );
     if ((model || effort) && !supportsModels())
       throw new ServiceError(
         "Restart the Mac session service to change models.",
@@ -479,6 +537,9 @@ export function installThreadRoutes(
         thread: summary,
         model,
         effort,
+        images: await Promise.all(
+          images.map((id: string) => uploads.locate(thread.id, id)),
+        ),
       }),
     );
   });
@@ -560,6 +621,7 @@ export function installThreadRoutes(
             snapshot.thread,
             imagePath,
             viewed[1] === "viewed-thumbnail",
+            uploads.root(target.id),
           ),
         );
       return;

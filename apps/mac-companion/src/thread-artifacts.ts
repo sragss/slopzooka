@@ -15,9 +15,10 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { ServiceError } from "./errors.js";
-import type {
-  ThreadArtifact,
-  ThreadSummary,
+import {
+  validThreadImageId,
+  type ThreadArtifact,
+  type ThreadSummary,
 } from "../../../packages/protocol/src/threads.js";
 
 const execute = promisify(execFile);
@@ -148,6 +149,7 @@ export async function viewedThreadImage(
   thread: ThreadSummary,
   source: string,
   thumbnail: boolean,
+  uploadedImageRoot?: string,
 ): Promise<ThreadArtifact> {
   // The route supplies a path from an observed imageView item, never a path
   // from client input. Limit it to the workspace or the Mac's temp directory.
@@ -158,7 +160,12 @@ export async function viewedThreadImage(
     throw unavailable();
   });
   const allowed = await Promise.all(
-    [thread.cwd, tmpdir(), "/tmp"].map(async (root) => {
+    [
+      thread.cwd,
+      tmpdir(),
+      "/tmp",
+      ...(uploadedImageRoot ? [uploadedImageRoot] : []),
+    ].map(async (root) => {
       const canonical = await realpath(root).catch(() => undefined);
       if (!canonical) return false;
       const spelledRoot = inside(root, file) ? root : canonical;
@@ -171,7 +178,13 @@ export async function viewedThreadImage(
   if (!allowed.some(Boolean)) throw unavailable();
   const info = await stat(resolved);
   if (!info.isFile() || info.size > maxBytes) throw unavailable();
-  const name = path.basename(resolved);
+  const filename = path.basename(resolved);
+  const name =
+    uploadedImageRoot &&
+    inside(uploadedImageRoot, file) &&
+    validThreadImageId(filename)
+      ? filename.slice(66)
+      : filename;
   if (!thumbnail) {
     const bytes = await readViewedImage(resolved, info);
     return { name, type, base64: bytes.toString("base64") };

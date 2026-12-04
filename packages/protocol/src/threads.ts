@@ -106,12 +106,18 @@ export type ThreadApproval = {
   title: string;
   detail: string;
 };
+export const maxThreadImages = 4;
+export const maxThreadImageBytes = 5 * 1024 * 1024;
+export const validThreadImageId = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^[0-9a-f]{64}--[\p{L}\p{N}._ -]{1,64}\.(?:png|jpg|gif|webp)$/u.test(value);
 export type ThreadSnapshot = {
   thread: ThreadSummary;
   revision: string;
   turns: ThreadTurn[];
   approvals: ThreadApproval[];
   canSend: boolean;
+  canAttachImages?: boolean;
   canEnableWriting?: boolean;
   busy: boolean;
 };

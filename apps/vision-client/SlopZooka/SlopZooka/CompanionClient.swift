@@ -701,11 +701,22 @@ final class CompanionClient: NSObject, ObservableObject {
     func threadModels(hostID: String) async throws -> ThreadModels {
         try await request(hostID: hostID, path: "/api/threads/models", timeout: 22)
     }
+    struct ThreadImageReceipt: Codable { let id: String }
+
+    func uploadThreadImage(_ target: ThreadWindowTarget, name: String, data: Data) async throws -> ThreadImageReceipt {
+        var components = URLComponents()
+        components.path = target.apiPath + "/images"
+        components.queryItems = [URLQueryItem(name: "name", value: name)]
+        guard let path = components.string else { throw URLError(.badURL) }
+        return try await request(hostID: target.hostID, path: path, method: "POST", body: data,
+            timeout: 35, contentType: "application/octet-stream")
+    }
+
     func sendThreadMessage(
-        _ target: ThreadWindowTarget, requestID: String, text: String, model: String? = nil, effort: String? = nil
+        _ target: ThreadWindowTarget, requestID: String, text: String, model: String? = nil, effort: String? = nil, images: [String] = []
     ) async throws {
         let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/turns", method: "POST",
-            body: Self.json(["requestId": requestID, "text": text, "model": model, "effort": effort]))
+            body: Self.json(["requestId": requestID, "text": text, "model": model, "effort": effort, "images": images]))
     }
     struct ThreadContext: Codable {
         struct Repository: Codable {
@@ -891,13 +902,14 @@ final class CompanionClient: NSObject, ObservableObject {
     }
 
     private func request<T: Decodable>(
-        hostID: String, path: String, method: String = "GET", body: Data? = nil, timeout: TimeInterval = 20
+        hostID: String, path: String, method: String = "GET", body: Data? = nil, timeout: TimeInterval = 20,
+        contentType: String = "application/json"
     ) async throws -> T {
         let route = try route(for: hostID)
         let attempt = selection
         guard route.paired else { throw CompanionError(message: "Pair with this Mac first", statusCode: 401) }
         do {
-            let result: T = try await request(base: route.endpoint, transport: route.transport, path: path, hostID: hostID, method: method, body: body, timeout: timeout)
+            let result: T = try await request(base: route.endpoint, transport: route.transport, path: path, hostID: hostID, method: method, body: body, timeout: timeout, contentType: contentType)
             guard routes[hostID] == route else { throw URLError(.cancelled) }
             if current?.id == hostID, selection == attempt, !needsPairing, !isChecking, !recoveryPaused {
                 if case .reconnecting = healthState { healthState = .success }
@@ -916,7 +928,8 @@ final class CompanionClient: NSObject, ObservableObject {
     }
 
     private func request<T: Decodable>(
-        base: URL, transport: CompanionTransportRoute? = nil, path: String, hostID: String? = nil, method: String = "GET", body: Data? = nil, timeout: TimeInterval = 20
+        base: URL, transport: CompanionTransportRoute? = nil, path: String, hostID: String? = nil, method: String = "GET", body: Data? = nil, timeout: TimeInterval = 20,
+        contentType: String = "application/json"
     ) async throws -> T {
         guard let url = URL(string: path, relativeTo: base)?.absoluteURL else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
@@ -925,7 +938,7 @@ final class CompanionClient: NSObject, ObservableObject {
         request.timeoutInterval = timeout
         var trace = DiagnosticRequest(method: method, path: path, hostID: hostID, diagnostics: diagnostics)
         request.setValue(trace.actionID, forHTTPHeaderField: "X-SlopZooka-Action-ID")
-        if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if body != nil { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         do {
             let (data, response) = try await send(request, over: transport)
             guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }

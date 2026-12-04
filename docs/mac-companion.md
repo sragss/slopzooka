@@ -70,6 +70,10 @@ one in SlopZooka. If another Codex app owns the writer, the thread stays
 readable and you can retry after releasing it there.
 The model picker lists the models and reasoning levels available to the paired Mac. The microphone uses on-device browser dictation when available and puts the result in the composer.
 
+Use the plus button or paste to add PNG, JPEG, GIF, or WebP images to a draft.
+Hover over or focus a thumbnail to remove it. Sent images open from the
+message transcript.
+
 Codex history and execution use the installed CLI's App Server
 (`SLOPZOOKA_CODEX_COMMAND`, or `codex`). Claude Code browsing uses the Agent SDK
 to read local history. **Resume in Terminal** runs the installed Claude Code
