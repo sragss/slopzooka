@@ -66,7 +66,7 @@ struct ThreadsLauncher: View {
             Text(title).font(.headline)
             LazyVStack(spacing: 8) {
                 ForEach(threads, id: \.key) { thread in
-                    HStack {
+                    HStack(spacing: 0) {
                         Button {
                             do { try windows.openThread(thread, hostID: hostID) }
                             catch { message = error.localizedDescription }
@@ -82,18 +82,23 @@ struct ThreadsLauncher: View {
                                     Text("\(thread.provider.title) · \(project)")
                                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
+                                Spacer(minLength: 4)
+                                TimelineView(.periodic(from: .now, by: 60)) { context in
+                                    Text(thread.age(at: context.date))
+                                }
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .contentShape(.rect)
+                            .padding(.leading, 12)
+                            .padding(.trailing, 8)
+                            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+                            .contentShape([.interaction, .hoverEffect], UnevenRoundedRectangle(
+                                topLeadingRadius: 18, bottomLeadingRadius: 18,
+                                bottomTrailingRadius: 8, topTrailingRadius: 8
+                            ))
+                            .hoverEffect(.highlight)
                         }
                         .buttonStyle(.plain)
-                        TimelineView(.periodic(from: .now, by: 60)) { context in
-                            Text(thread.age(at: context.date))
-                        }
-                        .font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        Menu("Thread actions", systemImage: "ellipsis") {
+                        Menu {
                             Button("Resume in Terminal", systemImage: "terminal") {
                                 Task {
                                     do { try await windows.resumeThreadTerminal(thread, hostID: hostID) }
@@ -101,10 +106,25 @@ struct ThreadsLauncher: View {
                                 }
                             }
                             .disabled(!thread.canResumeTerminal || thread.live == true)
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .accessibilityHidden(true)
+                                .frame(width: 44, height: 44)
+                                .background {
+                                    Circle().fill(.white.opacity(0.14))
+                                        .hoverEffect { effect, isActive, _ in effect.opacity(isActive ? 1 : 0) }
+                                        .allowsHitTesting(false)
+                                }
+                                .contentShape([.interaction, .hoverEffect], Circle())
+                                .hoverEffectGroup()
                         }
-                        .labelStyle(.iconOnly)
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .accessibilityLabel("Thread actions")
+                        .padding(.trailing, 8)
                     }
-                    .modifier(LauncherRowSurface())
+                    .modifier(LauncherRowSurface(interactive: false))
                 }
             }
         }

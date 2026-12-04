@@ -306,9 +306,20 @@ test(
         await first.request("/api/threads")
       ).json()) as ThreadCatalog;
       assert.equal(
-        catalog.threads.find((thread) => thread.provider === "codex")
-          ?.repository,
+        catalog.threads.find(
+          (thread) => thread.provider === "codex" && !thread.pinned,
+        )?.repository,
         "fixture-org/fixture-repo",
+      );
+      const pinned = catalog.threads.find((row) => row.pinned === true);
+      assert.ok(pinned);
+      const saved = await first.request(`/api/threads/codex/${pinned.id}`);
+      assert.equal(saved.status, 200);
+      const savedHistory = (await saved.json()) as ThreadUpdate;
+      assert.equal(savedHistory.snapshot?.thread.id, pinned.id);
+      assert.equal(
+        savedHistory.snapshot?.turns[0]?.items[0]?.text,
+        "Saved pinned transcript",
       );
       const claude = catalog.threads.find((row) => row.provider === "claude")!;
       assert.equal(claude?.id, claudeID);

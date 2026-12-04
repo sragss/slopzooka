@@ -178,8 +178,31 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
           { id: "connector_untrusted", iconUrl: "https://example.invalid/icon.png" },
         ] };
       }
-      if (message.method === "threadSection/list") result = { data: [] };
-      if (message.method === "thread/turns/list") result = { data: [] };
+      if (message.method === "thread/list") {
+        // This App Server ignores includedThreadIds, and the saved pin is
+        // outside the recent page. Exact lookups must use thread/read.
+        result = {
+          data: message.params.sectionId === "pins"
+            ? [threads[29]]
+            : threads.slice(0, message.params.limit),
+        };
+      }
+      if (message.method === "threadSection/list") {
+        result = { data: [{ id: "pins", name: "Pinned" }] };
+      }
+      if (message.method === "thread/turns/list") {
+        const savedTurn = {
+          id: "saved-turn",
+          status: "completed",
+          items: [{
+            id: "saved-answer",
+            type: "agentMessage",
+            phase: "final_answer",
+            text: "Saved pinned transcript",
+          }],
+        };
+        result = { data: message.params.threadId === threads[29].id ? [savedTurn] : [] };
+      }
       if (message.method === "thread/start" || message.method === "thread/resume") result = { thread: threads[0] };
       if (message.method === "turn/interrupt") {
         const {threadId, turnId} = message.params;

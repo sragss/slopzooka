@@ -143,15 +143,15 @@ class ThreadHistory {
 
   async codexSummary(id: string): Promise<ThreadSummary> {
     return this.codex.withReader(async (rpc) => {
-      const result = await rpc.request("thread/list", {
-        ...codexFilter,
-        includedThreadIds: [id],
-        limit: 1,
-      });
-      const row = entries(result.data).find((row) => row.id === id);
-      // Older builds may ignore includedThreadIds. The exact result is required.
-      const summary = row && codexSummary(row);
-      if (!summary) throw notFound();
+      const result = await rpc
+        .request("thread/read", { threadId: id, includeTurns: false })
+        .catch((error: unknown) => {
+          if (error instanceof ServiceError && error.statusCode === 422)
+            throw notFound();
+          throw error;
+        });
+      const summary = codexSummary(object(result.thread));
+      if (summary?.id !== id) throw notFound();
       return {
         ...summary,
         canResumeTerminal: await directoryExists(summary.cwd),

@@ -6,14 +6,17 @@ struct LauncherRowSurface: ViewModifier {
     private let shape = RoundedRectangle(cornerRadius: 18)
 
     func body(content: Content) -> some View {
-        content
+        let surface = content
             .background(.white.opacity(0.05), in: shape)
             .overlay {
                 shape.strokeBorder(.white.opacity(0.12), lineWidth: 1)
                     .allowsHitTesting(false)
             }
             .contentShape([.interaction, .hoverEffect], shape)
-            .hoverEffect(.highlight)
-            .hoverEffectDisabled(!interactive)
+        if interactive {
+            surface.hoverEffect(.highlight)
+        } else {
+            surface
+        }
     }
 }

@@ -18,6 +18,17 @@ the pairing-bound preview route. Project Shortcut opens the selected repo and it
 worktrees in the existing launcher. The connection-code popover keeps the
 four-digit pairing flow. The original feature worktree remains available.
 
+## Physical headset feedback
+
+- **Threads row gaze targets.** The visible row and its gaze hit areas feel misaligned on the physical headset. The trailing ellipsis circle overlaps the card's right edge and gets clipped. The ellipsis should sit fully inside the card, with its circle appearing only when the user looks at the control.
+- **Layout to review.** In `ThreadsLauncher.rows`, the card surface wraps the title button, age label, and menu. The title button defines its own rectangular hit shape, and the icon-only menu sits at the card's trailing edge without a dedicated inset. Verify the title and menu remain separate targets and that the gaze highlights fit inside the card.
+
+- **Opening a saved Codex thread returns 404.** Observed on the physical Vision Pro over Local Network on port 7796. Window layout saved successfully. The transcript GET and subsequent retries returned 404. The catalog still includes the thread as pinned. A Mac API check returned 404 for that thread and 200 for the live test thread. The App Server list scoped by thread ID returned a different row, and the direct metadata read also failed. Switched the saved-thread path to exact `thread/read` followed by paged turns. The previously failing real thread returned 200 with six turns, and the live test thread still returned 200.
+
+- **Row controls.** The updated device build uses separate gaze targets for the thread and its trailing menu. The opener includes the age label, and the inset menu draws its circle on gaze. Installed on the physical headset and awaiting visual confirmation.
+- **Worktrees test data.** The disposable workspace record omitted the repository fields required by the Swift decoder. Added those fields in the test companion data. The Mac verified listing, reopening, and starting a shell in the test workspace.
+- **Existing writer on a saved thread.** The first send from the headset reached the companion over LAN. The App Server returned a writer conflict on resume, before turn submission. A separate reader reported `notLoaded` with `canAcceptDirectInput: null`, the same values it reported for the live test thread. Browsing alone did not reveal external ownership.
+
 ## Implementation notes
 
 The retained Mac session service owns one Codex App Server connection. The paired HTTP API uses revisioned, bounded snapshots with cancellable long polling over both existing transports. The headset bundles the dashboard's generated renderer and sends typed requests through its current accepted route. Claude Code reads local history through the SDK and resumes with the installed CLI via the session service.
