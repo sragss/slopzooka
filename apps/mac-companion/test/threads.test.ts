@@ -48,19 +48,24 @@ test("only unwrap a generated image list backed by typed prompt images", () => {
     "## My request:",
     "Read the screenshot.",
   ].join("\n");
-  const prompt = (path: string) =>
+  const prompt = (path: string, body = text) =>
     codexItem(
       {
         type: "userMessage",
         id: "prompt",
         content: [
-          { type: "text", text },
+          { type: "text", text: body },
           { type: "localImage", path },
         ],
       },
       true,
     );
   assert.equal(prompt("/tmp/notes.png")?.text, "Read the screenshot.");
+  assert.equal(
+    prompt("/tmp/notes.png", "\n" + text)?.text,
+    "Read the screenshot.",
+  );
+  assert.equal(prompt("/tmp/other.png", "\n" + text)?.text, "\n" + text);
   assert.equal(prompt("/tmp/other.png")?.text, text);
 });
 

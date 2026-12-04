@@ -17,6 +17,7 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
     private var window: NSWindow?
     private var web: WKWebView?
     private var controls: [String: String] = [:]
+    private var awaitingInitialSnapshot = true
     private var updated = false
     private var unavailable = false
     private var saved = false
@@ -39,6 +40,9 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
         view.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
         Task { @MainActor in
             do {
+                try await checkControls(status: "connecting", details: "false", available: false)
+                try await check("document.querySelector('#title').textContent === '' && document.querySelector('#thread-loading').hidden")
+                awaitingInitialSnapshot = false
                 try await check("document.getElementById('title').textContent === 'Review the release notes' && document.querySelector('.commentary')?.textContent.includes('workspace') && document.querySelector('summary .text-shimmer')?.textContent === 'Running git diff --stat' && Array.from(document.querySelectorAll('.text-shimmer')).some(node => node.textContent === 'Writing notes.md') && document.querySelector('summary[data-kind=Images]')?.textContent === 'Viewed 2 images' && document.querySelectorAll('#turns .turn > .commentary').length === 2 && document.querySelector('#send').getAttribute('aria-label') === 'Stop turn'")
                 try await check("document.querySelector('#toggle-details').hidden && document.querySelector('#connection').hidden")
                 try await check("document.querySelector('summary[data-kind=Tool] .activity-icon img')?.naturalWidth > 0 && document.querySelector('summary[data-kind=Tool] .text-shimmer')?.textContent === 'Using Gmail' && !!document.querySelector('summary[data-kind=Command] .activity-icon svg')")
@@ -218,6 +222,10 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
             replyHandler(#"{"name":"fixture.png","type":"image/png","base64":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII="}"#, nil)
             return
         }
+        if action == "snapshot", awaitingInitialSnapshot {
+            replyHandler("{}", nil)
+            return
+        }
         if unavailable {
             replyHandler(nil, "fixture connection dropped")
             return
@@ -259,10 +267,10 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
         replyHandler(String(decoding: try! JSONEncoder().encode(native), as: UTF8.self), nil)
     }
 
-    private func checkControls(status: String, details: String) async throws {
+    private func checkControls(status: String, details: String, available: Bool = true) async throws {
         let limit = Date().addingTimeInterval(6)
         while Date() < limit {
-            if controls["status"] == status && controls["details"] == details && controls["available"] == "true" { return }
+            if controls["status"] == status && controls["details"] == details && controls["available"] == String(available) { return }
             try await Task.sleep(for: .milliseconds(30))
         }
         throw NSError(domain: "Native thread controls did not reach \(status) / \(details)", code: 1)

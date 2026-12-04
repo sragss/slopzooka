@@ -13,7 +13,13 @@ struct ThreadWindowView: View {
             let entry = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "thread") {
             ThreadWebViewer(entry: entry, target: target, client: client, controls: controls)
                 .overlay {
-                    if controls.needsApproval {
+                    if controls.status == .connecting {
+                        ProgressView()
+                            .controlSize(.large)
+                            .scaleEffect(1.35)
+                            .accessibilityLabel("Opening thread")
+                            .allowsHitTesting(false)
+                    } else if controls.needsApproval {
                         WindowAttentionBorder()
                     }
                 }

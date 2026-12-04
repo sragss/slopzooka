@@ -91,6 +91,12 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 .state { font-size: .74rem; color: var(--muted); white-space: nowrap; }
 .state[data-live="true"] { color: var(--ink); }
 .quiet { font-size: .78rem; color: var(--muted); border-radius: .42rem; padding: .45rem .55rem; }
+#thread-loading { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+#thread-loading::before { content: ""; width: 2.75rem; aspect-ratio: 1; border: .2rem solid var(--line); border-top-color: var(--muted); border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  #thread-loading::before { animation: thread-loading-spin .85s linear infinite; }
+}
+@keyframes thread-loading-spin { to { transform: rotate(1turn); } }
 #history { position: relative; overflow-y: auto; padding: 1.9rem var(--gutter) .9rem; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable both-edges; }
 #turns { max-width: var(--measure); margin-inline: auto; }
 .turn { display: flow-root; margin-bottom: 1.65rem; }

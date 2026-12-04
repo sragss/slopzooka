@@ -33,6 +33,7 @@ import {
   readCodexTurns,
   threadTextLimit,
   threadTitle,
+  unwrapImagePrompt,
 } from "./thread-projection.js";
 import { ServiceError } from "./errors.js";
 import type { Logger } from "./logger.js";
@@ -251,6 +252,10 @@ function publicUpdate(
         items: turn.items.map((item) => ({
           ...item,
           imagePath: undefined,
+          // Retained session services can still hold the old prompt projection.
+          ...(item.kind === "prompt" && item.sources
+            ? { text: unwrapImagePrompt(item.text, item.sources) }
+            : {}),
           ...(item.sources
             ? {
                 sources: item.sources.map(({ id, name }) => ({ id, name })),

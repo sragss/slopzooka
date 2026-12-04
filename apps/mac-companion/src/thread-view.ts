@@ -281,7 +281,8 @@ function reportWindowControls(): void {
 }
 function status(state: keyof typeof statusText): void {
   connectionState = state;
-  $("connection").hidden = !!native;
+  $("thread-loading").hidden = !!native || state !== "connecting";
+  $("connection").hidden = !!native || state === "connecting";
   $("connection").textContent = state === "ready" ? "" : statusText[state];
   $("connection").dataset.live = String(state === "live");
   $("details-status").textContent = statusText[state];
@@ -990,7 +991,7 @@ function open(thread: ThreadIdentity): void {
   turns.clear();
   for (const id of ["turns", "approvals", "message", "provider"])
     $(id).replaceChildren();
-  $("title").textContent = "Opening thread…";
+  $("title").textContent = "";
   composer.hidden = true;
   resume.hidden = true;
   status("connecting");

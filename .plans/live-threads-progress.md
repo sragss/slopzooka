@@ -41,7 +41,8 @@ as App Server `userMessage` items. Seven screenshot examples in this chat had
 a text part with the file heading and request, zero annotated text spans, and
 one to three separate `localImage` parts. For thumbnails, use the typed image
 parts exposed by the App Server. The file heading and request boundary require
-recognizing the generated wrapper when present.
+recognizing the generated wrapper when present. The App Server can prepend a
+newline that the original stored text part lacks.
 
 The separate `state_5.sqlite` `thread_attachments` table also has an App Server
 interface, `thread/attachment/list`. It returned a browser preview for this
