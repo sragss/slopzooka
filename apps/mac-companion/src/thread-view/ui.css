@@ -100,6 +100,7 @@ body:has(> .dashboard-rail):has(#catalog:not([hidden])) { --composer-sidebar: ca
 }
 .dashboard-rail a:is(:hover, :focus-visible, [aria-current="page"]) { background: var(--hover); color: var(--ink); }
 .dashboard-rail svg { width: 1.42rem; height: 1.42rem; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.dashboard-rail .slopzooka-mark { width: 1.9rem; height: auto; stroke: none; }
 .dashboard-rail a > span {
   display: none; position: absolute; inset-inline-start: calc(100% + .18rem); inset-block-start: 50%;
   transform: translateY(-50%); white-space: nowrap; font-size: .84rem; font-weight: 550;
