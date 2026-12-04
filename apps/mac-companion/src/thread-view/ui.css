@@ -185,6 +185,7 @@ footer:has(#composer[hidden]):has(#message:empty):has(#approvals:empty) { displa
 .lock-icon::before { content: ""; position: absolute; left: 50%; bottom: 100%; width: .43rem; height: .35rem; transform: translateX(-50%); border: 1.4px solid currentColor; border-bottom: 0; border-radius: .3rem .3rem 0 0; }
 #enable-writing { border: 1px solid var(--line); color: var(--ink); background: var(--surface); padding: .3rem .48rem; }
 #enable-writing:hover:not(:disabled) { border-color: var(--muted); }
+#enable-writing[data-retry] { display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border-radius: 50%; font-size: 1.1rem; line-height: 1; }
 #model-options { position: fixed; inset: auto var(--gutter) 4.25rem auto; width: min(18rem, calc(100vw - 2 * var(--gutter))); margin: 0; padding: .8rem .9rem; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: .82rem; box-shadow: var(--shadow); font-size: .84rem; }
 #model-options label { display: block; color: var(--muted); font-size: .76rem; margin-bottom: .35rem; }
 #model-select { width: 100%; color: var(--ink); background: var(--composer); border: 1px solid var(--line); border-radius: .4rem; padding: .4rem .48rem; }

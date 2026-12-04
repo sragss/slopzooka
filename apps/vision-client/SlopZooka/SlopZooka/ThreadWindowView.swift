@@ -277,8 +277,12 @@ private struct ThreadWebViewer: UIViewRepresentable {
                 }
                 return String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
             case "attach":
-                try await client.enableThreadWriting(target)
-                return "{}"
+                do {
+                    try await client.enableThreadWriting(target)
+                    return #"{"ok":true}"#
+                } catch let error as CompanionError {
+                    return #"{"ok":false,"status":\#(error.statusCode ?? 0)}"#
+                }
             case "models":
                 let models = try await client.threadModels(hostID: target.hostID)
                 return String(decoding: try JSONEncoder().encode(models), as: UTF8.self)

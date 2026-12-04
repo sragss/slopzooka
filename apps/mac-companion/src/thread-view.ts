@@ -192,8 +192,10 @@ async function threadRequest<T>(
       );
     case "context":
       return api<T>(path + "/context");
-    case "attach":
-      return api<T>(path + "/attach", {});
+    case "attach": {
+      const reply = await fetch(path + "/attach", { method: "POST", signal });
+      return { ok: reply.ok, status: reply.status } as T;
+    }
     case "send": {
       const { images, ...fields } = args;
       return api<T>(path + "/turns", {
@@ -735,11 +737,17 @@ function syncComposer(): void {
   enableWriting.hidden =
     current?.canEnableWriting !== true || !!current.canSend;
   enableWriting.disabled = !connected || attaching;
-  enableWriting.textContent = attaching
-    ? "Checking…"
-    : writeError
-      ? "Try again"
-      : "Enable writing";
+  const retry = !!writeError;
+  enableWriting.toggleAttribute("data-retry", retry);
+  $("enable-writing-retry").hidden = !retry;
+  const writingLabel = $("enable-writing-label");
+  writingLabel.hidden = retry;
+  writingLabel.textContent = attaching ? "Checking…" : "Enable writing";
+  enableWriting.setAttribute(
+    "aria-label",
+    retry ? "Retry enabling writing" : writingLabel.textContent,
+  );
+  enableWriting.title = retry ? "Retry enabling writing" : "";
   const locked = !!current && !current.canSend;
   composer.toggleAttribute("data-locked", locked);
   $("composer-fields").inert = locked;
@@ -998,16 +1006,27 @@ function open(thread: ThreadIdentity): void {
 enableWriting.onclick = () => {
   const thread = target;
   if (!thread || enableWriting.disabled || enableWriting.hidden) return;
+  const signal = viewer?.signal;
+  const isCurrent = () => !signal?.aborted && same(target, thread);
   attaching = true;
-  writeError = "";
   $("message").textContent = "";
   syncComposer();
-  void threadRequest(thread, "attach", {})
-    .catch((error) => {
-      if (same(target, thread)) writeError = message(error);
+  void threadRequest<{ ok: boolean; status?: number }>(
+    thread,
+    "attach",
+    {},
+    signal,
+  )
+    .then(({ ok, status }) => {
+      if (isCurrent() && !ok)
+        writeError =
+          status === 409 ? "In use elsewhere" : "Writing unavailable";
+    })
+    .catch(() => {
+      if (isCurrent()) writeError = "Writing unavailable";
     })
     .finally(() => {
-      if (!same(target, thread)) return;
+      if (!isCurrent()) return;
       attaching = false;
       syncComposer();
     });

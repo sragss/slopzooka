@@ -139,7 +139,13 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
                 try await checkControls(status: "saved", details: "false")
                 try await check("!document.querySelector('#enable-writing').hidden && !document.querySelector('#composer').hidden && document.querySelector('#composer-fields').inert")
                 _ = try await view.evaluateJavaScript("document.querySelector('#enable-writing').click(); 0")
-                try await check("document.querySelector('#lock-message').textContent.includes('open in another Codex app') && document.querySelector('#composer-fields').inert")
+                try await check("""
+                document.querySelector('#lock-message').textContent === 'In use elsewhere'
+                  && document.querySelector('#composer-fields').inert
+                  && document.querySelector('#enable-writing').getAttribute('aria-label') === 'Retry enabling writing'
+                  && document.querySelector('#enable-writing-label').hidden
+                  && !document.querySelector('#enable-writing-retry').hidden
+                """)
                 writeConflict = false
                 _ = try await view.evaluateJavaScript("document.querySelector('#enable-writing').click(); 0")
                 try await check("document.querySelector('#enable-writing').hidden && !document.querySelector('#composer-fields').inert")
@@ -177,10 +183,10 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
         if ["send", "interrupt", "copy"].contains(action) { replyHandler("{}", nil); return }
         if action == "attach" {
             if writeConflict {
-                replyHandler(nil, "This thread is open in another Codex app.")
+                replyHandler(#"{"ok":false,"status":409,"error":"POST /api/threads/codex/fixture/attach — HTTP 409: active writer"}"#, nil)
             } else {
                 saved = false
-                replyHandler("{}", nil)
+                replyHandler(#"{"ok":true}"#, nil)
             }
             return
         }

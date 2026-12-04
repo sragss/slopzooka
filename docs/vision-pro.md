@@ -38,7 +38,7 @@ Direct connection.
 
 Saved Codex threads open for reading. Choose **Enable writing** to continue
 one in SlopZooka. If another Codex app owns the writer, the thread stays
-readable and you can retry after releasing it there.
+readable. After releasing it there, use the circular arrow to retry.
 The model picker lists the models and reasoning levels available to the paired Mac. The microphone uses the headset’s shared voice input. Choose **Use text** to put the draft in the composer.
 
 Use the plus button or paste to add PNG, JPEG, GIF, or WebP images to a draft.

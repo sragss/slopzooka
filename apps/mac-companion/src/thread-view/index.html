@@ -76,7 +76,10 @@
           <div class="lock-content">
             <span class="lock-icon" aria-hidden="true"></span>
             <p id="lock-message" role="status">Read-only thread</p>
-            <button type="button" id="enable-writing" class="quiet" hidden>Enable writing</button>
+            <button type="button" id="enable-writing" class="quiet" hidden>
+              <span id="enable-writing-label">Enable writing</span>
+              <span id="enable-writing-retry" aria-hidden="true" hidden>↻</span>
+            </button>
           </div>
         </div>
         <div id="model-options" popover aria-label="Model and reasoning">
