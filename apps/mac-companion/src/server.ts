@@ -44,6 +44,7 @@ import { installCodexThreadRoutes } from "./codex-http.js";
 import { installThreadRoutes } from "./thread-http.js";
 import {
   CODEX_WRITE_ATTACH_CAPABILITY,
+  CODEX_VIEWER_CLOSE_CAPABILITY,
   CODEX_MODEL_CAPABILITY,
   CODEX_IMAGE_CAPABILITY,
   LIVE_CODEX_CAPABILITY,
@@ -223,6 +224,9 @@ installThreadRoutes(
     bindPreview,
     supportsWriteAttach: () =>
       sessionStatus?.capabilities?.includes(CODEX_WRITE_ATTACH_CAPABILITY) ===
+      true,
+    supportsViewerClose: () =>
+      sessionStatus?.capabilities?.includes(CODEX_VIEWER_CLOSE_CAPABILITY) ===
       true,
     supportsModels: () =>
       sessionStatus?.capabilities?.includes(CODEX_MODEL_CAPABILITY) === true,

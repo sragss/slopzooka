@@ -28,6 +28,7 @@ enum Fixture {
     static var beforeRenameReply: (() async throws -> Void)?
     static var beforeResumeReply: (() async throws -> Void)?
     static var resumeIDs: [String] = []
+    static var closedThreadViewers: [String] = []
     static var api: CompanionClient {
         let client = CompanionClient(defaults: CompanionTestPreferences.defaults, credentials: testCredentials(), exchange: exchange)
         let base = URL(string: "http://fixture.invalid:7777")!
@@ -44,6 +45,11 @@ enum Fixture {
         let base = origin(request.url!)
         let path = request.url!.path, method = request.httpMethod ?? "GET", body = request.httpBody
         requests.append("\(method) \(path)")
+        if method == "POST", path.hasPrefix("/api/threads/"), path.hasSuffix("/viewer-close") {
+            let input = try JSONSerialization.jsonObject(with: body!) as! [String: String]
+            closedThreadViewers.append(input["viewerId"]!)
+            return try json(["ok": true], for: request)
+        }
         if method == "POST", path.hasPrefix("/api/threads/"), path.hasSuffix("/resume") {
             let input = try JSONSerialization.jsonObject(with: body!) as! [String: String]
             let id = input["sessionId"]!
@@ -985,11 +991,18 @@ struct WindowGatewayChecks {
         threadGateway.attachPresenter(UUID()) { if case .open(let window) = $0 { restoredThreads.append(window) } }
         precondition(restoredThreads == [threadRecord])
         precondition(threadGateway.threadTarget(for: threadRecord.id)?.threadID == thread.id)
+        let viewerID = threadGateway.threadViewerID(for: threadRecord.id)!
         threadGateway.observe(id: threadRecord.id, isPresented: false, isFocused: false)
+        precondition(threadGateway.threadViewerID(for: threadRecord.id) == viewerID)
+        precondition(Fixture.closedThreadViewers.isEmpty)
         precondition(WindowPersistence(defaults: defaults).windows(hostID: "codex-host") == [threadRecord])
         threadGateway.close(id: threadRecord.id)
+        precondition(threadGateway.threadViewerID(for: threadRecord.id) == nil)
         precondition(WindowPersistence(defaults: defaults).windows(hostID: "codex-host").isEmpty)
-        print("PASS: Codex resumes preserve retry identity, reopen through the gateway, recover without launching, and reject late host replies")
+        try threadGateway.open(id: threadRecord.id)
+        precondition(threadGateway.threadViewerID(for: threadRecord.id) != viewerID)
+        await until { Fixture.closedThreadViewers == [viewerID.uuidString] }
+        print("PASS: Codex resumes preserve retry identity, and explicit thread close retires only the old viewer")
     }
 
     @MainActor

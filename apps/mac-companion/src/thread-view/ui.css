@@ -180,9 +180,7 @@ footer:has(#composer[hidden]):has(#message:empty):has(#approvals:empty) { displa
 .model-icon { color: var(--accent); font-size: .93rem; }
 #model-title { max-width: min(24vw, 12rem); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #effort-title { color: var(--muted); }
-.mic-icon { display: block; position: relative; width: .72rem; height: .72rem; border: 1.4px solid currentColor; border-top: 0; border-radius: 0 0 .45rem .45rem; margin-top: .16rem; }
-.mic-icon::before { content: ""; position: absolute; left: 50%; top: -.29rem; width: .31rem; height: .69rem; transform: translateX(-50%); border: 1.3px solid currentColor; border-radius: .2rem; }
-.mic-icon::after { content: ""; position: absolute; top: 100%; left: 50%; width: 1.4px; height: .26rem; background: currentColor; }
+.mic-icon { display: block; width: 1.25rem; height: 1.25rem; }
 #composer[data-locked] #composer-fields { filter: blur(2px); opacity: .34; pointer-events: none; user-select: none; }
 .composer-lock { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; padding: .45rem .75rem; background: color-mix(in srgb, var(--composer) 29%, transparent); }
 .lock-content { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .42rem .57rem; text-align: center; font-size: .82rem; color: var(--muted); }

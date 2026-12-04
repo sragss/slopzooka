@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import type { Server } from "node:http";
@@ -413,9 +414,15 @@ test(
       ).json()) as { thread: ThreadSummary };
       assert.equal(duplicate.thread.id, thread.id);
       const route = `/api/threads/codex/${thread.id}`;
-      const snapshot = async (viewer: typeof first, revision?: string) => {
+      let dashboardViewer = randomUUID();
+      const headsetViewer = randomUUID();
+      const snapshot = async (
+        viewer: typeof first,
+        revision = "",
+        viewerId = dashboardViewer,
+      ) => {
         const reply = await viewer.request(
-          route + (revision ? "?after=" + encodeURIComponent(revision) : ""),
+          `${route}?${new URLSearchParams({ after: revision, viewer: viewerId })}`,
         );
         assert.equal(reply.status, 200);
         return ((await reply.json()) as ThreadUpdate).snapshot;
@@ -592,13 +599,16 @@ test(
       await close(first.server);
       servers.delete(first.server);
       const [viewerA, viewerB] = [await companion(), await companion()];
-      assert.deepEqual(await snapshot(viewerA), await snapshot(viewerB));
+      assert.deepEqual(
+        await snapshot(viewerA),
+        await snapshot(viewerB, "", headsetViewer),
+      );
       const waitA = snapshot(viewerA, checking.revision),
-        waitB = snapshot(viewerB, checking.revision);
+        waitB = snapshot(viewerB, checking.revision, headsetViewer);
       await fs.writeFile(path.join(home, "request-approval"), "");
       await Promise.all([waitA, waitB]);
       const approval = await eventually(
-        async () => (await snapshot(viewerB))?.approvals[0],
+        async () => (await snapshot(viewerB, "", headsetViewer))?.approvals[0],
       );
       const actions = await Promise.all(
         [viewerA, viewerB].map((viewer) =>
@@ -624,6 +634,38 @@ test(
       );
       assert.equal(completed.approvals.length, 0);
 
+      assert.equal(
+        (
+          await viewerA.request(route + "/viewer-close", {
+            viewerId: dashboardViewer,
+          })
+        ).status,
+        200,
+      );
+      await sleep(2200);
+      assert.equal((await snapshot(viewerB, "", headsetViewer))?.canSend, true);
+      // A delayed attach using the closed document's identity cannot reacquire writing.
+      assert.equal(
+        (
+          await viewerA.request(route + "/attach", {
+            viewerId: dashboardViewer,
+          })
+        ).status,
+        409,
+      );
+      assert.equal(
+        (
+          await viewerA.request(route + "/turns", {
+            requestId: "late-send",
+            text: "Late request from a closed view",
+            viewerId: dashboardViewer,
+          })
+        ).status,
+        409,
+      );
+      dashboardViewer = randomUUID();
+      assert.equal((await snapshot(viewerA))?.canSend, true);
+
       await fs.rm(path.join(home, "request-approval"));
       assert.equal(
         (
@@ -638,6 +680,17 @@ test(
         const turn = (await snapshot(viewerA))?.turns.at(-1);
         return turn?.state === "running" ? turn : undefined;
       });
+      for (const viewerId of [dashboardViewer, headsetViewer])
+        assert.equal(
+          (await viewerA.request(route + "/viewer-close", { viewerId })).status,
+          200,
+        );
+      await sleep(2200);
+      const retained = () =>
+        sessions.request<{ update: ThreadUpdate | null }>(
+          `/live-codex/${thread.id}`,
+        );
+      assert.equal((await retained()).update?.snapshot?.busy, true);
       assert.equal(
         (
           await viewerA.request(route + "/interrupt", {
@@ -651,12 +704,55 @@ test(
           .status,
         200,
       );
+      await eventually(async () =>
+        (await retained()).update === null ? true : undefined,
+      );
+      dashboardViewer = randomUUID();
+      assert.equal((await snapshot(viewerA))?.canSend, false);
+      assert.equal((await snapshot(viewerA))?.canEnableWriting, true);
+      assert.equal(
+        (
+          await viewerA.request(route + "/attach", {
+            viewerId: dashboardViewer,
+          })
+        ).status,
+        200,
+      );
+      const reopened = await snapshot(viewerA, completed.revision);
+      assert.equal(reopened?.canSend, true);
+      assert.notEqual(
+        reopened?.revision.split(":")[0],
+        completed.revision.split(":")[0],
+      );
+      await fs.writeFile(path.join(home, "reject-next-unsubscribe"), "");
+      assert.equal(
+        (
+          await viewerA.request(route + "/viewer-close", {
+            viewerId: dashboardViewer,
+          })
+        ).status,
+        200,
+      );
       await eventually(async () => {
-        const value = await snapshot(viewerA);
-        return !value?.busy && value?.turns.at(-1)?.state === "interrupted"
-          ? value
+        const calls = await fs.readFile(path.join(home, "calls.jsonl"), "utf8");
+        return calls.match(/"method":"thread\/unsubscribe"/g)?.length === 3 &&
+          (await retained()).update === null
+          ? true
           : undefined;
       });
+
+      await fs.writeFile(path.join(home, "release-locked-writer"), "");
+      assert.equal(
+        (await viewerA.request(lockedRoute + "/attach", {})).status,
+        200,
+      );
+      const recovered = (await (
+        await viewerA.request(lockedRoute)
+      ).json()) as ThreadUpdate;
+      assert.equal(
+        recovered.snapshot?.turns[0]?.items[0]?.text,
+        "Saved while another app held the writer",
+      );
 
       const resumes = await Promise.all(
         ["first-terminal", "second-terminal"].map((sessionId) =>
@@ -696,6 +792,10 @@ test(
       assert.equal(
         calls.filter((row) => row.method === "turn/interrupt").length,
         1,
+      );
+      assert.equal(
+        calls.filter((row) => row.method === "thread/unsubscribe").length,
+        3,
       );
       assert.deepEqual(
         calls

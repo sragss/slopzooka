@@ -116,7 +116,7 @@ const same = (a: ThreadIdentity | undefined, b: ThreadIdentity) =>
   !!a && key(a) === key(b);
 
 let target: ThreadIdentity | undefined;
-let viewer: AbortController | undefined;
+let viewer: { controller: AbortController; id?: string } | undefined;
 let connected = false;
 let current: ThreadSnapshot | undefined;
 let catalog: ThreadCatalog | undefined;
@@ -184,22 +184,27 @@ async function threadRequest<T>(
     return JSON.parse(await native.postMessage({ action, ...args })) as T;
   const path = "/api/threads/" + key(thread);
   switch (action) {
-    case "snapshot":
-      return api<T>(
-        path + (args.after ? `?after=${encodeURIComponent(args.after)}` : ""),
-        undefined,
-        signal,
-      );
+    case "snapshot": {
+      const query = new URLSearchParams({ after: args.after ?? "" });
+      if (viewer?.id) query.set("viewer", viewer.id);
+      return api<T>(`${path}?${query}`, undefined, signal);
+    }
     case "context":
       return api<T>(path + "/context");
     case "attach": {
-      const reply = await fetch(path + "/attach", { method: "POST", signal });
+      const reply = await fetch(path + "/attach", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ viewerId: viewer?.id }),
+        signal,
+      });
       return { ok: reply.ok, status: reply.status } as T;
     }
     case "send": {
       const { images, ...fields } = args;
       return api<T>(path + "/turns", {
         ...fields,
+        viewerId: viewer?.id,
         ...(images ? { images: JSON.parse(images) } : {}),
       });
     }
@@ -964,11 +969,29 @@ async function watch(
   }
 }
 
+function closeViewer(): void {
+  const closing = viewer;
+  viewer = undefined;
+  closing?.controller.abort();
+  const viewerId = closing?.id;
+  if (!viewerId || target?.provider !== "codex") return;
+  void fetch(`/api/threads/${key(target)}/viewer-close`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ viewerId }),
+    keepalive: true,
+  }).catch(() => {});
+}
+
 function open(thread: ThreadIdentity): void {
   if (same(target, thread)) return;
-  viewer?.abort();
-  viewer = new AbortController();
-  const signal = viewer.signal;
+  closeViewer();
+  const controller = new AbortController();
+  viewer = {
+    controller,
+    id: !native && thread.provider === "codex" ? requestId() : undefined,
+  };
+  const signal = controller.signal;
   target = thread;
   current = undefined;
   detailsGeneration++;
@@ -1007,7 +1030,7 @@ function open(thread: ThreadIdentity): void {
 enableWriting.onclick = () => {
   const thread = target;
   if (!thread || enableWriting.disabled || enableWriting.hidden) return;
-  const signal = viewer?.signal;
+  const signal = viewer?.controller.signal;
   const isCurrent = () => !signal?.aborted && same(target, thread);
   attaching = true;
   $("message").textContent = "";
@@ -1047,7 +1070,7 @@ composer.onsubmit = (event) => {
     (!text && !images.length)
   )
     return;
-  const signal = viewer?.signal;
+  const signal = viewer?.controller.signal;
   const stillHere = () => !signal?.aborted && same(target, thread);
   const settings = composerControls.selection();
   const payload =
@@ -1250,4 +1273,7 @@ if (native) {
 } else {
   bindDashboard();
 }
-window.addEventListener("pagehide", () => viewer?.abort());
+window.addEventListener("pagehide", (event) => {
+  // Native close comes from WindowGateway. A suspended page can still return.
+  if (!native && !event.persisted) closeViewer();
+});

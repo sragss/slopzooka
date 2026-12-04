@@ -40,7 +40,11 @@ export const LIVE_CODEX_CAPABILITY = "live-codex-v1";
 export const CODEX_IMAGE_CAPABILITY = "codex-turn-images-v1";
 export const CODEX_MODEL_CAPABILITY = "codex-turn-model-v1";
 export const CODEX_WRITE_ATTACH_CAPABILITY = "codex-write-attach-v1";
+export const CODEX_VIEWER_CLOSE_CAPABILITY = "codex-viewer-close-v1";
 const idleRetention = 10 * 60_000;
+const viewerCloseGrace = 2_000;
+const firstReleaseRetry = 1_000;
+const releaseRetryInterval = 30_000;
 const retryWindow = 60 * 60_000;
 const definitive = (error: unknown) =>
   error instanceof ServiceError && error.statusCode < 500;
@@ -48,6 +52,7 @@ const definitive = (error: unknown) =>
 type Approval = ThreadApproval & { rpcID: number | string; resolving: boolean };
 type Run = {
   thread: ThreadSummary;
+  instanceID: string;
   revision: number;
   turns: ThreadTurn[];
   approvals: Map<string, Approval>;
@@ -66,6 +71,10 @@ type Run = {
   >;
   waiters: Set<() => void>;
   lastAccess: number;
+  legacyViewerAt?: number;
+  viewerClosedAt?: number;
+  releaseRetryAt?: number;
+  releasing?: Promise<void>;
   snapshot?: ThreadSnapshot;
   idle: ReturnType<typeof setTimeout> | undefined;
 };
@@ -73,11 +82,14 @@ type Run = {
 export class LiveCodex {
   private connection?: CodexConnection;
   private readonly runs = new Map<string, Run>();
+  private readonly viewers = new Map<
+    string,
+    { threadID: string; at: number; closed: boolean }
+  >();
   private readonly starts = new Map<
     string,
     { cwd: string; result: Promise<ThreadSummary>; startedAt: number }
   >();
-  private readonly generation = randomUUID();
   private readonly history: CodexThreads;
   private stopped = false;
 
@@ -158,9 +170,21 @@ export class LiveCodex {
     return result;
   }
 
-  private runFor(thread: ThreadSummary): Run {
-    const existing = this.runs.get(thread.id);
-    if (existing) return existing;
+  private async waitForWriterRelease(
+    threadID: string,
+    viewerID?: string,
+  ): Promise<void> {
+    let release = this.runs.get(threadID)?.releasing;
+    while (release) {
+      await release;
+      release = this.runs.get(threadID)?.releasing;
+    }
+    // Validate after the wait so closing this view wins over a queued write.
+    if (viewerID && !this.seeViewer(threadID, viewerID))
+      throw new ServiceError("This thread view was closed.", 409);
+  }
+
+  private retainRun(thread: ThreadSummary): Run {
     if (this.runs.size >= 32)
       throw new ServiceError("The live thread limit was reached.", 409);
     const run = this.newRun(thread);
@@ -169,24 +193,25 @@ export class LiveCodex {
     return run;
   }
 
-  async attach(thread: ThreadSummary): Promise<void> {
+  async attach(thread: ThreadSummary, viewerID?: string): Promise<void> {
+    await this.waitForWriterRelease(thread.id, viewerID);
     if (this.terminalOwns(thread.id))
       throw new ServiceError("This thread is open in a terminal.", 409);
-    const run = this.runFor(thread);
+    const run = this.runs.get(thread.id) ?? this.retainRun(thread);
+    return this.ensureAttached(run);
+  }
+
+  private async ensureAttached(run: Run): Promise<void> {
     if (run.attached) return;
-    if (run.attaching) return run.attaching;
-    run.attaching = this.resume(run).finally(() => {
+    return (run.attaching ??= this.resume(run).finally(() => {
       run.attaching = undefined;
       this.changed(run);
-    });
-    return run.attaching;
+    }));
   }
 
   private async resume(run: Run): Promise<void> {
-    if (!run.turns.length) {
-      // Load history before subscribing so it cannot overwrite live events.
-      run.turns = await readCodexTurns(this.history, run.thread.id);
-    }
+    // Refresh on every attempt and finish loading before live events can arrive.
+    run.turns = await readCodexTurns(this.history, run.thread.id);
     const result = await this.rpc().request("thread/resume", {
       threadId: run.thread.id,
       excludeTurns: true,
@@ -203,15 +228,17 @@ export class LiveCodex {
     run.attached = true;
   }
 
-  send(
+  async send(
     thread: ThreadSummary,
     requestID: string,
     text: string,
     options: ThreadTurnOptions,
     images: string[],
+    viewerID?: string,
   ): Promise<void> {
-    const run = this.runFor(thread);
-    const previous = run.actions.get(requestID);
+    await this.waitForWriterRelease(thread.id, viewerID);
+    const existing = this.runs.get(thread.id);
+    const previous = existing?.actions.get(requestID);
     if (previous) {
       if (
         previous.text !== text ||
@@ -222,11 +249,12 @@ export class LiveCodex {
         throw new ServiceError("Send request was already used.", 409);
       return previous.result;
     }
-    if (run.busy || this.terminalOwns(thread.id))
+    if (existing?.busy || this.terminalOwns(thread.id))
       throw new ServiceError(
         "This thread is already running. Wait for it to finish or close its terminal.",
         409,
       );
+    const run = existing ?? this.retainRun(thread);
     if (run.actions.size >= 256)
       throw new ServiceError(
         "This thread reached its live request limit.",
@@ -250,7 +278,7 @@ export class LiveCodex {
     images: string[],
   ): Promise<void> {
     try {
-      await this.attach(run.thread);
+      await this.ensureAttached(run);
       await this.rpc().request("turn/start", {
         threadId: run.thread.id,
         clientUserMessageId: requestID,
@@ -316,10 +344,14 @@ export class LiveCodex {
     id: string,
     after: string,
     signal: AbortSignal,
+    viewerID?: string | null,
   ): Promise<ThreadUpdate | null> {
-    const run = this.runs.get(id);
-    if (!run || (!run.attached && !run.busy)) return null;
-    run.lastAccess = Date.now();
+    // A null ID is a viewer running an older client. Internal reads omit it.
+    if (viewerID && !this.seeViewer(id, viewerID)) return null;
+    const run = this.viewableRun(id);
+    if (!run) return null;
+    if (viewerID !== undefined) run.lastAccess = Date.now();
+    if (viewerID === null) run.legacyViewerAt = run.lastAccess;
     if (after === this.revision(run) && run.waiters.size < 32) {
       await new Promise<void>((resolve) => {
         const timer = setTimeout(finish, 3500);
@@ -335,6 +367,7 @@ export class LiveCodex {
         if (signal.aborted) finish();
       });
     }
+    if (this.viewableRun(id) !== run) return null;
     if (after === this.revision(run)) return {};
     const snapshot = (run.snapshot ??= {
       thread: { ...run.thread, live: run.busy },
@@ -349,6 +382,67 @@ export class LiveCodex {
     return { snapshot };
   }
 
+  private viewableRun(id: string): Run | undefined {
+    const run = this.runs.get(id);
+    return run && !run.releasing && (run.attached || run.busy)
+      ? run
+      : undefined;
+  }
+
+  private seeViewer(threadID: string, viewerID: string): boolean {
+    const previous = this.viewers.get(viewerID);
+    if (previous && (previous.closed || previous.threadID !== threadID))
+      return false;
+    this.saveViewer(threadID, viewerID, false);
+    return true;
+  }
+
+  private saveViewer(
+    threadID: string,
+    viewerID: string,
+    closed: boolean,
+  ): void {
+    const now = Date.now();
+    if (this.viewers.size >= 1024) {
+      for (const [id, viewer] of this.viewers)
+        if (now - viewer.at >= idleRetention) this.viewers.delete(id);
+    }
+    if (this.viewers.size >= 1024 && !this.viewers.has(viewerID))
+      throw new ServiceError(
+        "Too many thread viewers. Try again shortly.",
+        503,
+      );
+    this.viewers.set(viewerID, { threadID, at: now, closed });
+  }
+
+  closeViewer(id: string, viewerID: string): void {
+    const viewer = this.viewers.get(viewerID);
+    if (viewer && (viewer.threadID !== id || viewer.closed)) return;
+    // Keep a tombstone so a poll or attach already in flight cannot reopen it.
+    this.saveViewer(id, viewerID, true);
+    const run = this.runs.get(id);
+    if (!run || !viewer) return;
+    run.viewerClosedAt = Date.now();
+    clearTimeout(run.idle);
+    run.idle = undefined;
+    this.armIdle(run);
+  }
+
+  private idleDeadline(run: Run): number {
+    let deadline = run.lastAccess + idleRetention;
+    if (run.viewerClosedAt !== undefined) {
+      let latestViewerAt = run.legacyViewerAt ?? 0;
+      for (const viewer of this.viewers.values())
+        if (viewer.threadID === run.thread.id && !viewer.closed)
+          latestViewerAt = Math.max(latestViewerAt, viewer.at);
+      deadline = Math.max(
+        run.viewerClosedAt + viewerCloseGrace,
+        latestViewerAt + idleRetention,
+      );
+    }
+    return Math.max(deadline, run.releaseRetryAt ?? 0);
+  }
+
   stop(): void {
     this.stopped = true;
     this.history.stop();
@@ -359,6 +453,7 @@ export class LiveCodex {
   private newRun(thread: ThreadSummary, attached = false): Run {
     return {
       thread,
+      instanceID: randomUUID(),
       revision: 0,
       turns: [],
       approvals: new Map(),
@@ -372,29 +467,43 @@ export class LiveCodex {
   }
 
   private armIdle(run: Run): void {
-    if (this.stopped || run.busy || run.idle) return;
+    if (this.stopped || run.busy || run.attaching || run.releasing || run.idle)
+      return;
     run.idle = setTimeout(
       () => {
         run.idle = undefined;
-        if (run.busy) return;
-        if (Date.now() - run.lastAccess < idleRetention) {
+        if (run.busy || run.attaching || run.releasing) return;
+        if (Date.now() < this.idleDeadline(run)) {
           this.armIdle(run);
           return;
         }
-        this.runs.delete(run.thread.id);
-        if (run.attached) {
-          void this.connection
-            ?.request("thread/unsubscribe", { threadId: run.thread.id })
-            .catch(() => {});
-        }
+        run.releasing = this.release(run).finally(() => {
+          run.releasing = undefined;
+          if (this.runs.get(run.thread.id) === run) this.armIdle(run);
+        });
       },
-      Math.max(1, idleRetention - (Date.now() - run.lastAccess)),
+      Math.max(1, this.idleDeadline(run) - Date.now()),
     );
     run.idle.unref();
   }
 
+  private async release(run: Run): Promise<void> {
+    const threadId = run.thread.id;
+    try {
+      if (run.attached)
+        await this.connection?.request("thread/unsubscribe", { threadId });
+      this.runs.delete(threadId);
+      for (const wake of run.waiters) wake();
+    } catch {
+      const firstFailure = run.releaseRetryAt === undefined;
+      run.releaseRetryAt =
+        Date.now() + (firstFailure ? firstReleaseRetry : releaseRetryInterval);
+      if (firstFailure) this.logger.warn("thread.release.failed", { threadId });
+    }
+  }
+
   private revision(run: Run): string {
-    return `${this.generation}:${run.revision}`;
+    return `${run.instanceID}:${run.revision}`;
   }
   private changed(run: Run): void {
     run.revision++;
@@ -423,6 +532,8 @@ export class LiveCodex {
           this.changed(run);
         }
       },
+      // This server belongs to SlopZooka. Release once its final subscription ends.
+      ["-c", "thread_unload_delay_secs=0"],
     );
     return this.connection;
   }
@@ -613,7 +724,11 @@ export function installLiveCodexRoutes(app: Express, live: LiveCodex): void {
     res.json({ models: await live.models() });
   });
   app.get("/live-codex/:id", async (req, res) => {
-    if (!validThreadId(req.params.id))
+    const viewer = req.query.viewer;
+    if (
+      !validThreadId(req.params.id) ||
+      (viewer !== undefined && viewer !== "" && !validThreadId(viewer))
+    )
       throw new ServiceError("Invalid thread.", 400);
     const controller = new AbortController();
     res.once("close", () => controller.abort());
@@ -621,18 +736,27 @@ export function installLiveCodexRoutes(app: Express, live: LiveCodex): void {
       req.params.id,
       string(req.query.after),
       controller.signal,
+      viewer === "" ? null : viewer,
     );
     if (!res.destroyed) res.json({ update });
   });
   app.post("/live-codex/:id/attach", async (req, res) => {
-    const { thread } = req.body ?? {};
+    const { thread, viewerId } = req.body ?? {};
     if (
       !validThreadId(req.params.id) ||
+      (viewerId !== undefined && !validThreadId(viewerId)) ||
       thread?.id !== req.params.id ||
       thread?.provider !== "codex"
     )
       throw new ServiceError("Invalid thread.", 400);
-    await live.attach(thread as ThreadSummary);
+    await live.attach(thread as ThreadSummary, viewerId);
+    res.json({ ok: true });
+  });
+  app.post("/live-codex/:id/viewer-close", (req, res) => {
+    const { viewerId } = req.body ?? {};
+    if (!validThreadId(req.params.id) || !validThreadId(viewerId))
+      throw new ServiceError("Invalid thread viewer.", 400);
+    live.closeViewer(req.params.id, viewerId);
     res.json({ ok: true });
   });
   app.post("/live-codex/:id/turns", async (req, res) => {
@@ -642,10 +766,12 @@ export function installLiveCodexRoutes(app: Express, live: LiveCodex): void {
       thread,
       model,
       effort,
+      viewerId,
       images = [],
     } = req.body ?? {};
     if (
       !validThreadId(req.params.id) ||
+      (viewerId !== undefined && !validThreadId(viewerId)) ||
       !validId(requestId) ||
       typeof text !== "string" ||
       !Array.isArray(images) ||
@@ -670,6 +796,7 @@ export function installLiveCodexRoutes(app: Express, live: LiveCodex): void {
       text,
       { model, effort },
       images,
+      viewerId,
     );
     res.json({ ok: true });
   });

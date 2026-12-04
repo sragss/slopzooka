@@ -677,16 +677,22 @@ final class CompanionClient: NSObject, ObservableObject {
         try await request(hostID: hostID, path: "/api/threads/codex", method: "POST",
             body: Self.json(["workspaceId": workspaceID, "requestId": requestID]))
     }
-    func threadUpdate(_ target: ThreadWindowTarget, after: String) async throws -> ThreadUpdate {
+    func threadUpdate(_ target: ThreadWindowTarget, after: String, viewerID: UUID) async throws -> ThreadUpdate {
         var components = URLComponents()
         components.path = target.apiPath
-        if !after.isEmpty { components.queryItems = [URLQueryItem(name: "after", value: after)] }
+        var query = [URLQueryItem(name: "viewer", value: viewerID.uuidString)]
+        if !after.isEmpty { query.append(URLQueryItem(name: "after", value: after)) }
+        components.queryItems = query
         guard let path = components.string else { throw URLError(.badURL) }
         return try await request(hostID: target.hostID, path: path, timeout: 30)
     }
-    func enableThreadWriting(_ target: ThreadWindowTarget) async throws {
+    func enableThreadWriting(_ target: ThreadWindowTarget, viewerID: UUID) async throws {
         let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/attach", method: "POST",
-            body: Self.json([:]), timeout: 35)
+            body: Self.json(["viewerId": viewerID.uuidString]), timeout: 35)
+    }
+    func closeThreadViewer(_ target: ThreadWindowTarget, viewerID: UUID) async throws {
+        let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/viewer-close", method: "POST",
+            body: Self.json(["viewerId": viewerID.uuidString]))
     }
     struct ThreadModels: Codable {
         struct Model: Codable {
@@ -713,10 +719,11 @@ final class CompanionClient: NSObject, ObservableObject {
     }
 
     func sendThreadMessage(
-        _ target: ThreadWindowTarget, requestID: String, text: String, model: String? = nil, effort: String? = nil, images: [String] = []
+        _ target: ThreadWindowTarget, requestID: String, text: String, model: String? = nil, effort: String? = nil, images: [String] = [],
+        viewerID: UUID
     ) async throws {
         let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/turns", method: "POST",
-            body: Self.json(["requestId": requestID, "text": text, "model": model, "effort": effort, "images": images]))
+            body: Self.json(["requestId": requestID, "text": text, "model": model, "effort": effort, "images": images, "viewerId": viewerID.uuidString]))
     }
     struct ThreadContext: Codable {
         struct Repository: Codable {

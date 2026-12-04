@@ -152,6 +152,8 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
       result = { thread };
     }
     if (mode === "live") {
+      const lockedThread = message.params?.threadId === threads[28].id;
+      const releasedWriter = () => fs.existsSync(path.join(home, "release-locked-writer"));
       if (message.method === "model/list") {
         result = { data: [{
           model: "fixture-model", displayName: "Fixture Model", isDefault: true,
@@ -205,13 +207,13 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
             id: "saved-answer",
             type: "agentMessage",
             phase: "final_answer",
-            text: "Saved pinned transcript",
+            text: lockedThread && releasedWriter() ? "Saved while another app held the writer" : "Saved pinned transcript",
           }],
         };
-        result = { data: message.params.threadId === threads[29].id ? [savedTurn] : [] };
+        result = { data: lockedThread || message.params.threadId === threads[29].id ? [savedTurn] : [] };
       }
       if (message.method === "thread/resume") {
-        if (message.params.threadId === threads[28].id) {
+        if (lockedThread && !releasedWriter()) {
           console.log(JSON.stringify({
             id: message.id,
             error: { code: -32000, message: "Thread already has an active writer" },
@@ -221,6 +223,18 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         result = { thread: threads.find((thread) => thread.id === message.params.threadId) };
       }
       if (message.method === "thread/start") result = { thread: threads[0] };
+      if (message.method === "thread/unsubscribe") {
+        const failOnce = path.join(home, "reject-next-unsubscribe");
+        if (fs.existsSync(failOnce)) {
+          fs.unlinkSync(failOnce);
+          console.log(JSON.stringify({
+            id: message.id,
+            error: { code: -32000, message: "Temporary unsubscribe failure" },
+          }));
+          return;
+        }
+        result = { status: "unsubscribed" };
+      }
       if (message.method === "turn/interrupt") {
         const {threadId, turnId} = message.params;
         clearInterval(streamTimer);

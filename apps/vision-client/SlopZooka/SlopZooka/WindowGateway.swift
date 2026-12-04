@@ -27,6 +27,7 @@ private struct WindowState {
     // nil: not yet observed; false: explicitly closed; true: existing/requested scene.
     var openRequested: Bool?
     var lastCloseRevision = 0
+    var threadViewerID: UUID?
     var renameRequest: UUID?
     var previewRequest: (revision: Int, task: Task<Void, Never>)?
 
@@ -178,7 +179,10 @@ final class WindowGateway: ObservableObject {
     }
     func reference(for id: String) -> WindowReference? { windows[id]?.reference }
     func remember(_ reference: WindowReference) {
-        if windows[reference.window.id]?.reference == nil { windows[reference.window.id, default: WindowState()].reference = reference }
+        let id = reference.window.id
+        guard windows[id]?.reference == nil else { return }
+        windows[id, default: WindowState()].reference = reference
+        prepareThreadViewer(reference.window)
     }
     func message(for id: String) -> String { windows[id]?.error ?? persistenceError ?? "Reconnecting to your Mac…" }
     func contentError(for id: String) -> String? { windows[id]?.error }
@@ -236,6 +240,7 @@ final class WindowGateway: ObservableObject {
         log.info("window.open.requested", ["windowId": id, "hostId": reference.hostID, "kind": reference.window.kind.rawValue])
         try persistence.set(reference, isOpen: true)
         windows[id]?.error = nil
+        prepareThreadViewer(reference.window)
         present(reference.window, explicit: true)
         Task { await synchronize() }
     }
@@ -251,6 +256,11 @@ final class WindowGateway: ObservableObject {
         let parts = reference.window.targetID.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2, let provider = ThreadProvider(rawValue: parts[0]), UUID(uuidString: parts[1]) != nil else { return nil }
         return ThreadWindowTarget(hostID: reference.hostID, provider: provider, threadID: parts[1])
+    }
+    func threadViewerID(for id: String) -> UUID? { windows[id]?.threadViewerID }
+    private func prepareThreadViewer(_ record: WindowRecord) {
+        guard record.kind == .thread, windows[record.id]?.threadViewerID == nil else { return }
+        windows[record.id]?.threadViewerID = UUID()
     }
     func resumeThreadTerminal(_ thread: ThreadSummary, hostID: String) async throws {
         let target = ThreadWindowTarget(hostID: hostID, provider: thread.provider, threadID: thread.id)
@@ -299,7 +309,9 @@ final class WindowGateway: ObservableObject {
         log.info("window.close.requested", ["windowId": reference.window.id, "hostId": reference.hostID, "dismiss": String(dismiss)])
         do {
             try persistence.set(reference, isOpen: false)
-            remember(reference)
+            if windows[reference.window.id]?.reference == nil {
+                windows[reference.window.id, default: WindowState()].reference = reference
+            }
             retire(reference, dismiss: dismiss)
             Task { await synchronize() }
         } catch { persistenceError = "Could not save the window layout: \(error.localizedDescription)" }
@@ -307,6 +319,14 @@ final class WindowGateway: ObservableObject {
     // Applies acknowledged remote intent as well as local closes; it never writes a layout.
     private func retire(_ reference: WindowReference, dismiss: Bool = true) {
         let id = reference.window.id
+        let viewerID = windows[id]?.threadViewerID
+        windows[id]?.threadViewerID = nil
+        if let viewerID, let target = threadTarget(for: id), target.provider == .codex {
+            Task {
+                do { try await client.closeThreadViewer(target, viewerID: viewerID) }
+                catch { log.error("thread.viewer-close.failed", error: error, ["windowId": id]) }
+            }
+        }
         windows[id]?.invalidateContent()
         windows[id]?.openRequested = false
         closeRevision += 1
@@ -527,6 +547,7 @@ final class WindowGateway: ObservableObject {
                 if windows[record.id]?.reference?.hostID != hostID || windows[record.id]?.reference?.window != record {
                     windows[record.id, default: WindowState()].reference = reference
                 }
+                prepareThreadViewer(record)
                 if record.kind == .terminal && windows[record.id]?.terminal == nil {
                     markTerminalUnavailable(id: record.id)
                 }

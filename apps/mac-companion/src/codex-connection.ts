@@ -38,6 +38,7 @@ export class CodexConnection {
     private readonly timeoutMs: number,
     private readonly onEvent: (message: RpcObject) => void = () => {},
     private readonly onClose: () => void = () => {},
+    appServerArguments: string[] = [],
   ) {
     this.child = spawn(
       environment.SHELL ?? os.userInfo().shell ?? "/bin/zsh",
@@ -47,6 +48,7 @@ export class CodexConnection {
         "slopzooka-codex",
         environment.SLOPZOOKA_CODEX_COMMAND ?? "codex",
         "app-server",
+        ...appServerArguments,
         "--listen",
         "stdio://",
       ],

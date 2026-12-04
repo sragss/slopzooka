@@ -68,6 +68,19 @@ running turn.
 Saved Codex threads open for reading. Choose **Enable writing** to continue
 one in SlopZooka. If another Codex app owns the writer, the thread stays
 readable. After releasing it there, use the circular arrow to retry.
+
+When the last SlopZooka viewer closes, SlopZooka releases its Codex writer
+after any running turn finishes. A viewer on the Mac or headset keeps the
+writer available across brief reconnects. If an app or connection drops
+before it can report a close, idle cleanup releases the writer after ten
+minutes without viewer activity or a running turn.
+
+**Known Codex Desktop limitation.** On macOS, Codex Desktop can keep a chat
+loaded and hold its writer after you switch to another chat. SlopZooka can still
+open its saved history. Writing can resume once Desktop releases that chat.
+Revisit this when Desktop offers a per-chat release or supported local
+App Server attachment. See [Codex issue #37403](https://github.com/openai/codex/issues/37403).
+
 The model picker lists the models and reasoning levels available to the paired Mac. The microphone uses on-device browser dictation when available and puts the result in the composer.
 
 Use the plus button or paste to add PNG, JPEG, GIF, or WebP images to a draft.

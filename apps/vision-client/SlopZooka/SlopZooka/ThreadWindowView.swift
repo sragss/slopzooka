@@ -9,9 +9,10 @@ struct ThreadWindowView: View {
 
     var body: some View {
         @Bindable var controls = controls
-        if let id, let target = windows.threadTarget(for: id),
+        if let id, let target = windows.threadTarget(for: id), let viewerID = windows.threadViewerID(for: id),
             let entry = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "thread") {
-            ThreadWebViewer(entry: entry, target: target, client: client, controls: controls)
+            ThreadWebViewer(entry: entry, target: target, viewerID: viewerID, client: client, controls: controls)
+                .id(viewerID)
                 .overlay {
                     if controls.status == .connecting {
                         ProgressView()
@@ -177,11 +178,12 @@ private struct ThreadDictationSheet: View {
 private struct ThreadWebViewer: UIViewRepresentable {
     let entry: URL
     let target: ThreadWindowTarget
+    let viewerID: UUID
     let client: CompanionClient
     let controls: ThreadWindowControls
 
     func makeCoordinator() -> Controller {
-        Controller(entry: entry, target: target, client: client, controls: controls)
+        Controller(entry: entry, target: target, viewerID: viewerID, client: client, controls: controls)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -211,6 +213,7 @@ private struct ThreadWebViewer: UIViewRepresentable {
     final class Controller: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply, WKURLSchemeHandler {
         private let entry: URL
         private let target: ThreadWindowTarget
+        private let viewerID: UUID
         private let client: CompanionClient
         private let controls: ThreadWindowControls
         private weak var view: WKWebView?
@@ -219,9 +222,10 @@ private struct ThreadWebViewer: UIViewRepresentable {
         private var snapshotRequest = 0
         private let approvalSound = WindowNotificationSound(log: AppLog("thread-approval-sound"))
 
-        init(entry: URL, target: ThreadWindowTarget, client: CompanionClient, controls: ThreadWindowControls) {
+        init(entry: URL, target: ThreadWindowTarget, viewerID: UUID, client: CompanionClient, controls: ThreadWindowControls) {
             self.entry = entry
             self.target = target
+            self.viewerID = viewerID
             self.client = client
             self.controls = controls
         }
@@ -277,14 +281,14 @@ private struct ThreadWebViewer: UIViewRepresentable {
                 guard revision.count <= 100 else { break }
                 snapshotRequest += 1
                 let request = snapshotRequest
-                let result = try await client.threadUpdate(target, after: revision)
+                let result = try await client.threadUpdate(target, after: revision, viewerID: viewerID)
                 if view != nil, request == snapshotRequest, let snapshot = result.snapshot {
                     observeApprovals(snapshot.approvals)
                 }
                 return String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
             case "attach":
                 do {
-                    try await client.enableThreadWriting(target)
+                    try await client.enableThreadWriting(target, viewerID: viewerID)
                     return #"{"ok":true}"#
                 } catch let error as CompanionError {
                     return #"{"ok":false,"status":\#(error.statusCode ?? 0)}"#
@@ -314,7 +318,7 @@ private struct ThreadWebViewer: UIViewRepresentable {
                         guard images.count <= 4 else { break }
                     }
                     try await client.sendThreadMessage(target, requestID: requestID, text: text,
-                        model: body["model"], effort: body["effort"], images: images)
+                        model: body["model"], effort: body["effort"], images: images, viewerID: viewerID)
                     return "{}"
                 }
             case "context":
