@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src blob:; frame-src 'self' slz-thread-preview:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Threads · SlopZooka</title>
+  <link rel="stylesheet" href="./ui.css">
+  <script defer src="./ui.js"></script>
+</head>
+<body>
+  <template id="dashboard-navigation">
+    <nav class="dashboard-rail" aria-label="SlopZooka">
+      <a href="/#sessions" aria-label="Dashboard">
+        <svg class="slopzooka-mark" viewBox="0 0 40 28" aria-hidden="true">
+          <path fill="currentColor" d="M3.5 14H36v2.8H3.5zM1.5 12.9H3L5 14v2.8l-2 1.1H1.5zM18.7 13.4h1.7v4h-1.7zM7.5 16.8h1.6v1.7H7.5zM21.2 14H24l2-7-2.8-.7z" transform="translate(0 28) scale(1 -1)"/>
+          <path d="M19.8 14l-.6 3.4q-.2 2.1 4.5 1.5M28 14l-.8 6.8h2.1l4.4-4H35V14m.5-3.6H39v4.4h-3.5z" fill="none" stroke="currentColor" stroke-width="1.3"/>
+        </svg>
+        <span aria-hidden="true">Dashboard</span>
+      </a>
+      <a href="/thread/" aria-current="page" aria-label="Threads">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-6l-5 3v-3.2a3 3 0 0 1-2-2.8v-6a3 3 0 0 1 3-3Z"/><path d="M8 10.5h8"/></svg>
+        <span aria-hidden="true">Threads</span>
+      </a>
+      <a href="/#workspaces" aria-label="Worktrees">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8v8m0-2h7a3 3 0 0 0 3-3V8"/><circle cx="7" cy="6" r="2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="6" r="2"/></svg>
+        <span aria-hidden="true">Worktrees</span>
+      </a>
+      <a href="/#frontends" aria-label="Frontends">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M3.5 9.5h17m-12 6 2-2 2 2m-2-2v3.5m4 0h2"/></svg>
+        <span aria-hidden="true">Frontends</span>
+      </a>
+    </nav>
+  </template>
+  <aside id="catalog" hidden aria-label="Thread catalog">
+    <a class="back" href="/">SlopZooka</a>
+    <div class="catalog-heading flex items-center justify-between gap-2">
+      <h1>Threads</h1>
+      <button id="refresh" type="button" class="icon-button" aria-label="Refresh threads" title="Refresh threads">↻</button>
+    </div>
+    <label class="sr-only" for="search">Search threads</label>
+    <input id="search" type="search" placeholder="Search threads">
+    <form id="new-thread" hidden>
+      <label class="sr-only" for="workspace">Project for new Codex thread</label>
+      <select id="workspace"></select>
+      <button type="submit"><span aria-hidden="true">＋</span>New Codex thread</button>
+    </form>
+    <p id="catalog-status" class="notice" role="status"></p>
+    <nav id="thread-list" aria-label="Threads"></nav>
+  </aside>
+  <main id="conversation" aria-label="Conversation">
+    <header>
+      <div class="flex min-w-0 items-center gap-2">
+        <button id="toggle-catalog" type="button" class="icon-button" aria-controls="catalog" aria-expanded="true" aria-label="Hide thread list" title="Hide thread list" hidden><span aria-hidden="true"></span></button>
+        <div class="min-w-0">
+          <h2 id="title">Threads</h2>
+          <div id="provider" class="provider"></div>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="connection" class="state" role="status"></span>
+        <button id="toggle-details" type="button" class="icon-button" aria-controls="thread-details" aria-expanded="false" aria-label="Thread details" title="Thread details" hidden>
+          <span aria-hidden="true">☷</span>
+        </button>
+        <button id="resume" class="quiet" type="button" hidden>Resume in Terminal</button>
+        <button id="branch-chat" class="quiet" type="button" hidden>Branch Chat</button>
+      </div>
+    </header>
+    <div id="history" tabindex="0" aria-label="Thread messages">
+      <div id="thread-loading" role="status" hidden><span class="sr-only">Opening thread</span></div>
+      <button type="button" id="load-older" class="quiet" hidden>Load older messages</button>
+      <div id="turns"></div>
+      <button type="button" id="jump" hidden>Jump to latest ↓</button>
+    </div>
+    <aside id="thread-details" aria-label="Thread details" hidden>
+      <div class="details-heading"><h2>Details</h2><span id="details-status" role="status"></span></div>
+      <div id="details-body"></div>
+    </aside>
+    <footer>
+      <p id="message" class="notice" role="status"></p>
+      <div id="approvals"></div>
+      <div id="questions"></div>
+      <form id="composer" hidden>
+        <div id="composer-fields">
+          <div id="draft-images" class="draft-image-strip" aria-label="Images in draft" hidden></div>
+          <label class="sr-only" for="input">Message</label>
+          <textarea id="input" rows="1" maxlength="16000" placeholder="Message Codex"></textarea>
+          <div class="composer-tools">
+            <input type="file" id="image-picker" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+            <button type="button" id="add-image" class="composer-button" aria-label="Attach images" title="Attach images">+</button>
+            <span id="project"></span>
+            <button type="button" id="model-picker" class="composer-button" popovertarget="model-options" aria-label="Model and reasoning">
+              <span class="model-icon" aria-hidden="true">✦</span><span id="model-title">Model</span><span id="effort-title"></span>
+            </button>
+            <button type="button" id="dictate" class="composer-button composer-mic" aria-label="Dictate message" title="Dictate message">
+              <svg class="mic-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                <rect x="8.75" y="3.25" width="6.5" height="10.5" rx="3.25" />
+                <path d="M5.75 12.75a6.5 6.5 0 0 0 12.5 0M12 17.5v2.75" />
+              </svg>
+            </button>
+            <button type="submit" id="send" aria-label="Send message" title="Send message"><span aria-hidden="true">↑</span></button>
+          </div>
+        </div>
+        <div id="composer-lock" class="composer-lock" hidden>
+          <div class="lock-content">
+            <span class="lock-icon" aria-hidden="true"></span>
+            <p id="lock-message" role="status">Saved chat</p>
+            <button type="button" id="enable-writing" class="composer-button" hidden>Enable Writing</button>
+            <button type="button" id="branch-saved-chat" class="composer-button branch-action" hidden>Branch Chat</button>
+          </div>
+        </div>
+        <div id="model-options" popover aria-label="Model and reasoning">
+          <label for="model-select">Model</label>
+          <select id="model-select"></select>
+          <div id="effort-options" hidden>
+            <label for="effort-select">Reasoning <output id="effort-value" for="effort-select"></output></label>
+            <input id="effort-select" type="range" min="0" step="1">
+            <div id="effort-ticks" aria-hidden="true"></div>
+          </div>
+          <p id="model-notice" class="notice" role="status"></p>
+        </div>
+      </form>
+    </footer>
+  </main>
+</body>
+</html>

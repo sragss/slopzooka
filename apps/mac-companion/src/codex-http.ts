@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { realpath } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import type { headsetCodexLaunch } from "./preview-launch.js";
 import type { Express } from "express";
 import { validId } from "../../../packages/protocol/src/index.js";
@@ -27,29 +27,61 @@ export function installCodexThreadRoutes(
       if (!validId(req.body?.sessionId))
         throw new ServiceError("Valid sessionId required", 400);
       const thread = await codex.read(req.params.threadId!);
-      const cwd = await realpath(thread.cwd);
-      const workspace = await workspaces.workspaceForDirectory(cwd);
-      // Local folders need an identity, not a fabricated Git repository/index entry.
-      const workspaceId =
-        workspace?.workspaceId ??
-        `codex-${createHash("sha256").update(cwd).digest("hex").slice(0, 24)}`;
-      const session = await sessions.create({
-        id: req.body.sessionId,
-        workspaceId,
-        cwd,
-        profile: "codex",
-        previewMcp: await bindPreview(req, req.body.sessionId),
-        codexResume: { threadId: thread.id, title: thread.title },
-        environment: Object.fromEntries(
-          Object.entries(process.env).filter(
-            (entry): entry is [string, string] => entry[1] !== undefined,
-          ),
-        ),
-      });
-      const [described] = await workspaces.describeSessions([session]);
+      const described = await resumeThreadTerminal(
+        thread,
+        "codex",
+        req.body.sessionId,
+        sessions,
+        workspaces,
+        () => bindPreview(req, req.body.sessionId),
+      );
       res.status(201).json({ session: described });
     } catch (error) {
       next(error);
     }
   });
+}
+
+export async function resumeThreadTerminal(
+  thread: { id: string; cwd: string; title: string },
+  provider: "codex" | "claude",
+  sessionId: string,
+  sessions: SessionServiceClient,
+  workspaces: WorkspaceService,
+  bindPreview?: () => ReturnType<ReturnType<typeof headsetCodexLaunch>>,
+) {
+  const folderMissing = () =>
+    new ServiceError("This thread’s folder is missing on the Mac.", 409);
+  const cwd = await realpath(thread.cwd).catch(() => {
+    throw folderMissing();
+  });
+  if (
+    !(await stat(cwd).then(
+      (info) => info.isDirectory(),
+      () => false,
+    ))
+  )
+    throw folderMissing();
+  const workspace = await workspaces.workspaceForDirectory(cwd);
+  const workspaceId =
+    workspace?.workspaceId ??
+    `${provider}-${createHash("sha256").update(cwd).digest("hex").slice(0, 24)}`;
+  const resume = { threadId: thread.id, title: thread.title };
+  const session = await sessions.create({
+    id: sessionId,
+    workspaceId,
+    cwd,
+    profile: provider,
+    previewMcp: await bindPreview?.(),
+    ...(provider === "codex"
+      ? { codexResume: resume }
+      : { claudeResume: resume }),
+    environment: Object.fromEntries(
+      Object.entries(process.env).filter(
+        (entry): entry is [string, string] => entry[1] !== undefined,
+      ),
+    ),
+  });
+  const [described] = await workspaces.describeSessions([session]);
+  return described!;
 }

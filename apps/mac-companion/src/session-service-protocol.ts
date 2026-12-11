@@ -1,3 +1,7 @@
+import {
+  validThreadId,
+  type ThreadSummary,
+} from "../../../packages/protocol/src/threads.js";
 import type {
   SessionSummary,
   TuiProfile,
@@ -11,6 +15,7 @@ export type ServiceInfo = {
   runtimeId: string;
   pid: number;
   sessions: SessionSummary[];
+  codexWriters?: ThreadSummary[];
   capabilities?: string[];
   /** The retained process owns its writer, even after companion configuration changes. */
   logFilePath?: string;
@@ -22,8 +27,11 @@ export type SessionLaunch = {
   id: string;
   environment: Record<string, string>;
   previewMcp?: { command: string; args: string[] };
-  codexResume?: { threadId: string; title: string };
+  codexResume?: ThreadResume;
+  claudeResume?: ThreadResume;
 };
+
+export type ThreadResume = { threadId: string; title: string };
 
 export function codexPreviewOverrides(
   mcp: NonNullable<SessionLaunch["previewMcp"]>,
@@ -38,6 +46,16 @@ export function codexPreviewOverrides(
 
 export const PREVIEW_ROUTE_CAPABILITY = "codex-preview-route-v1";
 export const CODEX_RESUME_CAPABILITY = "codex-resume-v1";
-export const validCodexThreadId = (value: unknown): value is string =>
-  typeof value === "string" &&
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+export const CLAUDE_RESUME_CAPABILITY = "claude-resume-v1";
+export const validCodexThreadId = validThreadId;
+export function validThreadResume(value: unknown): value is ThreadResume {
+  const resume = value as Partial<ThreadResume> | undefined;
+  return (
+    !!resume &&
+    validThreadId(resume.threadId) &&
+    typeof resume.title === "string" &&
+    resume.title.length > 0 &&
+    resume.title.length <= 160 &&
+    !/\p{Cc}/u.test(resume.title)
+  );
+}

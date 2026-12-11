@@ -14,6 +14,13 @@ struct BrowserNavigationChecks {
 
 private final class FixtureSchemeHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+        switch urlSchemeTask.request.url?.path {
+        case "/slow": return
+        case "/broken":
+            urlSchemeTask.didFailWithError(URLError(.cannotConnectToHost))
+            return
+        default: break
+        }
         let response = URLResponse(url: urlSchemeTask.request.url!, mimeType: "text/html",
             expectedContentLength: -1, textEncodingName: "utf-8")
         urlSchemeTask.didReceive(response)
@@ -25,6 +32,25 @@ private final class FixtureSchemeHandler: NSObject, WKURLSchemeHandler {
 }
 
 @MainActor
+private final class LoadObserver: NSObject, WKNavigationDelegate {
+    let navigation: BrowserNavigation
+
+    init(_ navigation: BrowserNavigation) { self.navigation = navigation }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation load: WKNavigation!) {
+        navigation.started(load, in: webView)
+    }
+
+    func webView(_ webView: WKWebView, didFinish load: WKNavigation!) {
+        navigation.finished(load, in: webView)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation load: WKNavigation!, withError error: Error) {
+        navigation.finished(load, in: webView, error: error)
+    }
+}
+
+@MainActor
 private final class NavigationProbe: NSObject, NSApplicationDelegate {
     private var window: WebKitTestWindow!
 
@@ -32,10 +58,12 @@ private final class NavigationProbe: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             do {
                 let navigation = BrowserNavigation()
+                let observer = LoadObserver(navigation)
                 let configuration = WKWebViewConfiguration()
                 configuration.websiteDataStore = .nonPersistent()
                 configuration.setURLSchemeHandler(FixtureSchemeHandler(), forURLScheme: "fixture")
                 let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 400), configuration: configuration)
+                webView.navigationDelegate = observer
                 window = WebKitTestWindow(contentRect: webView.frame, styleMask: [.titled], backing: .buffered, defer: false)
                 window.contentView = webView
                 window.show()
@@ -73,12 +101,27 @@ private final class NavigationProbe: NSObject, NSApplicationDelegate {
                 precondition(webView.backForwardList.backList.count == historyCount)
                 precondition(navigation.canGoBack && !navigation.canGoForward)
 
+                // Replacing a provisional load must not leave a cancellation error on a healthy page.
+                let superseded = webView.load(URLRequest(url: URL(string: "fixture://preview/slow")!))
+                try await until { navigation.loadState == .loading }
+                webView.load(URLRequest(url: URL(string: "fixture://preview/recovered")!))
+                try await until { webView.url?.path == "/recovered" && navigation.loadState == .idle }
+                precondition(!navigation.finished(superseded, in: webView, error: URLError(.cannotConnectToHost)))
+                precondition(navigation.loadState == .idle)
+                webView.load(URLRequest(url: URL(string: "fixture://preview/broken")!))
+                try await until {
+                    if case .failed = navigation.loadState { return true }
+                    return false
+                }
+
                 // Old observations and dismantle callbacks must not affect a replacement.
                 let replacement = WKWebView(frame: webView.frame, configuration: configuration)
+                replacement.navigationDelegate = observer
                 navigation.detach(from: webView)
                 navigation.attach(to: replacement)
                 navigation.detach(from: webView)
                 try await until { !navigation.canGoBack && !navigation.canGoForward }
+                try await until { navigation.loadState == .idle }
                 replacement.load(URLRequest(url: URL(string: "fixture://preview/replacement")!))
                 window.contentView = replacement
                 try await until { !replacement.isLoading && replacement.url != nil }

@@ -4,7 +4,7 @@
 
 ## Connect to your Mac
 
-Open `apps/vision-client/SlopZooka/SlopZooka.xcodeproj` in Xcode and run the headset app. On first launch, choose a nearby Mac in **Connect to a Mac**, or enter its address manually. The launcher uses the Mac’s computer name. If nearby Macs share a name, the picker also shows their connection addresses. The app tries discovered addresses for the selected Mac in order. If pairing is needed, the four-digit code appears on the Mac and the headset submits it automatically. The Mac menu also shows the code. The app stores pairing credentials in Keychain and uses the saved connection method on later launches.
+Open `apps/vision-client/SlopZooka/SlopZooka.xcodeproj` in Xcode and run the headset app. On first launch, choose a nearby Mac in **Connect to a Mac**, or enter its address manually. The launcher uses the Mac’s computer name. If nearby Macs share a name, the picker also shows their connection addresses. The app tries discovered addresses for the selected Mac in order. If pairing is needed, the launcher opens the number pad. Enter the four-digit code shown on the Mac and the headset submits it automatically. The Mac menu also shows the code. The app stores pairing credentials in Keychain and uses the saved connection method on later launches.
 
 The display dismisses after 45 seconds, successful pairing, or an authenticated reconnection by the device that requested it. Late display requests from a recently connected device do not reopen the prompt; other devices can still pair. Repeated display requests are limited to once per minute. Manual host/IP entry remains available behind Enter address manually. A verified IP is never rewritten into an untested hostname.
 
@@ -22,11 +22,84 @@ Changing methods reconnects the existing windows while Mac terminals keep runnin
 
 ## Launcher
 
+Drag a bottom corner to resize the launcher. The list uses the extra space as you make the window wider or taller.
+
 The app uses a graphite and silver palette. Listening indicators and app icons use soft silver; native controls and the Mac companion dashboard use graphite shades to keep button labels readable. The microphone uses native visionOS glass with a neutral icon when idle and a silver waveform while listening. Motion and status text distinguish listening from idle.
 
 The sidebar separates **Repos**, **Worktrees**, and **Threads** from **Frontends**, and remembers your last selection. Worktrees are grouped by repository. The tool picker selects what opens when you use a repo or worktree row. Use **Worktrees → Reopen Terminal** to return to an existing terminal session. The **Settings** sidebar item contains app preferences.
 
-Repo and worktree rows show a repository icon when their GitHub owner avatar is unavailable.
+In **Open with**, choose **Codex** to start a new chat in a native Threads
+window, or **Codex CLI** to run Codex in a terminal. Both start in the chosen worktree.
+
+Repo, worktree, and Threads rows use the repository’s GitHub owner avatar when available.
+
+**Threads** is a launcher tab for local Codex and Claude Code conversations. Tap
+a thread to read it. **Pinned** and **Recent** show five threads each. Choose
+**Show more** to reveal the next five in that section. Search covers all threads
+in the launcher catalog. Choose **New Codex thread** and a SlopZooka project to send
+messages and watch progress live. The composer shows **Stop turn** while Codex
+is running. Open that same thread in the Mac dashboard to
+watch alongside the headset. Activity can be expanded and running turns survive
+closing or reconnecting a viewer. Threads use your selected Local Network or
+Direct connection.
+
+Open a saved Codex thread to browse its transcript. Use **Enable Writing** to
+continue the original when its writer is available. If Codex Desktop or a
+terminal holds it, use **Branch Chat** above the composer to continue the saved
+history in a new live thread. Desktop can hold a writer even when another chat
+is selected.
+
+In a writable Codex window, hold the large microphone beside the composer to dictate a prompt.
+Release to send after two seconds. Hold again to add words or tap **×** to
+cancel. The same click and window outline used in terminals confirm the send.
+If Codex is working when the countdown finishes, dictation steers that turn.
+If the chat is idle, it starts a turn with the thread’s current model. Any
+typed draft stays in the composer. Use **Stop** to cancel a running turn.
+
+When you close the final SlopZooka view of a thread, its writer is released
+after any running turn finishes. If the Mac dashboard still has that thread
+open, it keeps writing enabled. See [Codex Desktop's lock behavior](mac-companion.md#threads)
+when taking over a chat from Desktop.
+
+The model picker lists the models and reasoning levels available to the paired Mac.
+
+When more history is available, **Load older messages** appears at the top of
+the Codex thread.
+Structured questions appear above the composer. Select an answer
+or dictate a custom response when the question allows one.
+If the connection drops during submission, you can retry the same answer from
+the card. SlopZooka recognizes the retry if the Mac already accepted it.
+
+Use the plus button or paste to add PNG, JPEG, GIF, or WebP images to a draft.
+Hover over or focus a thumbnail to remove it. Sent images open from the
+message transcript.
+
+Use the row menu's **Resume in Terminal** to continue a Claude Code conversation
+with its installed CLI in the original folder. This also works for saved Codex
+threads that are available to the terminal. Missing folders still allow reading
+saved history. The **Open with** picker under Repos and Worktrees continues to choose the
+CLI for repository and workspace launches.
+
+Each thread opens in its own window. The native **Details** button in the
+upper-right window ornament shows the repository, outputs, sources, and current
+activity. The ornament also shows the thread’s connection status. Tap the grid
+button to **Open Launcher** in a separate window and choose another thread.
+
+When a chat is waiting on you, it shows the same orange border as a terminal
+alert and **Needs approval** in the ornament. The indicator clears once all
+requests are resolved. New requests play the terminal's spatial chime from
+the chat window. Turn off **Spatial approval chime** under **Settings → Threads**
+to mute it. Existing requests appear silently when you open or restore a window.
+
+Thread messages can show diagrams, math, highlighted code, and local media. Tap
+**Run preview** to start an interactive example. Active tool labels shimmer
+while their tools run. Tap a running summary to inspect its individual tool
+calls. Viewed image thumbnails open at full size. Tool
+activity and Sources can show connector logos, custom MCP tool icons, and
+public-site favicons.
+Local file links open a sheet
+in the thread window. The Mac resolves generated files and serves them over the
+accepted paired route.
 
 Choose **Repos → New Repo** to create a Git repo on this Mac. It starts on `main` with its first worktree. Open the repo again to create a separate branch and worktree, or use **Worktrees** to return to the first one. Enable **Create on GitHub** only when you want the launcher to create a remote repo immediately. Repo browsing, GitHub owner lookup, and repo avatars use the Mac companion in either connection mode. Your Mac needs GitHub access for those features. Local repos, worktrees, and saved threads remain available if GitHub is unreachable.
 
@@ -40,7 +113,20 @@ Expand **… → Previews** to see the worktree’s apps and discovery notices. 
 
 Frontend rows in the launcher and terminal dropdown use the same bordered, rectangular surfaces as repo rows, with compact titles, single-line details, and circular icons. The launcher list sits directly on the page without an extra glass panel. Choose **Add URL** to enter an address in a focused sheet. URL edits update all frontend lists for that Mac together. Windows connected to another Mac keep that Mac's listing; a slow terminal connection does not hold up frontend discovery.
 
-In preview windows, VoiceOver identifies the reload and close controls as **Reload preview** and **Close preview**. Status messages carry the meaning of their adjacent decorative icons.
+In local browser previews, **Back**, **Forward**, **Reload preview**, and **Close preview** sit to the right of the title, above the page. Look anywhere on an enabled button to highlight its full surface, then pinch to activate it. VoiceOver reads each control by name. Status messages carry the meaning of their adjacent decorative icons.
+
+### Project Shortcut widget
+
+Open SlopZooka and connect to your Mac at least once to load its projects.
+Then open the system **Widgets** app, choose **SlopZooka → Project Shortcut**,
+and tap **Add Widget**. Pinch and drag the window bar onto a desk or wall.
+Open the widget's **More Options**, choose a **Project**, then tap **Done**.
+The picker lists projects from the last connected Mac. On visionOS 27 you
+can choose the compact rectangular style or the small square.
+
+Tap the widget to open that repository and its workspaces in the launcher.
+**All Projects** returns to the regular list. You can place a different
+shortcut in each room. An unconfigured shortcut opens Repos.
 
 ## Keyboard and zoom
 
@@ -112,6 +198,17 @@ Listening never restores on launch. Losing the connection or backgrounding the d
 
 ## Terminal lifecycle
 
+Open **Running** in the launcher to return to a terminal or Codex thread on
+the selected Mac. The list includes terminals with closed windows and Codex
+threads that still hold a native writer, even between turns. Tap a row to
+reopen its existing window or session. For a writer held in Codex CLI, use
+its terminal row. To read retained output from an exited process, use
+**Exited Terminals** in **Worktrees**.
+
+Use **… → End Session** in **Running** to stop a terminal and its attached
+dev servers, or to interrupt a Codex turn and end its live session. A Codex
+chat remains available in **Threads** after its live session ends.
+
 The terminal’s **…** popover uses separate rounded action rows and circular zoom
 buttons, with space between their gaze targets. **Report a Bug** opens a native
 voice sheet after the popover closes, including while the terminal is disconnected.
@@ -126,6 +223,11 @@ voice sheet after the popover closes, including while the terminal is disconnect
 - One viewer controls keyboard input and terminal size. Additional viewers are read-only; control transfers when the controlling viewer detaches. Native dictation is an authenticated host command and is ordered with keyboard input.
 
 ## Window recovery
+
+Windows stay tied to the companion that opened them. If you switch companions,
+use **Connect to Companion** in a restored window to return to its paired
+address. If the address is unavailable, select the original companion in the
+launcher.
 
 The companion saves the intended set of terminal and preview windows in `SLOPZOOKA_HOME/window-layouts.json`, separately for each headset installation's client ID. Update both apps to use this feature. The headset keeps a small outbox of unacknowledged open/close changes, so a disconnected close or interrupted save can be retried after reconnecting. A native rebuild over the existing installation retains that client ID; deleting the app's data creates a different client.
 

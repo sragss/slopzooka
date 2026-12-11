@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { stopProcessTree } from "./process-tree.js";
+import { fileOpenInProcessTree, stopProcessTree } from "./process-tree.js";
 import pty, { type IPty } from "node-pty";
 import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
@@ -15,7 +15,7 @@ import { ServiceError } from "./errors.js";
 import { normalizedName } from "./names.js";
 import type { Logger } from "./logger.js";
 import { observeTerminalNotifications } from "./terminal-notifications.js";
-import { CODEX_EXEC } from "./codex-threads.js";
+import { AGENT_EXEC } from "./codex-connection.js";
 import {
   codexPreviewOverrides,
   validCodexThreadId,
@@ -43,7 +43,7 @@ type Attachment = {
 type Session = {
   summary: SessionSummary;
   launchIds: Set<string>;
-  codexScope?: string;
+  resumeScope?: string;
   pty: IPty;
   screen: InstanceType<typeof headless.Terminal>;
   serialize: InstanceType<typeof serialize.SerializeAddon>;
@@ -83,6 +83,29 @@ export class SessionManager {
   private readonly terminations = new Set<Promise<void>>();
   private stopping = false;
   constructor(private readonly logger?: Logger) {}
+  hasCodexTerminal(threadId: string): boolean {
+    return [...this.sessions.values()].some(
+      ({ summary }) =>
+        summary.status === "running" && summary.codexThreadId === threadId,
+    );
+  }
+
+  async hasTerminalWriter(threadId: string): Promise<boolean> {
+    if (!validCodexThreadId(threadId)) return false;
+    const roots = new Set(
+      [...this.sessions.values()]
+        .filter(({ summary }) => summary.status === "running")
+        .map(({ pty }) => pty.pid),
+    );
+    return fileOpenInProcessTree(
+      path.resolve(
+        process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex"),
+        "thread-writer-locks",
+        `${threadId.toLowerCase()}.lock`,
+      ),
+      roots,
+    );
+  }
   summaries(): SessionSummary[] {
     return [...this.sessions.values()].map((s) => ({
       ...s.summary,
@@ -108,25 +131,37 @@ export class SessionManager {
     profile: TuiProfile | null,
     id: string = crypto.randomUUID(),
     environment: NodeJS.ProcessEnv = process.env,
-    codexResume?: SessionLaunch["codexResume"],
+    resume?: SessionLaunch["codexResume"],
     previewMcp?: SessionLaunch["previewMcp"],
   ): SessionSummary {
     if (this.stopping)
       throw new ServiceError("Companion is shutting down", 503);
     if (
-      codexResume &&
-      (profile !== "codex" || !validCodexThreadId(codexResume.threadId))
+      resume &&
+      ((profile !== "codex" && profile !== "claude") ||
+        !validCodexThreadId(resume.threadId))
     )
-      throw new ServiceError("Invalid Codex resume launch", 400);
-    const codexScope = codexResume
-      ? JSON.stringify([
-          path.resolve(
-            environment.CODEX_HOME ??
-              path.join(environment.HOME ?? os.homedir(), ".codex"),
-          ),
-          environment.SLOPZOOKA_CODEX_COMMAND ?? "codex",
-        ])
-      : undefined;
+      throw new ServiceError("Invalid thread resume launch", 400);
+    const commands = {
+      codex: environment.SLOPZOOKA_CODEX_COMMAND ?? "codex",
+      claude: environment.SLOPZOOKA_CLAUDE_COMMAND ?? "claude",
+      opencode: environment.SLOPZOOKA_OPENCODE_COMMAND ?? "opencode",
+    };
+    const resumeScope =
+      resume && (profile === "codex" || profile === "claude")
+        ? JSON.stringify([
+            profile,
+            path.resolve(
+              (profile === "codex"
+                ? environment.CODEX_HOME
+                : environment.CLAUDE_CONFIG_DIR) ??
+                path.join(environment.HOME ?? os.homedir(), `.${profile}`),
+            ),
+            commands[profile],
+          ])
+        : undefined;
+    const threadId = (summary: SessionSummary) =>
+      summary.codexThreadId ?? summary.claudeThreadId;
     const existing = [...this.sessions.values()].find((session) =>
       session.launchIds.has(id),
     );
@@ -135,8 +170,8 @@ export class SessionManager {
         existing.summary.workspaceId !== workspaceId ||
         existing.summary.profile !== profile ||
         existing.summary.cwd !== cwd ||
-        existing.summary.codexThreadId !== codexResume?.threadId ||
-        existing.codexScope !== codexScope
+        threadId(existing.summary) !== resume?.threadId ||
+        existing.resumeScope !== resumeScope
       )
         throw new ServiceError(
           "Session ID already used for a different launch",
@@ -149,11 +184,11 @@ export class SessionManager {
       return existing.summary;
     }
     const resumed =
-      codexResume &&
+      resume &&
       [...this.sessions.values()].find(
         (session) =>
-          session.summary.codexThreadId === codexResume.threadId &&
-          session.codexScope === codexScope &&
+          threadId(session.summary) === resume.threadId &&
+          session.resumeScope === resumeScope &&
           session.summary.status === "running" &&
           !session.ending,
       );
@@ -166,7 +201,7 @@ export class SessionManager {
       resumed.launchIds.add(id);
       this.logger?.info("session.resume.reused", {
         sessionId: resumed.summary.id,
-        threadId: codexResume!.threadId,
+        threadId: resume!.threadId,
       });
       return { ...resumed.summary };
     }
@@ -179,10 +214,12 @@ export class SessionManager {
       id,
       workspaceId,
       profile,
-      title: codexResume?.title ?? profile ?? "Terminal",
-      ...(codexResume
+      title: resume?.title ?? profile ?? "Terminal",
+      ...(resume
         ? {
-            codexThreadId: codexResume.threadId,
+            ...(profile === "claude"
+              ? { claudeThreadId: resume.threadId }
+              : { codexThreadId: resume.threadId }),
             projectName: path.basename(cwd),
           }
         : {}),
@@ -191,11 +228,6 @@ export class SessionManager {
       rows: 36,
       status: "running",
       exitCode: null,
-    };
-    const commands = {
-      codex: environment.SLOPZOOKA_CODEX_COMMAND ?? "codex",
-      claude: environment.SLOPZOOKA_CLAUDE_COMMAND ?? "claude",
-      opencode: environment.SLOPZOOKA_OPENCODE_COMMAND ?? "opencode",
     };
     const shell = environment.SHELL ?? "/bin/zsh";
     const terminalEnvironment: NodeJS.ProcessEnv = {
@@ -211,17 +243,21 @@ export class SessionManager {
     // Interactive login configuration matches a normal terminal (including .zshrc PATH/tool managers).
     // That shell owns job control, so it reclaims the foreground PTY when the agent subshell exits.
     // Pass commands as arguments so overrides cannot escape the lifecycle wrapper.
-    const codexArgs = previewMcp ? codexPreviewOverrides(previewMcp) : [];
-    if (codexResume) codexArgs.push("resume", codexResume.threadId);
+    const agentArgs = previewMcp ? codexPreviewOverrides(previewMcp) : [];
+    if (resume)
+      agentArgs.push(
+        profile === "claude" ? "--resume" : "resume",
+        resume.threadId,
+      );
     const term = pty.spawn(
       shell,
-      codexArgs.length
+      agentArgs.length
         ? [
             "-lic",
-            codexResume ? CODEX_EXEC : `(${CODEX_EXEC}); exec "$0" -l`,
+            resume ? AGENT_EXEC : `(${AGENT_EXEC}); exec "$0" -l`,
             shell,
-            commands.codex,
-            ...codexArgs,
+            commands[profile === "claude" ? "claude" : "codex"],
+            ...agentArgs,
           ]
         : profile
           ? ["-lic", '(eval "$1"); exec "$0" -l', shell, commands[profile]]
@@ -245,7 +281,7 @@ export class SessionManager {
     const s: Session = {
       summary,
       launchIds: new Set([id]),
-      codexScope,
+      resumeScope,
       pty: term,
       screen,
       serialize: serializer,

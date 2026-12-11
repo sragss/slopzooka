@@ -1,11 +1,14 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import os from "node:os";
+import { execFile } from "node:child_process";
 import path from "node:path";
 import { stat } from "node:fs/promises";
+import { promisify } from "node:util";
 import { ServiceError } from "./errors.js";
 import type { Logger } from "./logger.js";
-import { PRODUCT_VERSION } from "./product.js";
 import { validCodexThreadId } from "./session-service-protocol.js";
+
+import { CodexConnection, type RpcObject } from "./codex-connection.js";
+
+const execFileAsync = promisify(execFile);
 
 export type CodexThread = {
   id: string;
@@ -16,14 +19,32 @@ export type CodexThread = {
   repository?: string;
 };
 
-// Resolve through the same interactive login shell as the terminal launcher.
-// Only the configured command is shell code; every RPC/CLI argument stays quoted.
-export const CODEX_EXEC = String.raw`slz_codex_command=$1; shift; eval "exec $slz_codex_command \"\$@\""`;
+export function codexRepository(origin: unknown): string | undefined {
+  return typeof origin === "string"
+    ? /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([a-z\d-]+\/[a-z\d_.-]+?)\/?$/i
+        .exec(origin)?.[1]
+        ?.replace(/\.git$/i, "")
+    : undefined;
+}
 
-/** Read-only catalog and bounded excerpts. Codex owns history, indexing and migrations. */
+export async function checkoutRepository(
+  directory: string,
+): Promise<string | undefined> {
+  const result = await execFileAsync(
+    "git",
+    ["-C", directory, "config", "--local", "--get", "remote.origin.url"],
+    {
+      timeout: 1500,
+      maxBuffer: 4096,
+    },
+  ).catch(() => undefined);
+  return codexRepository(result?.stdout.trim());
+}
+
+/** Metadata only. Codex owns its history format, indexing, and migrations. */
 export class CodexThreads {
   private listing?: Promise<CodexThread[]>;
-  private readonly children = new Map<ChildProcess, () => void>();
+  private readonly children = new Set<CodexConnection>();
   private stopped = false;
 
   constructor(
@@ -129,7 +150,7 @@ export class CodexThreads {
 
   stop(): void {
     this.stopped = true;
-    for (const cancel of this.children.values()) cancel();
+    for (const connection of this.children) connection.stop();
   }
 
   private unavailable(): ServiceError {
@@ -163,12 +184,7 @@ export class CodexThreads {
       (text) => typeof text === "string" && text.trim(),
     ) as string | undefined;
     const origin = thread.gitInfo?.originUrl;
-    const repository =
-      typeof origin === "string"
-        ? /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([a-z\d-]+\/[a-z\d_.-]+?)\/?$/i
-            .exec(origin)?.[1]
-            ?.replace(/\.git$/i, "")
-        : undefined;
+    const repository = codexRepository(origin);
     return {
       id: thread.id,
       title:
@@ -190,112 +206,28 @@ export class CodexThreads {
     };
   }
 
-  private request(
-    method: string,
-    params: Record<string, unknown>,
-  ): Promise<Record<string, unknown>> {
-    if (this.stopped) return Promise.reject(this.unavailable());
-    if (this.children.size >= 4)
-      return Promise.reject(
-        new ServiceError("Codex is busy. Try again shortly.", 503),
+  async withReader<T>(
+    operation: (connection: CodexConnection) => Promise<T>,
+  ): Promise<T> {
+    if (this.stopped || this.children.size >= 4) throw this.unavailable();
+    const connection = new CodexConnection(this.environment, this.timeoutMs);
+    this.children.add(connection);
+    try {
+      return await operation(connection);
+    } finally {
+      connection.stop();
+      this.children.delete(connection);
+    }
+  }
+
+  private async request(method: string, params: RpcObject): Promise<RpcObject> {
+    try {
+      return await this.withReader((connection) =>
+        connection.request(method, params),
       );
-    return new Promise((resolve, reject) => {
-      const child = spawn(
-        this.environment.SHELL ?? os.userInfo().shell ?? "/bin/zsh",
-        [
-          "-lic",
-          CODEX_EXEC,
-          "slopzooka-codex",
-          this.environment.SLOPZOOKA_CODEX_COMMAND ?? "codex",
-          "app-server",
-          "--listen",
-          "stdio://",
-        ],
-        {
-          cwd: os.homedir(),
-          env: this.environment,
-          stdio: ["pipe", "pipe", "ignore"],
-        },
-      );
-      let buffer = "",
-        bytes = 0,
-        settled = false;
-      const finish = (
-        error?: ServiceError,
-        result?: Record<string, unknown>,
-      ) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        this.children.delete(child);
-        child.stdin.end();
-        // Closing stdin retires the reader normally; bound cleanup if Codex stalls.
-        child.kill("SIGTERM");
-        const kill = setTimeout(() => child.kill("SIGKILL"), 1000);
-        kill.unref();
-        child.once("exit", () => clearTimeout(kill));
-        if (error) {
-          this.logger.warn("catalog.failed", {
-            method,
-            status: error.statusCode,
-          });
-          reject(error);
-        } else resolve(result!);
-      };
-      const timer = setTimeout(
-        () => finish(this.unavailable()),
-        this.timeoutMs,
-      );
-      this.children.set(child, () => finish(this.unavailable()));
-      child.on("error", () => finish(this.unavailable()));
-      child.stdin.on("error", () => finish(this.unavailable()));
-      child.once("exit", () => finish(this.unavailable()));
-      child.stdout.setEncoding("utf8");
-      const send = (message: unknown) =>
-        child.stdin.write(JSON.stringify(message) + "\n");
-      child.stdout.on("data", (data: string) => {
-        bytes += Buffer.byteLength(data);
-        if (bytes > 4 * 1024 * 1024) return finish(this.unavailable());
-        buffer += data;
-        let newline: number;
-        while (!settled && (newline = buffer.indexOf("\n")) >= 0) {
-          const line = buffer.slice(0, newline);
-          buffer = buffer.slice(newline + 1);
-          let message: {
-            id?: number;
-            error?: unknown;
-            result?: Record<string, unknown>;
-          };
-          try {
-            message = JSON.parse(line) as typeof message;
-          } catch {
-            continue;
-          } // Shell startup chatter is not protocol traffic.
-          if (!message || (message.id !== 1 && message.id !== 2)) continue;
-          if (
-            message.error ||
-            !message.result ||
-            typeof message.result !== "object"
-          )
-            return finish(this.unavailable());
-          if (message.id === 1) {
-            send({ method: "initialized", params: {} });
-            send({ id: 2, method, params });
-          } else finish(undefined, message.result);
-        }
-      });
-      send({
-        id: 1,
-        method: "initialize",
-        params: {
-          capabilities: { experimentalApi: true },
-          clientInfo: {
-            name: "slopzooka",
-            title: "SlopZooka",
-            version: PRODUCT_VERSION,
-          },
-        },
-      });
-    });
+    } catch {
+      this.logger.warn("catalog.failed", { method });
+      throw this.unavailable();
+    }
   }
 }

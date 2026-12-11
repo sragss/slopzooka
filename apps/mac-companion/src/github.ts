@@ -89,22 +89,64 @@ type AvailableOwnersQueryResult = {
 
 export class GitHubClient {
   private tokenPromise: Promise<string> | null = null;
+  private readonly avatars = new Map<
+    string,
+    { expires: number; result: Promise<{ image: Buffer; contentType: string }> }
+  >();
 
-  async ownerAvatar(login: unknown): Promise<Buffer> {
+  async ownerAvatar(
+    login: unknown,
+  ): Promise<{ image: Buffer; contentType: string }> {
     if (typeof login !== "string" || !/^[a-z\d][a-z\d-]{0,38}$/i.test(login))
       throw new ServiceError("Invalid GitHub owner.", 400);
+    const owner = login.toLowerCase();
+    const cached = this.avatars.get(owner);
+    if (cached && cached.expires > Date.now()) return cached.result;
+    this.avatars.delete(owner);
+    if (this.avatars.size >= 64)
+      this.avatars.delete(this.avatars.keys().next().value!);
+    const result = this.loadOwnerAvatar(owner).catch((error: unknown) => {
+      if (this.avatars.get(owner)?.result === result)
+        this.avatars.delete(owner);
+      throw error;
+    });
+    this.avatars.set(owner, { expires: Date.now() + 60 * 60_000, result });
+    return result;
+  }
+
+  private async loadOwnerAvatar(
+    owner: string,
+  ): Promise<{ image: Buffer; contentType: string }> {
     const unavailable = () =>
       new ServiceError("GitHub avatar unavailable.", 503);
+    const options = {
+      redirect: "error" as const,
+      signal: AbortSignal.timeout(5_000),
+    };
     try {
+      // A slug at the image CDN can return its generic placeholder with HTTP 200.
+      const account = await fetch(`https://api.github.com/users/${owner}`, {
+        ...options,
+        headers: {
+          Accept: "application/vnd.github+json",
+          "User-Agent": "slopzooka-mac-companion",
+        },
+      });
+      if (!account.ok) {
+        await account.body?.cancel();
+        throw unavailable();
+      }
+      const { id } = (await account.json()) as { id?: number };
+      if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0)
+        throw unavailable();
       const response = await fetch(
-        `https://avatars.githubusercontent.com/${login}?s=80`,
-        { redirect: "error", signal: AbortSignal.timeout(5_000) },
+        `https://avatars.githubusercontent.com/u/${id}?s=80`,
+        options,
       );
+      const contentType = response.headers.get("content-type") ?? "";
       if (
         !response.ok ||
-        !/^image\/(png|jpeg|webp)$/.test(
-          response.headers.get("content-type") ?? "",
-        ) ||
+        !/^image\/(png|jpeg|webp)$/.test(contentType) ||
         !response.body
       ) {
         await response.body?.cancel();
@@ -125,7 +167,7 @@ export class GitHubClient {
         }
         chunks.push(chunk.value);
       }
-      return Buffer.concat(chunks, size);
+      return { image: Buffer.concat(chunks, size), contentType };
     } catch {
       throw unavailable();
     }

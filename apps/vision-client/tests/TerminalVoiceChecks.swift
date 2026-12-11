@@ -406,7 +406,7 @@ struct TerminalVoiceChecks {
 
     @MainActor
     private static func checkRegrab() async {
-        for mode in [TerminalVoiceController.Mode.terminal, .coordinator] {
+        for mode in [TerminalVoiceController.Mode.terminal, .thread, .coordinator] {
             let capture = FakeSpeechCapture()
             var waits: [CheckedContinuation<Void, Never>] = []
             var commands: [TerminalVoiceCommand] = []
@@ -444,8 +444,9 @@ struct TerminalVoiceChecks {
             waits[1].resume()
             await until { voice.mode == nil }
             precondition(commands.count == 1 && commands[0].text == "first corrected second third fourth" && commands[0].targetID == "a")
+            precondition(commands[0].destination == mode.destination)
         }
-        print("PASS: regrabbing during finalization or countdown appends to one original terminal or Ask delivery")
+        print("PASS: regrabbing during finalization or countdown preserves terminal, thread, and Ask delivery")
     }
 
     @MainActor

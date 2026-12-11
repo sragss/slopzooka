@@ -57,18 +57,96 @@ Portless is optional. The registry adapter is tested against the Portless 0.14 s
 
 Agent commands use their normal permission behavior.
 
-## Codex threads
+## Threads
 
-The headset's **Repos → Codex threads** reads the latest 25 saved threads
-through the installed Codex CLI's app-server interface, using the same login-shell
-command as terminal launches (`SLOPZOOKA_CODEX_COMMAND`, or `codex`). Codex owns its
-history under `CODEX_HOME` (normally `~/.codex`); SlopZooka does not parse its
-database or transcripts. Update Codex if the catalog reports it is unavailable.
+The dashboard shows the GitHub owner avatar beside threads with a known repository.
 
-Resume requires an updated session service. If prompted, use **Restart Session
-Service** when ready to end its existing terminals; updating the HTTP companion
-alone preserves the older service. Thread titles and conversation contents are
-not written to SlopZooka diagnostics.
+Open **Threads** from the Mac dashboard or Vision Pro launcher. In the browser,
+use the left rail to return to the dashboard or jump to Worktrees or Frontends.
+Hover an icon or focus it with the keyboard to see its label. The catalog shows
+recent local Codex and Claude Code threads. It includes local Codex pins when the
+installed App Server exposes them. New Codex threads start in one of your existing
+SlopZooka projects. Open the same thread on the Mac and headset to follow one
+running turn.
+
+Open a saved Codex thread to browse its transcript. **Enable Writing** connects
+the original chat when its writer is available. If another Codex app holds the
+writer, choose **Branch Chat** to copy the saved history into a separate live
+conversation in the same folder. Both SlopZooka viewers can watch a turn once
+SlopZooka owns it.
+
+When the last SlopZooka viewer closes, SlopZooka releases its Codex writer
+after any running turn finishes. A viewer on the Mac or headset keeps the
+writer available across brief reconnects. If an app or connection drops
+before it can report a close, idle cleanup releases the writer after ten
+minutes without viewer activity or a running turn.
+
+**Known Codex Desktop limitation.** On macOS, Desktop can keep a chat loaded
+and hold its writer after you select another chat. SlopZooka can display its
+saved transcript while Desktop owns the turn. We want the Mac dashboard and
+Vision Pro to open the same Desktop chat, receive live events, and continue
+the conversation without a fork. That requires an authenticated connection to
+Desktop’s owning App Server or the ability for both apps to use a shared server.
+Revisit when Desktop changes its lock lifecycle or offers shared access.
+See [Codex issue #37403](https://github.com/openai/codex/issues/37403).
+
+The model picker lists the models and reasoning levels available to the paired Mac. The microphone uses on-device browser dictation when available and puts the result in the composer.
+
+Messages delivered by ChatGPT from another chat have a ChatGPT attribution
+above the message. Expand a long message or copy its full text from the row.
+
+When more history is available, **Load older messages** appears at the top of
+a Codex chat. Loading a page keeps your place in the transcript.
+When Codex asks a structured question,
+choose an option or enter your own response if available. **Skip** leaves that question unanswered. Another viewer sees the
+question clear after the answer is accepted.
+If a reply is lost, submit the same answer again to confirm it without sending
+it twice.
+Use the plus button or paste to add PNG, JPEG, GIF, or WebP images to a draft.
+Hover over or focus a thumbnail to remove it. Sent images open from the
+message transcript.
+
+Codex history and execution use the installed CLI's App Server
+(`SLOPZOOKA_CODEX_COMMAND`, or `codex`). Claude Code browsing uses the Agent SDK
+to read local history. **Resume in Terminal** runs the installed Claude Code
+binary (`SLOPZOOKA_CLAUDE_COMMAND`, or `claude`) in the original folder.
+In a live Codex thread, progress appears between messages and folds into an
+activity row when the turn ends. When Codex publishes a running summary or an
+active plan step, it appears as one expandable row with the tool calls underneath.
+Active commands and writes show a short label
+with a horizontal shimmer. Activity and Sources show connector logos and
+website favicons when available. Custom MCP activity prefers the icon
+advertised by the tool, then the server icon. For public sites, Google's favicon service
+receives the domain name. Viewed images appear in an expandable thumbnail
+strip and open at full size when selected. Choose **Stop turn** in the composer to
+interrupt the active turn from either viewer. Claude Code continues in its
+terminal. Threads started in other apps are available as saved history. Thread
+messages render Markdown, including tables with aligned columns and code blocks
+with a **Copy** button. Mermaid, display math, and supported code languages
+render on demand.
+
+The **Thread details** button beside the conversation status opens the repository
+and branch, tracked changes against HEAD, linked outputs, sources, and active
+work reported by the thread.
+
+Codex previews can read files from a chat’s generated `outputs` folder under
+`~/Documents/Codex` and its thread-scoped visualization folder. They show still
+images, GIFs, short audio and video, and interactive HTML. Inline visualizations
+can also open HTML referenced by the chat in its workspace’s `work`, `output`,
+or `outputs` folder. Choose **Run preview** for HTML. Local file links open a sheet in the
+thread viewer. The sheet supports Markdown, PDF, TeX source with an existing
+sibling PDF, Word documents, slides, and spreadsheet drafts. PDF previews show
+up to the first 24 pages. Word and slide previews use LibreOffice on the Mac
+(the standard Applications install, a command-line installation, or
+`SLOPZOOKA_SOFFICE`). Spreadsheet draft
+edits recalculate supported formulas in the preview and leave the source file
+intact.
+
+Live Codex and Claude Code terminal resume require the updated session service.
+If prompted, choose **Restart Session Service** when ready to end its existing
+terminals and live turns. Closing the dashboard, window, or HTTP companion
+leaves the retained session service running. Thread text and tool arguments
+stay out of SlopZooka diagnostics.
 
 ## Diagnostics
 
@@ -269,10 +347,10 @@ Worktree mutations are serialized within the companion and the index is replaced
 
 ## Terminal preview MCP (development)
 
-The optional `slopzooka-previews` MCP lets a terminal agent list, open, name and
-close native Mac-window previews on one explicitly configured headset. It leaves
-app interaction to the agent's existing computer-use tools. Closing a preview
-releases its viewer; it does not quit the source app or end a terminal.
+The optional `slopzooka-previews` MCP lets a coding agent present either a Mac
+window stream or a web app rendered on the headset. It uses the paired headset's
+launcher layout. Closing a preview releases its viewer and leaves source apps
+and terminals running.
 
 This first version requires an operator-provisioned configuration file. It does
 not automatically register with existing Codex terminals or change global Codex
@@ -318,18 +396,40 @@ output is exclusively MCP protocol traffic.
 
 A Codex terminal started from the headset uses the companion and headset app that launched it. This includes a saved thread opened from the launcher or Ask. Opening a second viewer for a running thread keeps its original destination. Production and test builds can run side by side. Terminal launches carry the pairing automatically and require a session service with preview routing support. An older service reports the update it needs. Schedule its restart when you can end its terminals.
 
-Laptop Codex uses its installed configuration. For shells that start Codex manually, add `env_vars = ["SLOPZOOKA_SESSION_ID"]` to the existing `[mcp_servers.slopzooka-previews]` table to associate previews with the shell session. **End Session** closes its owned previews and preserves previews shared with another session. When resuming a conversation, refresh `preview_list` before reusing handles from an earlier pairing or an older MCP version.
+Laptop Codex checks registered pairings on each `preview_list` call. An updated
+companion registers a pairing when the headset synchronizes its window layout.
+If one pairing is ready, the MCP uses it. If several are ready, pass the chosen
+ID as `destination` on the next `preview_list` call. Later operations use the
+destination encoded in the handle. A session launched from a headset stays bound
+to that pairing. The installed private configuration remains usable for older
+companions. An isolated development companion can participate by setting
+`SLOPZOOKA_PREVIEW_REGISTRY="$HOME/.slopzooka/preview-destinations"` at launch.
 
-Call `preview_list` to obtain current opaque source IDs and capture availability.
-Then use `preview_open(source_id, name?)`, `preview_rename(preview_id, name)` and
-`preview_close(preview_id)`. The companion supplies image dimensions/aspect ratio;
-the agent does not choose them. Names are presentation metadata and do not restart
-capture. Locked, permission-required, disabled and stale-source cases are explicit
-errors; resolve them through the normal companion UI or use an alternative surface.
+After updating the Mac app, restart existing Codex sessions that loaded the old
+MCP. Open the headset launcher once to register its pairing. For shells that
+start Codex manually, keep `SLOPZOOKA_SESSION_ID` in the MCP `env_vars` to associate
+previews with the shell session. **End Session** closes its owned previews and
+preserves previews shared with another session.
+
+Start with `preview_list`. For a Mac window stream, call
+`preview_open(source_id, name?)` with an ID from `sources`. For a web preview,
+call `preview_open_web(frontend_id, name?)` with an ID from `web_sources`, or
+pass `url` and the selected `destination` ID. An undiscovered HTTP or HTTPS URL
+is registered in **Frontends** through the existing Mac route. Repeated opens
+reuse the same preview for that frontend. Web previews require Local Network
+and work independently of screen recording permission.
+
+Prefer web previews for a running dev server or website the user will interact
+with on Vision Pro. Stream a Mac window to show a native Mac app, a browser
+tab's current state, or actions the agent performs on the Mac.
+
+Use `preview_rename(preview_id, name)` and `preview_close(preview_id)` for
+either preview type. The companion supplies stream dimensions and naming does
+not restart content.
 
 Mutation success means the desired layout was acknowledged after a fresh headset
-readiness check, not that the user has seen it. Both
-Local Network and Direct use the same saved layout and native streaming path.
+readiness check, not that the user has seen it. Local Network and Direct both
+support Mac window streams through the same layout.
 The headset's active terminal or preview scene can handle these commands with the
 launcher closed. Simultaneous edits re-read the layout and reapply only their own
 intent after a revision conflict.
@@ -344,9 +444,10 @@ a Vision Pro/headset preview or a follow-up change to that preview. Initializati
 does not enumerate windows, check the headset, or open anything.
 
 On a request, `preview_list` checks the target headset before enumerating sources.
-`headset_available: false` means **“Headset preview is not available right now.”**
+`headset_available: false` includes the destinations checked and what failed.
 The agent should report that once and continue ordinary work, without polling or
-queuing a retry. When true, `state` describes Mac capture readiness separately.
+queuing a retry. For a selected ready headset, `state` describes Mac capture
+readiness separately.
 Every open, rename and close requires a new readiness reply immediately before its
 layout write, including conflict retries. If the headset does not respond within
 five seconds, or has no active window presenter, the tool saves no change. Reconnect

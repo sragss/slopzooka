@@ -42,7 +42,8 @@ async function listen(server: http.Server) {
 
 test(
   "native routes carry authenticated assets, HTTP and PTYs; retirement preserves the process and TLS rejects an impostor",
-  { timeout: 60000 },
+  // Includes two Swift builds and both WebKit routes on the CI runner.
+  { timeout: 120_000 },
   async (t) => {
     const home = await fs.mkdtemp(
       path.join(os.tmpdir(), "slz-transport-check-"),
@@ -156,6 +157,38 @@ test(
     app.use((_req, _res, next) => {
       if (_req.path === "/api/check") requests++;
       next();
+    });
+    let openThreadPolls = 0;
+    const artifactBytes = Buffer.alloc(10 * 1024 * 1024, 0xad);
+    const artifactBody = {
+      name: "fixture.png",
+      type: "image/png",
+      base64: artifactBytes.toString("base64"),
+    };
+    app.get("/api/threads/codex/fixture", async (req, res) => {
+      assert.ok(pairing.authorized(req));
+      if (req.query.hold === "1") {
+        assert.equal(req.query.after, "fixture:2");
+        openThreadPolls++;
+        await once(res, "close");
+        openThreadPolls--;
+        return;
+      }
+      assert.ok(
+        req.query.after === "fixture:1" || req.query.after === "fixture:2",
+      );
+      await sleep(100);
+      res.json({
+        snapshot:
+          req.query.after === "fixture:1"
+            ? { revision: "fixture:2", busy: true }
+            : { revision: "fixture:3", busy: false },
+      });
+    });
+    app.post("/api/threads/codex/fixture/artifact", (req, res) => {
+      assert.ok(pairing.authorized(req));
+      assert.equal(req.body.reference, "viewed/fixture-image");
+      res.json(artifactBody);
     });
     app.get("/api/check", (_req, res) => res.json({ ok: true }));
     const finalResponse =
@@ -414,6 +447,28 @@ test(
           (await fetch(url + "/api/check", { headers })).status,
           200,
         );
+        const update = await fetch(
+          url + "/api/threads/codex/fixture?after=fixture%3A1",
+          { headers },
+        );
+        assert.equal(update.status, 200);
+        assert.deepEqual(await update.json(), {
+          snapshot: { revision: "fixture:2", busy: true },
+        });
+        const artifact = await fetch(
+          url + "/api/threads/codex/fixture/artifact",
+          {
+            method: "POST",
+            headers: { ...headers, "Content-Type": "application/json" },
+            body: JSON.stringify({ reference: "viewed/fixture-image" }),
+            signal: AbortSignal.timeout(15_000),
+          },
+        );
+        assert.equal(artifact.status, 200);
+        const receivedArtifact = (await artifact.json()) as { base64: string };
+        assert.ok(
+          Buffer.from(receivedArtifact.base64, "base64").equals(artifactBytes),
+        );
         const terminal = await fetch(
           url + "/terminal?sessionId=transport-session",
           { headers },
@@ -542,14 +597,36 @@ test(
         );
         const disconnected = once(first.ws, "close");
         const mediaClosed = once(media, "close");
+        const droppedPoll = fetch(
+          url + "/api/threads/codex/fixture?after=fixture%3A2&hold=1",
+          { headers, signal: AbortSignal.timeout(15_000) },
+        ).then(
+          () => false,
+          () => true,
+        );
+        await until(() => openThreadPolls === 1);
         fixture.stdin.write("stop\n");
         await Promise.all([disconnected, mediaClosed]);
+        assert.ok(
+          await droppedPoll,
+          "Retiring the route ends the pending thread poll",
+        );
+        await until(() => openThreadPolls === 0);
+
         assert.equal(sessions.summaries().length, 2);
         assert.equal(sessions.summaries()[0].status, "running");
         await assert.rejects(fetch(url + "/api/check", { headers }));
         output = "";
         fixture.stdin.write("restart\n");
         const next = await until(() => output.match(/"url":"([^"]+)"/)?.[1]);
+        const catchUp = await fetch(
+          next + "/api/threads/codex/fixture?after=fixture%3A2",
+          { headers },
+        );
+        assert.equal(catchUp.status, 200);
+        assert.deepEqual(await catchUp.json(), {
+          snapshot: { revision: "fixture:3", busy: false },
+        });
         const second = await attach(next);
         second.ws.send(JSON.stringify({ type: "input", data: "reconnected" }));
         await until(() =>

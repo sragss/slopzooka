@@ -10,6 +10,7 @@ import { CodexThreads } from "../src/codex-threads.js";
 import { headsetCodexLaunch } from "../src/preview-launch.js";
 import { readPreviewConfig } from "../src/preview-control.js";
 import { installCodexThreadRoutes } from "../src/codex-http.js";
+import { installThreadRoutes } from "../src/thread-http.js";
 import { SessionServiceClient } from "../src/session-service-client.js";
 import { createDiagnostics } from "../src/logger.js";
 import { ServiceError } from "../src/errors.js";
@@ -227,19 +228,23 @@ test(
       "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
       "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
     ];
-    installCodexThreadRoutes(
+    const workspaces = new WorkspaceService(f.diagnostics.logger("workspaces"));
+    const bindPreview = headsetCodexLaunch({
+      home: f.home,
+      hostId,
+      origin: "http://127.0.0.1:7778",
+      previewCommand: process.execPath,
+      previewArgs: ["preview.mjs"],
+      logger: f.diagnostics.logger("preview-routing"),
+    });
+    installCodexThreadRoutes(app, codex, sessions, workspaces, bindPreview);
+    installThreadRoutes(
       app,
       codex,
       sessions,
-      new WorkspaceService(f.diagnostics.logger("workspaces")),
-      headsetCodexLaunch({
-        home: f.home,
-        hostId,
-        origin: "http://127.0.0.1:7778",
-        previewCommand: process.execPath,
-        previewArgs: ["preview.mjs"],
-        logger: f.diagnostics.logger("preview-routing"),
-      }),
+      workspaces,
+      f.diagnostics.logger("threads"),
+      { home: f.home, supportsLive: () => false, bindPreview },
     );
     app.use(
       (
@@ -257,8 +262,12 @@ test(
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const base = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
-    const resume = (id: string, sessionId: string) =>
-      fetch(`${base}/api/codex/threads/${id}/resume`, {
+    const resume = (
+      id: string,
+      sessionId: string,
+      route = "/api/codex/threads",
+    ) =>
+      fetch(`${base}${route}/${id}/resume`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -277,7 +286,7 @@ test(
       const id = threads[1]!.id;
       const results = await Promise.all([
         resume(id, "first"),
-        resume(id, "second"),
+        resume(id, "second", "/api/threads/codex"),
       ]);
       assert.ok(results.every((response) => response.status === 201));
       const [first, second] = await Promise.all(
@@ -352,7 +361,7 @@ test(
         ]),
       );
       const managed = await (
-        await resume(threads[3]!.id, "managed-thread")
+        await resume(threads[3]!.id, "managed-thread", "/api/threads/codex")
       ).json();
       assert.equal(managed.session.workspaceId, "managed");
       assert.equal(

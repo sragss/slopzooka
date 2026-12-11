@@ -222,6 +222,7 @@ struct DiscoveredCompanion: Identifiable, Hashable {
 }
 
 enum LaunchTarget: String, CaseIterable, Identifiable, Hashable {
+    case codexThread
     case codex
     case claude
     case opencode
@@ -231,8 +232,10 @@ enum LaunchTarget: String, CaseIterable, Identifiable, Hashable {
 
     var title: String {
         switch self {
-        case .codex:
+        case .codexThread:
             return "Codex"
+        case .codex:
+            return "Codex CLI"
         case .claude:
             return "Claude Code"
         case .opencode:
@@ -242,7 +245,13 @@ enum LaunchTarget: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    var queryValue: String? { self == .terminal ? nil : rawValue }
+    var workspaceProfile: String? {
+        switch self {
+        case .codexThread: LaunchTarget.codex.rawValue
+        case .terminal: nil
+        default: rawValue
+        }
+    }
 }
 
 enum CatalogState<Value> {
@@ -270,35 +279,17 @@ struct HostSession: Decodable, Identifiable {
     var projectName: String? = nil
     var workspaceName: String? = nil
     var codexThreadId: String? = nil
+    var status: String? = nil
+    var ending: Bool? = nil
+
+    var isRunning: Bool { (status ?? "running") == "running" && ending != true }
 }
 struct HostSessionsResponse: Decodable {
     let sessions: [HostSession]
     var companionInstanceId: String? = nil
+    var codexWriters: [ThreadSummary]? = nil
 }
 struct CreatedSessionResponse: Decodable { let session: HostSession }
-struct CodexThreadsResponse: Decodable { let threads: [CodexThreadSummary] }
-struct CodexThreadSummary: Decodable, Identifiable {
-    let id: String
-    let title: String
-    let cwd: String
-    let updatedAt: Double
-    let available: Bool
-    var repository: String? = nil
-
-    var folderName: String { URL(fileURLWithPath: cwd).lastPathComponent }
-
-    func age(at date: Date) -> String {
-        let elapsed = date.timeIntervalSince1970 - updatedAt
-        let units: [(Double, Duration.UnitsFormatStyle.Unit)] = [(86_400, .days), (3_600, .hours), (60, .minutes)]
-        for (seconds, unit) in units {
-            if elapsed >= seconds {
-                let rounded = (elapsed / seconds).rounded(.down) * seconds
-                return Duration.seconds(rounded).formatted(.units(allowed: [unit], width: .abbreviated))
-            }
-        }
-        return "Just now"
-    }
-}
 struct APIAcknowledgement: Decodable { let ok: Bool }
 
 /// Public issue projection only; diagnostic events never enter this model.
@@ -386,4 +377,156 @@ struct CoordinatorSnapshot: Decodable, Equatable {
     var workers: [CoordinatorWorker]
     var workerSessionIds: [String]?
     var turns: [CoordinatorTurn]?
+}
+
+
+enum ThreadProvider: String, Codable, CaseIterable {
+    case codex, claude
+
+    var title: String { self == .codex ? "Codex" : "Claude Code" }
+}
+
+struct ThreadSummary: Codable, Identifiable, Equatable {
+    let provider: ThreadProvider
+    let id: String
+    let title: String
+    let cwd: String
+    let updatedAt: Double
+    let canResumeTerminal: Bool
+    var repository: String? = nil
+    var model: String? = nil
+    var effort: String? = nil
+    let pinned: Bool?
+    let live: Bool?
+
+    var key: String { "\(provider.rawValue):\(id)" }
+
+    func age(at date: Date) -> String {
+        let elapsed = date.timeIntervalSince1970 - updatedAt / 1000
+        let units: [(Double, Duration.UnitsFormatStyle.Unit)] = [(86_400, .days), (3_600, .hours), (60, .minutes)]
+        for (seconds, unit) in units where elapsed >= seconds {
+            let rounded = (elapsed / seconds).rounded(.down) * seconds
+            return Duration.seconds(rounded).formatted(.units(allowed: [unit], width: .abbreviated))
+        }
+        return "Now"
+    }
+}
+
+struct ThreadCatalog: Decodable {
+    struct Workspace: Decodable, Identifiable {
+        let id: String
+        let title: String
+    }
+
+    let threads: [ThreadSummary]
+    let warnings: [String: String]
+    let workspaces: [Workspace]
+    let canStartCodex: Bool
+}
+
+struct ThreadCreated: Decodable {
+    let thread: ThreadSummary
+}
+
+struct ThreadQuestion: Codable {
+    struct Option: Codable { let label: String; let description: String? }
+    let id: String
+    let title: String
+    let header: String?
+    let options: [Option]
+    let allowOther: Bool
+    let secret: Bool?
+}
+
+struct ThreadQuestionRequest: Codable {
+    let id: String
+    let questions: [ThreadQuestion]
+}
+
+struct ThreadQuestionAnswer: Codable {
+    let id: String
+    let answer: String
+}
+
+struct ThreadHistoryPage: Codable {
+    let turns: [ThreadUpdate.Snapshot.Turn]
+    let nextCursor: String?
+}
+
+struct ThreadUpdate: Codable {
+    struct Snapshot: Codable {
+        struct Turn: Codable {
+            struct Item: Codable {
+                let id: String
+                let kind: String
+                let text: String
+                var recordedAt: Double? = nil
+                struct Delegation: Codable { let sentAt: Double? }
+                let delegation: Delegation?
+                var questions: [ThreadQuestion]? = nil
+                var answeredQuestionIds: [String]? = nil
+                let completedLabel: String?
+                let label: String?
+                let activeLabel: String?
+                let icon: Icon?
+                let href: String?
+                let imageName: String?
+                struct Icon: Codable { let kind: String; let id: String; let name: String? }
+                struct Source: Codable { let id: String; let name: String }
+                let sources: [Source]?
+            }
+            let id: String
+            let state: String
+            let items: [Item]
+            var partial: Bool? = nil
+            let startedAt: Double?
+            let durationMs: Double?
+        }
+        struct Approval: Codable {
+            let id: String
+            let title: String
+            let detail: String
+        }
+        let thread: ThreadSummary
+        let revision: String
+        let turns: [Turn]
+        var hasOlderTurns: Bool? = nil
+        let approvals: [Approval]
+        var questions: [ThreadQuestionRequest]? = nil
+        let canSend: Bool
+        var canAttachImages: Bool? = nil
+        var canEnableWriting: Bool? = nil
+        let busy: Bool
+    }
+
+    let snapshot: Snapshot?
+}
+
+/// The first snapshot is a silent baseline. Unchanged updates leave it intact.
+struct ThreadApprovalObservation {
+    static let chimeEnabledKey = "threadApprovalChimeEnabled"
+    static let chimeDefault = true
+
+    static func chimeEnabled(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: chimeEnabledKey) as? Bool ?? chimeDefault
+    }
+
+    private var pendingIDs: Set<String>?
+
+    var hasPending: Bool { pendingIDs?.isEmpty == false }
+
+    mutating func observe(_ approvalIDs: [String]) -> Bool {
+        let next = Set(approvalIDs)
+        let hasNew = pendingIDs.map { !next.isSubset(of: $0) } ?? false
+        pendingIDs = next
+        return hasNew
+    }
+}
+
+struct ThreadWindowTarget: Hashable {
+    let hostID: String
+    let provider: ThreadProvider
+    let threadID: String
+
+    var apiPath: String { "/api/threads/\(provider.rawValue)/\(threadID)" }
 }

@@ -3,12 +3,13 @@ import path from "node:path";
 import crypto from "node:crypto";
 import type { Express, Request } from "express";
 import { ServiceError } from "./errors.js";
+import { connectionMethod } from "./companion-transport.js";
 
 // This is desired UI, not process ownership or a list of connected viewers.
 // URLs, credentials, focus, and physical geometry never belong in this store.
 export type WindowRecord = {
   id: string;
-  kind: "terminal" | "preview";
+  kind: "terminal" | "preview" | "thread";
   targetID: string;
   name?: string;
   ownerSessionIds?: string[];
@@ -41,7 +42,7 @@ function parseWindowRecords(value: unknown): WindowRecord[] {
       !record ||
       !text(record.id) ||
       !text(record.targetID) ||
-      !["terminal", "preview"].includes(record.kind) ||
+      !["terminal", "preview", "thread"].includes(record.kind) ||
       ids.has(record.id) ||
       (record.ownerSessionIds !== undefined &&
         (record.kind !== "preview" ||
@@ -70,6 +71,17 @@ function parseWindowRecords(value: unknown): WindowRecord[] {
       ...(record.name === undefined ? {} : { name: record.name }),
     };
   });
+}
+
+export function parseWindowLayout(value: unknown): WindowLayout {
+  const layout = value as Partial<WindowLayout> | undefined;
+  if (layout?.version !== 1 || !validRevision(layout.revision))
+    throw new ServiceError("Invalid window layout revision.", 400);
+  return {
+    version: 1,
+    revision: layout.revision,
+    windows: parseWindowRecords(layout.windows),
+  };
 }
 
 /** One serialized, atomic persistence boundary for every client window layout. */
@@ -231,28 +243,37 @@ export function installWindowLayoutRoutes(
 ): void {
   // Ephemeral request/reply probes, not a presence cache or durable window owner.
   // Only a fresh response from the target's window gateway establishes readiness.
+  type Readiness = {
+    available: boolean;
+    webPreviewAvailable?: boolean;
+    reason?: "no_presenter" | "timeout" | "busy";
+  };
   const probes = new Map<
     string,
     {
       id: string;
-      reply: (available: boolean) => void;
-      result: Promise<boolean>;
+      reply: (readiness: Readiness) => void;
+      result: Promise<Readiness>;
     }
   >();
-  function checkPresentation(id: string): Promise<boolean> {
+  function checkPresentation(id: string): Promise<Readiness> {
     const existing = probes.get(id);
     if (existing) return existing.result;
-    if (probes.size >= 64) return Promise.resolve(false);
-    let finish!: (available: boolean) => void;
-    const result = new Promise<boolean>((resolve) => {
+    if (probes.size >= 64)
+      return Promise.resolve({ available: false, reason: "busy" });
+    let finish!: (readiness: Readiness) => void;
+    const result = new Promise<Readiness>((resolve) => {
       finish = resolve;
     });
-    const timer = setTimeout(() => reply(false), presentationTimeoutMs);
+    const timer = setTimeout(
+      () => reply({ available: false, reason: "timeout" }),
+      presentationTimeoutMs,
+    );
     timer.unref();
-    const reply = (available: boolean) => {
+    const reply = (readiness: Readiness) => {
       clearTimeout(timer);
       probes.delete(id);
-      finish(available);
+      finish(readiness);
     };
     probes.set(id, { id: crypto.randomUUID(), reply, result });
     return result;
@@ -268,8 +289,7 @@ export function installWindowLayoutRoutes(
   }
   app.get("/api/window-layout/availability", async (req, res) => {
     try {
-      const available = await checkPresentation(clientIdFromRequest(req));
-      res.json({ available });
+      res.json(await checkPresentation(clientIdFromRequest(req)));
     } catch (error) {
       res
         .status(error instanceof ServiceError ? error.statusCode : 500)
@@ -285,7 +305,15 @@ export function installWindowLayoutRoutes(
       )
         throw new ServiceError("Presentation probe response required", 400);
       // Timed-out, wrong-client and superseded responses cannot satisfy a new check.
-      if (probe && probe.id === req.body.probe) probe.reply(req.body.available);
+      if (probe && probe.id === req.body.probe)
+        probe.reply(
+          req.body.available
+            ? {
+                available: true,
+                webPreviewAvailable: connectionMethod(req) === "localNetwork",
+              }
+            : { available: false, reason: "no_presenter" },
+        );
       res.json({ ok: true });
     } catch (error) {
       res

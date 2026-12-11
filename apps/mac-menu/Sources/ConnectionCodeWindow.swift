@@ -53,12 +53,15 @@ private struct ConnectionCodeView: View {
                 Button(action: dismiss) { Image(systemName: "xmark") }
                     .buttonStyle(.plain).accessibilityLabel("Dismiss connection code")
             }
-            Text(model.code)
-                .font(.system(size: 48, weight: .medium, design: .monospaced))
-                .tracking(8)
-                .accessibilityLabel("Connection code \(model.code.map(String.init).joined(separator: " "))")
-            Text("Enter these four digits in SlopZooka on your headset.")
-                .font(.callout).foregroundStyle(.secondary)
+            VStack(spacing: 16) {
+                Text(model.code)
+                    .font(.system(size: 48, weight: .medium, design: .monospaced))
+                    .tracking(8)
+                    .accessibilityLabel("Connection code \(model.code.map(String.init).joined(separator: " "))")
+                Text("Enter these four digits in SlopZooka on your headset.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            .frame(maxHeight: .infinity)
         }
         .padding(28)
         .frame(width: 420, height: 220)

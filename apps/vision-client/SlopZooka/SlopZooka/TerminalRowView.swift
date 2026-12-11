@@ -31,11 +31,6 @@ struct TerminalRowView: View {
             }
 
             Spacer()
-
-            Image(systemName: "arrow.up.forward")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -57,7 +52,7 @@ struct TerminalRowView: View {
             return session.isPresented ? "Connecting…" : "Reopen to connect"
         case .idle, .loaded:
             if session.isFocused { return "Receiving input" }
-            return session.isPresented ? "Window open" : "Ready to reopen"
+            return session.isPresented ? "Window open" : "Running in the background"
         }
     }
 }

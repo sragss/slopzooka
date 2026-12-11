@@ -247,10 +247,19 @@ test(
         status: 503,
         body: { error: "GitHub owners are unavailable on your Mac." },
       });
-      assert.deepEqual(await api("/api/repo-avatar?owner=test"), {
+      assert.deepEqual(await api("/api/repo-avatar?owner=Test"), {
         status: 200,
         body: { image: Buffer.from("avatar fixture").toString("base64") },
       });
+      const browserAvatar = await fetch(
+        base + "/api/repo-avatar?owner=test&format=image",
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        },
+      );
+      assert.equal(browserAvatar.status, 200);
+      assert.equal(browserAvatar.headers.get("content-type"), "image/png");
+      assert.equal(await browserAvatar.text(), "avatar fixture");
       assert.equal(
         (await api("/api/repo-avatar?owner=test.example")).status,
         400,
@@ -435,7 +444,9 @@ test(
         ),
       );
       assert.equal(launches[0].body.session.title, "terminal");
-      const initial = (await api("/api/sessions")).body.sessions;
+      const inventory = (await api("/api/sessions")).body;
+      const initial = inventory.sessions;
+      assert.deepEqual(inventory.codexWriters, []);
       assert.equal(
         initial.find((session: any) => session.id === "terminal-2").title,
         "terminal2",

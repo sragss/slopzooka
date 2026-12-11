@@ -8,9 +8,22 @@ import {
   type LogEvent,
 } from "../../../packages/protocol/src/diagnostics.js";
 import { ServiceError } from "./errors.js";
-import type { WindowLayout, WindowRecord } from "./window-layout.js";
+import {
+  parseWindowLayout,
+  type WindowLayout,
+  type WindowRecord,
+} from "./window-layout.js";
 
 const identifier = z.string().min(1).max(512);
+export const previewWebURL = z
+  .string()
+  .trim()
+  .max(2048)
+  .pipe(z.url({ protocol: /^https?$/, normalize: true }))
+  .refine((value) => {
+    const { username, password } = new URL(value);
+    return !username && !password;
+  }, "Use a URL without embedded credentials.");
 export const previewName = z
   .string()
   .trim()
@@ -28,23 +41,46 @@ const configSchema = z.object({
   token: z.string().min(1),
   ownerSessionId: identifier.optional(),
 });
+const readinessSchema = z.object({
+  available: z.boolean(),
+  webPreviewAvailable: z.boolean().optional(),
+  reason: z.enum(["no_presenter", "timeout", "busy"]).optional(),
+});
+export type PreviewReadiness = z.infer<typeof readinessSchema>;
+
+export function previewReadinessMessage(readiness: PreviewReadiness): string {
+  switch (readiness.reason) {
+    case "no_presenter":
+      return "The headset replied but has no active SlopZooka window. Bring its launcher or a terminal to the foreground.";
+    case "timeout":
+      return "The paired headset did not answer the readiness check. Check the Mac selected in the headset launcher.";
+    case "busy":
+      return "The companion has too many pending headset checks.";
+    case undefined:
+      return "Open SlopZooka on the paired headset and check its Mac connection.";
+  }
+}
+
 export type PreviewControlConfig = z.infer<typeof configSchema>;
-const layoutSchema = z.object({
-  version: z.literal(1),
-  revision: z.number().int().nonnegative(),
-  windows: z
-    .array(
-      z.object({
-        id: identifier,
-        kind: z.enum(["terminal", "preview"]),
-        targetID: identifier,
-        name: previewName.optional(),
-        ownerSessionIds: z.array(identifier).optional(),
-      }),
-    )
-    .max(128),
+function companionLayout(value: unknown): WindowLayout {
+  try {
+    return parseWindowLayout(value);
+  } catch {
+    throw new ServiceError(
+      "The companion returned an invalid window layout.",
+      502,
+    );
+  }
+}
+const frontendSchema = z.object({
+  id: identifier,
+  title: z.string(),
+  url: z.string(),
+  status: z.enum(["registered", "ready", "starting", "stopped"]),
+  project: z.string().optional(),
 });
 const catalogSchema = z.object({
+  frontends: z.array(frontendSchema).default([]),
   windows: z
     .object({
       state: z.enum(["ready", "permissionRequired", "locked", "failed"]),
@@ -194,27 +230,32 @@ export class PreviewControl {
     );
   }
   private async catalog() {
-    return catalogSchema.parse(await this.request("/api/frontends")).windows;
+    return catalogSchema.parse(await this.request("/api/frontends"));
   }
   private async layout(): Promise<WindowLayout> {
-    return layoutSchema.parse(await this.request("/api/window-layout"));
+    return companionLayout(await this.request("/api/window-layout"));
   }
-  private async headsetAvailable(): Promise<boolean> {
-    return z
-      .object({ available: z.boolean() })
-      .parse(await this.request("/api/window-layout/availability")).available;
+  private async headsetAvailable(): Promise<PreviewReadiness> {
+    return readinessSchema.parse(
+      await this.request("/api/window-layout/availability"),
+    );
   }
-  async list() {
-    await this.verifyHost();
+  async readiness(): Promise<PreviewReadiness> {
+    await this.verifyHost(1500);
+    return this.headsetAvailable();
+  }
+  async list(readiness?: PreviewReadiness) {
+    readiness ??= await this.readiness();
     const fields = {
       hostId: this.config.hostId,
       clientId: this.config.clientId,
       sessionId: this.config.ownerSessionId,
     };
-    if (!(await this.headsetAvailable())) {
+    if (!readiness.available) {
       this.logger?.info("preview.list.completed", {
         ...fields,
         state: "not_available",
+        reason: readiness.reason,
       });
       return {
         host_id: this.config.hostId,
@@ -222,12 +263,15 @@ export class PreviewControl {
         headset_available: false,
         state: "not_available",
         message:
-          "Headset preview is not available right now. Open SlopZooka on your headset and try again when connected.",
+          "Headset preview is not available right now. " +
+          previewReadinessMessage(readiness),
+        reason: readiness.reason,
         sources: [],
+        web_sources: [],
         previews: [],
       };
     }
-    const [catalog, layout] = await Promise.all([
+    const [{ windows: catalog, frontends }, layout] = await Promise.all([
       this.catalog(),
       this.layout(),
     ]);
@@ -243,7 +287,14 @@ export class PreviewControl {
       state: catalog?.state ?? "disabled",
       message: catalog?.message,
       sources: catalog?.sources ?? [],
-      previews: layout.windows.filter((record) => this.native(record)),
+      web_preview_available: readiness.webPreviewAvailable === true,
+      web_sources: frontends.map(({ id, title, status, project }) => ({
+        id,
+        title,
+        status,
+        project,
+      })),
+      previews: layout.windows.filter((record) => record.kind === "preview"),
     };
   }
   async showTerminal(sessionId: string) {
@@ -269,12 +320,9 @@ export class PreviewControl {
       return sessionId;
     });
   }
-  private native(record: WindowRecord): boolean {
-    return record.kind === "preview" && record.targetID.startsWith("window:");
-  }
   async open(sourceId: string, name?: string) {
     await this.verifyHost();
-    const catalog = await this.catalog();
+    const { windows: catalog } = await this.catalog();
     if (catalog?.state !== "ready")
       throw new ServiceError(
         `Mac capture is ${catalog?.state ?? "disabled"}. Check preview_list and resolve capture availability first.`,
@@ -288,12 +336,68 @@ export class PreviewControl {
         "Source is unavailable. Refresh preview_list before opening it.",
         404,
       );
+    return this.openSource(sourceId, name);
+  }
+
+  private requireWebPreview(readiness: PreviewReadiness): void {
+    if (!readiness.available)
+      throw new ServiceError(
+        "Headset preview is not available right now. " +
+          previewReadinessMessage(readiness),
+        503,
+      );
+    if (readiness.webPreviewAvailable === undefined)
+      throw new ServiceError(
+        "Update the Mac companion to open web previews from MCP.",
+        503,
+      );
+    if (!readiness.webPreviewAvailable)
+      throw new ServiceError(
+        "Web previews require Local Network. This headset is connected via Direct to Mac.",
+        409,
+      );
+  }
+
+  async openWeb(
+    source: { frontendId: string } | { url: string },
+    name?: string,
+  ) {
+    await this.verifyHost();
+    const { frontends } = await this.catalog();
+    const frontend =
+      "url" in source
+        ? await this.frontendForURL(frontends, previewWebURL.parse(source.url))
+        : frontends.find((entry) => entry.id === source.frontendId);
+    if (!frontend || frontend.id.startsWith("window:"))
+      throw new ServiceError(
+        "Web frontend is unavailable. Refresh preview_list.",
+        404,
+      );
+    if (frontend.status === "stopped")
+      throw new ServiceError("Start this app on your Mac first.", 409);
+    return this.openSource(frontend.id, name, true);
+  }
+
+  private async frontendForURL(
+    frontends: z.infer<typeof frontendSchema>[],
+    url: string,
+  ) {
+    const existing = frontends.find(
+      (entry) => URL.parse(entry.url)?.href === url,
+    );
+    if (existing) return existing;
+    this.requireWebPreview(await this.headsetAvailable());
+    const result = await this.request("/api/frontends", "POST", { url });
+    return z.object({ frontend: frontendSchema }).parse(result).frontend;
+  }
+
+  private openSource(sourceId: string, name?: string, web = false) {
     const label = name === undefined ? undefined : previewName.parse(name);
     return this.mutate(
       "open",
       (layout) => {
         const existing = layout.windows.find(
-          (record) => this.native(record) && record.targetID === sourceId,
+          (record) => record.kind === "preview" && record.targetID === sourceId,
         );
         const id = existing?.id ?? `${this.config.hostId}:${sourceId}`;
         const record: WindowRecord = {
@@ -322,6 +426,7 @@ export class PreviewControl {
         return id;
       },
       label,
+      web,
     );
   }
   async rename(id: string, name: string) {
@@ -331,13 +436,10 @@ export class PreviewControl {
       "rename",
       (layout) => {
         const record = layout.windows.find(
-          (window) => window.id === id && this.native(window),
+          (window) => window.id === id && window.kind === "preview",
         );
         if (!record)
-          throw new ServiceError(
-            "Native preview is not open on this headset.",
-            404,
-          );
+          throw new ServiceError("Preview is not open on this headset.", 404);
         record.name = label;
         return id;
       },
@@ -348,8 +450,8 @@ export class PreviewControl {
     await this.verifyHost();
     return this.mutate("close", (layout) => {
       const record = layout.windows.find((window) => window.id === id);
-      if (record && !this.native(record))
-        throw new ServiceError("This tool only closes native previews.", 400);
+      if (record && record.kind !== "preview")
+        throw new ServiceError("This tool only closes previews.", 400);
       layout.windows = layout.windows.filter((window) => window.id !== id);
       return id;
     });
@@ -358,6 +460,7 @@ export class PreviewControl {
     operation: "show_terminal" | "open" | "rename" | "close",
     apply: (layout: WindowLayout) => string,
     requestedName?: string,
+    web = false,
   ) {
     const fields = {
       operation,
@@ -370,21 +473,31 @@ export class PreviewControl {
       const layout = await this.layout();
       const id = apply(layout);
       const expected = layout.windows.find((w) => w.id === id);
-      if (!(await this.headsetAvailable())) {
+      const owner = this.config.ownerSessionId;
+      const requiredOwner =
+        operation === "open" &&
+        owner &&
+        expected?.ownerSessionIds?.includes(owner)
+          ? owner
+          : undefined;
+      const readiness = await this.headsetAvailable();
+      if (!readiness.available) {
         this.logger?.warn("preview.write.rejected", {
           ...fields,
           attempt,
-          reason: "headset_unavailable",
+          reason: readiness.reason ?? "headset_unavailable",
         });
         throw new ServiceError(
-          "Headset preview is not available right now. No preview change was saved. Open SlopZooka on your headset and try again when connected.",
+          "Headset preview is not available right now. No preview change was saved. " +
+            previewReadinessMessage(readiness),
           503,
         );
       }
+      if (web) this.requireWebPreview(readiness);
       let saved: WindowLayout;
       let confirmation: "write_reply" | "layout_readback" = "write_reply";
       try {
-        saved = layoutSchema.parse(
+        saved = companionLayout(
           await this.request("/api/window-layout", "PUT", layout),
         );
       } catch (error) {
@@ -411,11 +524,6 @@ export class PreviewControl {
           /* Unreachable or replaced companion. Keep the outcome uncertain. */
         }
         const actual = observed?.windows.find((w) => w.id === id);
-        const requiredOwner =
-          operation === "open" &&
-          expected?.ownerSessionIds?.includes(this.config.ownerSessionId ?? "")
-            ? this.config.ownerSessionId
-            : undefined;
         if (
           !observed ||
           observed.revision < layout.revision ||
@@ -437,18 +545,23 @@ export class PreviewControl {
         saved = observed;
         confirmation = "layout_readback";
       }
-      const desiredOpen = saved.windows.some((w) => w.id === id);
-      if (expected && !desiredOpen) {
+      const actual = saved.windows.find((w) => w.id === id);
+      if (requiredOwner && !actual?.ownerSessionIds?.includes(requiredOwner)) {
         this.logger?.warn("preview.write.rejected", {
           ...fields,
           attempt,
           reason: "owner_ended",
         });
         throw new ServiceError(
-          "The owning terminal has ended. The preview was not opened.",
+          "The owning terminal has ended. Its preview request was rejected.",
           410,
         );
       }
+      if (!matchesIntent(expected, actual, requestedName, requiredOwner))
+        throw new ServiceError(
+          "The companion did not save the requested preview change. Check preview_list.",
+          409,
+        );
       this.logger?.info("preview.write.confirmed", {
         ...fields,
         attempt,
@@ -459,7 +572,7 @@ export class PreviewControl {
       return {
         preview_id: id,
         revision: saved.revision,
-        desired_open: desiredOpen,
+        desired_open: actual !== undefined,
         status: "desired_state_acknowledged",
         confirmation,
         visibility: "not_observed",

@@ -16,7 +16,7 @@ final class LauncherState: ObservableObject {
             self.ownersUnavailable = false
             self.repoState = .idle
             self.workspaceState = .idle
-            self.codexState = .idle
+            self.threadState = .idle
             self.feedback = nil
             guard !self.client.needsPairing else { return }
             self.catalogTask = Task { [weak self] in
@@ -24,8 +24,7 @@ final class LauncherState: ObservableObject {
                 async let workspaces: Void = self.loadWorkspaces(hostID: target.id)
                 async let repositories: Void = self.loadRepositories(hostID: target.id)
                 async let owners: Void = self.loadOwners(hostID: target.id)
-                async let codex: Void = self.loadCodexThreads(hostID: target.id)
-                _ = await (workspaces, repositories, owners, codex)
+                _ = await (workspaces, repositories, owners)
             }
         }
     }
@@ -43,14 +42,13 @@ final class LauncherState: ObservableObject {
     @Published private(set) var catalogHostID: String?
     @Published private(set) var repoState: CatalogState<RecentReposResponse> = .idle
     @Published private(set) var workspaceState: CatalogState<RecentWorkspacesResponse> = .idle
-    @Published private(set) var codexState: CatalogState<CodexThreadsResponse> = .idle
+    @Published private(set) var threadState: CatalogState<ThreadCatalog> = .idle
     @Published var selectedTool: LaunchTarget = .codex
     @Published var searchText = ""
     @Published var repoCreationError: String?
     private enum Operation: Equatable {
         case launchRepo(String)
         case reopenWorkspace(String)
-        case resumeThread(String)
         case createRepo(UUID)
         case archiveWorkspace
         case pruneWorkspaces
@@ -58,27 +56,17 @@ final class LauncherState: ObservableObject {
     @Published private var operation: Operation?
     var busyRepoID: String? { if case .launchRepo(let id) = operation { return id }; return nil }
     var busyWorkspaceID: String? { if case .reopenWorkspace(let id) = operation { return id }; return nil }
-    var busyThreadID: String? { if case .resumeThread(let id) = operation { return id }; return nil }
     var isCreatingRepo: Bool { if case .createRepo = operation { return true }; return false }
     var isPruningMissingWorkspaces: Bool { operation == .pruneWorkspaces }
     @Published var feedback: LaunchFeedback?
-    var launchTerminal: ((String, String, String?) async throws -> Void)?
-    var resumeThread: ((String, String) async throws -> Void)?
+    var launchWindow: ((String, String, LaunchTarget) async throws -> Void)?
     var isMutatingWorkspace: Bool { operation != nil }
     var filteredRepos: [RecentRepoSummary] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         return query.isEmpty
             ? recentRepos : recentRepos.filter { $0.nameWithOwner.localizedCaseInsensitiveContains(query) }
     }
-    var filteredCodexThreads: [CodexThreadSummary] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Array((codexState.value?.threads ?? []).prefix(25)).filter {
-            query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.cwd.localizedCaseInsensitiveContains(query)
-                || threadRepository($0)?.localizedCaseInsensitiveContains(query) == true
-        }
-    }
-
-    func threadRepository(_ thread: CodexThreadSummary) -> String? {
+    func threadRepository(_ thread: ThreadSummary) -> String? {
         if let repository = thread.repository { return repository }
         // Worktree and checkout paths are Mac paths. Match on directory boundaries.
         let paths = recentWorkspaces.flatMap { workspace in
@@ -94,24 +82,6 @@ final class LauncherState: ObservableObject {
         return repository.split(separator: "/").first.map(String.init)
     }
 
-    func loadCodexThreads(hostID: String) async {
-        await load(\.codexState, hostID: hostID, fetch: client.codexThreads)
-    }
-
-    func resume(_ thread: CodexThreadSummary) async {
-        guard operation == nil, thread.available, let target = client.current else { return }
-        let nextOperation = Operation.resumeThread(thread.id)
-        operation = nextOperation
-        defer { if operation == nextOperation { operation = nil } }
-        do {
-            guard let resumeThread else { throw CompanionError(message: "Window gateway is unavailable") }
-            try await resumeThread(thread.id, target.id)
-        } catch {
-            guard !Task.isCancelled, client.current == target else { return }
-            feedback = LaunchFeedback(message: error.localizedDescription, style: .error)
-        }
-    }
-
     func persistSelectedTool() { UserDefaults.standard.set(selectedTool.rawValue, forKey: "selectedTool") }
     func preferredOwnerLogin() -> String? {
         let saved = UserDefaults.standard.string(forKey: "newRepoOwnerLogin")
@@ -119,25 +89,44 @@ final class LauncherState: ObservableObject {
     }
 
     func loadRepositories(hostID: String) async {
-        await load(\.repoState, hostID: hostID, fetch: client.repositories)
+        if let result = await load(\.repoState, hostID: hostID, fetch: client.repositories) {
+            publishWidgetProjects(hostID: hostID, repositories: result.repos.map(\.nameWithOwner))
+        }
     }
     func loadWorkspaces(hostID: String) async {
-        await load(\.workspaceState, hostID: hostID, fetch: client.workspaces)
+        if let result = await load(\.workspaceState, hostID: hostID, fetch: client.workspaces) {
+            publishWidgetProjects(hostID: hostID,
+                workspaceRepositories: result.workspaces.filter(\.existsOnDisk).map(\.repo.nameWithOwner))
+        }
+    }
+    func loadThreads(hostID: String) async {
+        _ = await load(\.threadState, hostID: hostID, fetch: client.threadCatalog)
     }
     private func load<Value>(
         _ state: ReferenceWritableKeyPath<LauncherState, CatalogState<Value>>,
         hostID: String, fetch: @MainActor (String) async throws -> Value
-    ) async {
-        guard !Task.isCancelled, let target = client.current, target.id == hostID else { return }
+    ) async -> Value? {
+        guard !Task.isCancelled, let target = client.current, target.id == hostID else { return nil }
         let requestID = UUID()
         self[keyPath: state] = .loading(requestID)
         do {
             let result = try await fetch(hostID)
-            guard !Task.isCancelled, target == client.current, self[keyPath: state].requestID == requestID else { return }
+            guard !Task.isCancelled, target == client.current, self[keyPath: state].requestID == requestID else { return nil }
             self[keyPath: state] = .loaded(result)
+            return result
         } catch {
-            guard !Task.isCancelled, target == client.current, self[keyPath: state].requestID == requestID else { return }
+            guard !Task.isCancelled, target == client.current, self[keyPath: state].requestID == requestID else { return nil }
             self[keyPath: state] = .failure(error.localizedDescription)
+            return nil
+        }
+    }
+    private func publishWidgetProjects(hostID: String, repositories: [String]? = nil, workspaceRepositories: [String]? = nil) {
+        guard !Task.isCancelled, client.current?.id == hostID, let file = LauncherWidgetCatalog.sharedFile else { return }
+        do {
+            try LauncherWidgetCatalog.publish(hostID: hostID, repositories: repositories,
+                workspaceRepositories: workspaceRepositories, to: file)
+        } catch {
+            AppLog("launcher-widget").error("catalog.publish.failed", error: error)
         }
     }
     private func loadOwners(hostID: String) async {
@@ -154,16 +143,16 @@ final class LauncherState: ObservableObject {
     }
 
     func launch(_ repo: RecentRepoSummary) async {
-        let profile = selectedTool.queryValue
+        let target = selectedTool
         await mutateWorkspace(.launchRepo(repo.id)) { hostID in
-            let workspace = try await client.launchWorkspace(hostID: hostID, nameWithOwner: repo.nameWithOwner, profile: profile)
-            try await startSession(workspace: workspace, hostID: hostID, profile: profile)
+            let workspace = try await client.launchWorkspace(hostID: hostID, nameWithOwner: repo.nameWithOwner, profile: target.workspaceProfile)
+            try await openWorkspace(workspace, hostID: hostID, target: target)
         }
     }
 
     func createRepoAndLaunch(owner: String?, repoName: String, isPrivate: Bool) async -> Bool {
         guard !isMutatingWorkspace, client.isReady, let hostID = client.current?.id else { return false }
-        let profile = selectedTool.queryValue
+        let target = selectedTool
         let creation = Operation.createRepo(UUID())
         operation = creation
         repoCreationError = nil
@@ -171,11 +160,11 @@ final class LauncherState: ObservableObject {
             if operation == creation { operation = nil }
         }
         do {
-            let workspace = try await client.createRepository(hostID: hostID, owner: owner, name: repoName, isPrivate: isPrivate, profile: profile)
+            let workspace = try await client.createRepository(hostID: hostID, owner: owner, name: repoName, isPrivate: isPrivate, profile: target.workspaceProfile)
             try Task.checkCancellation()
             guard operation == creation else { return false }
             if let owner { UserDefaults.standard.set(owner, forKey: "newRepoOwnerLogin") }
-            try await startSession(workspace: workspace, hostID: hostID, profile: profile)
+            try await openWorkspace(workspace, hostID: hostID, target: target)
             await loadWorkspaces(hostID: hostID)
             await loadRepositories(hostID: hostID)
             return true
@@ -192,17 +181,18 @@ final class LauncherState: ObservableObject {
     }
 
     func reopen(_ workspace: WorkspaceSummary) async {
-        let profile = selectedTool.queryValue
+        let target = selectedTool
         await mutateWorkspace(.reopenWorkspace(workspace.id)) { hostID in
-            let result = try await client.reopenWorkspace(hostID: hostID, id: workspace.id, profile: profile)
-            try await startSession(workspace: result, hostID: hostID, profile: profile)
+            let result = try await client.reopenWorkspace(hostID: hostID, id: workspace.id, profile: target.workspaceProfile)
+            try await openWorkspace(result, hostID: hostID, target: target)
         }
     }
 
-    private func startSession(workspace: LaunchWorkspaceResponse, hostID: String, profile: String?) async throws {
+    private func openWorkspace(_ workspace: LaunchWorkspaceResponse, hostID: String, target: LaunchTarget) async throws {
         try Task.checkCancellation()
-        guard let launchTerminal else { throw CompanionError(message: "Window gateway is unavailable") }
-        try await launchTerminal(workspace.workspaceId, hostID, profile)
+        guard client.current?.id == hostID else { throw CancellationError() }
+        guard let launchWindow else { throw CompanionError(message: "Window gateway is unavailable") }
+        try await launchWindow(workspace.workspaceId, hostID, target)
         feedback = LaunchFeedback(message: "\(workspace.repo.nameWithOwner) • \(workspace.branchName)", style: .success)
     }
 

@@ -2,6 +2,11 @@ import SwiftUI
 
 private let voiceAccent = Color("AccentHighlight")
 
+enum WindowVoiceControlLayout {
+    static let hitSize: CGFloat = 120
+    static let edgeInset: CGFloat = 20
+}
+
 struct TerminalVoiceButton: View {
     let id: String
     let isAvailable: Bool
@@ -118,7 +123,7 @@ struct VoiceControlButton<Content: View>: View {
                 .foregroundStyle(.white)
                 .frame(width: 88, height: 88)
                 .glassBackgroundEffect(in: Circle())
-                .frame(width: 120, height: 120)
+                .frame(width: WindowVoiceControlLayout.hitSize, height: WindowVoiceControlLayout.hitSize)
                 .contentShape(.interaction, Circle())
         }
         .buttonStyle(.plain)
@@ -207,6 +212,8 @@ struct TerminalVoiceOverlay: ViewModifier {
     @State private var submitSound = TerminalVoiceSubmitSound()
     @State private var submitPulse = false
 
+    private var canCancel: Bool { voice.targetID == id && voice.mode == mode && !voice.isSubmitting }
+
     func body(content: Content) -> some View {
         content
             .overlay {
@@ -220,7 +227,7 @@ struct TerminalVoiceOverlay: ViewModifier {
                 // Keep the glass surface mounted at its centered geometry. Only
                 // opacity changes; closing never presents/dismisses glass from
                 // the microphone's interaction origin.
-                TerminalVoiceDraft(id: id, transcriptOnly: mode == .terminal && voice.mode != .rename)
+                TerminalVoiceDraft(id: id, transcriptOnly: mode.usesWindowMicrophone && voice.mode != .rename)
                     .transaction { $0.animation = nil }
                     .frame(maxWidth: 520)
                     .padding(20)
@@ -230,17 +237,15 @@ struct TerminalVoiceOverlay: ViewModifier {
                     .accessibilityHidden(voice.targetID != id)
             }
             .overlay(alignment: .bottomTrailing) {
-                if mode != .coordinator {
+                if mode.usesWindowMicrophone {
                     VStack(spacing: 0) {
-                        VoiceDraftCancelButton(
-                            isVisible: voice.targetID == id && voice.mode == .terminal && !voice.isSubmitting
-                        ) {
-                            if voice.targetID == id && voice.mode == .terminal && !voice.isSubmitting { voice.stop() }
+                        VoiceDraftCancelButton(isVisible: canCancel) {
+                            if canCancel { voice.stop() }
                         }
                         TerminalVoiceButton(id: id, isAvailable: isAvailable, mode: mode)
                     }
                     .fixedSize()
-                    .padding(20)
+                    .padding(WindowVoiceControlLayout.edgeInset)
                 }
             }
             .onChange(of: voice.mode == .rename ? canRename : isAvailable) { _, available in

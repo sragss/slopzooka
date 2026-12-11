@@ -10,16 +10,18 @@ struct ContentView: View {
         var id: String { rawValue }
     }
     @State private var activeSheet: Sheet?
+    @State private var widgetProject: LauncherWidgetProject?
     @State private var createRepoTask: Task<Void, Never>?
     @FocusState private var projectSearchFocused: Bool
 
     var body: some View {
         Group {
             if client.hasWorkspace {
-                workspace.frame(width: 910, height: 580)
+                workspace.frame(minWidth: 760, maxWidth: .infinity, minHeight: 500, maxHeight: .infinity)
             } else {
                 MacConnectionFlow(isSetup: true)
-                    .frame(width: 550, height: 480)
+                    .frame(maxWidth: 550)
+                    .frame(minWidth: 550, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
             }
         }
         .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 32))
@@ -56,10 +58,19 @@ struct ContentView: View {
         .onChange(of: state.selectedTool) { _, _ in
             state.persistSelectedTool()
         }
+        .onOpenURL { url in
+            let project = LauncherWidgetProject(url: url)
+            guard project != nil || url == LauncherWidgetProject.launcherURL else { return }
+            projectSearchFocused = false
+            widgetProject = project
+            section = .repos
+            AppLog("launcher-widget").info("shortcut.opened", ["hasProject": String(project != nil)])
+        }
+        .handlesExternalEvents(preferring: [LauncherWidgetProject.sceneMatch], allowing: [LauncherWidgetProject.sceneMatch])
     }
 
     private enum LauncherSection: String, CaseIterable, Identifiable {
-        case repos = "Projects", worktrees = "Terminals", threads = "Threads", frontends = "Frontends"
+        case threads = "Threads", running = "Running", repos = "Projects", worktrees = "Terminals", frontends = "Frontends"
         var id: Self { self }
         var title: String {
             switch self {
@@ -73,6 +84,7 @@ struct ContentView: View {
             case .repos: "folder"
             case .worktrees: "point.topleft.down.to.point.bottomright.curvepath"
             case .threads: "text.bubble"
+            case .running: "play.circle"
             case .frontends: "globe"
             }
         }
@@ -157,24 +169,25 @@ struct ContentView: View {
             if let feedback = state.feedback { feedbackBanner(feedback) }
             switch section {
             case .repos:
-                projectsContent
+                if let widgetProject, widgetProject.hostID != client.current?.id {
+                    widgetProjectHeading(widgetProject)
+                    compactEmptyView("Connect to the Mac you selected this project from.")
+                    Button("Connection Settings") { activeSheet = .connection }
+                } else {
+                    projectsContent
+                }
             case .worktrees:
                 worktreesContent
             case .threads:
-                HStack {
-                    sectionHeading("Recent Codex threads", count: state.filteredCodexThreads.count)
-                    Button {
-                        if let hostID = client.current?.id { Task { await state.loadCodexThreads(hostID: hostID) } }
-                    } label: {
-                        Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
-                            .accessibilityHidden(true)
-                    }
-                    .buttonStyle(.bordered).buttonBorderShape(.circle)
-                    .disabled(!client.isReady)
-                    .accessibilityLabel("Refresh Codex threads")
+                if let hostID = state.catalogHostID {
+                    searchField("Search threads or repos")
+                        .disabled(!client.isReady)
+                    ThreadsLauncher(hostID: hostID).id(hostID).disabled(!client.isReady)
                 }
-                searchField("Search threads or repos")
-                codexThreadsContent.disabled(!client.isReady)
+            case .running:
+                if let hostID = state.catalogHostID {
+                    RunningLauncher(hostID: hostID).id(hostID)
+                }
             case .frontends:
                 FrontendListView(hostID: state.catalogHostID).disabled(!client.isReady)
             }
@@ -182,13 +195,16 @@ struct ContentView: View {
     }
 
     private var worktreesContent: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        let exitedTerminals = windows.terminalSessions.filter {
+            !$0.isRunning && windows.reference(for: $0.id)?.hostID == state.catalogHostID
+        }
+        return VStack(alignment: .leading, spacing: 20) {
             HStack {
                 toolPicker
                 Spacer()
-                if !windows.terminalSessions.isEmpty {
-                    Menu("Reopen Terminal", systemImage: "terminal") {
-                        ForEach(windows.terminalSessions) { session in
+                if !exitedTerminals.isEmpty {
+                    Menu("Exited Terminals", systemImage: "terminal") {
+                        ForEach(exitedTerminals) { session in
                             Button(session.payload.displayTitle) {
                                 do { try windows.open(id: session.id) }
                                 catch { state.feedback = LaunchFeedback(message: error.localizedDescription, style: .error) }
@@ -203,7 +219,8 @@ struct ContentView: View {
                 .disabled(!client.isReady || state.isMutatingWorkspace)
             }
             searchField("Search worktrees or branches")
-            quickWorkspaceContent
+            quickWorkspaceContent(matchingWorkspaces, emptyMessage:
+                state.searchText.isEmpty ? "Your worktrees will appear here." : "No matching worktrees.")
         }
     }
 
@@ -224,7 +241,11 @@ struct ContentView: View {
                 }
                 .disabled(!client.isReady || state.isMutatingWorkspace)
             }
-            searchField("Search repos")
+            if let widgetProject {
+                widgetProjectHeading(widgetProject)
+            } else {
+                searchField("Search repos")
+            }
             if state.repoState.value?.githubUnavailable == true {
                 HStack {
                     Text("GitHub repos are unavailable on your Mac.").foregroundStyle(.secondary)
@@ -237,6 +258,12 @@ struct ContentView: View {
                 .font(.footnote)
             }
             quickRepoContent.disabled(!client.isReady)
+            if let widgetProject {
+                Divider()
+                quickWorkspaceContent(state.recentWorkspaces.filter {
+                    widgetProject.matches(hostID: state.catalogHostID, repository: $0.repo.nameWithOwner)
+                }, emptyMessage: "No worktrees for this project.")
+            }
         }
     }
 
@@ -271,63 +298,18 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder
-    private var codexThreadsContent: some View {
-        switch state.codexState {
-        case .idle, .loading:
-            compactLoadingView(title: "Loading Codex threads...")
-        case .failure(let message):
-            compactFailureView(message: message)
-        case .loaded:
-            if state.filteredCodexThreads.isEmpty {
-                compactEmptyView(state.searchText.isEmpty ? "No saved Codex threads." : "No matching Codex threads.")
-            } else {
-                LazyVStack(spacing: 10) {
-                    ForEach(state.filteredCodexThreads) { thread in
-                        let repository = state.threadRepository(thread)
-                        let project = repository?.replacingOccurrences(of: "~local/", with: "", options: .anchored)
-                            ?? thread.folderName
-                        Button {
-                            projectSearchFocused = false
-                            Task { await state.resume(thread) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                RepositoryAvatar(owner: repository.flatMap(state.threadAvatarOwner), hostID: state.catalogHostID,
-                                                 fallbackIcon: repository == nil ? "text.bubble" : "folder")
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(thread.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                    Text(project).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                                    if !thread.available {
-                                        Text("Missing on Mac").font(.caption).foregroundStyle(.orange)
-                                    }
-                                }
-                                Spacer(minLength: 0)
-                                if state.busyThreadID == thread.id {
-                                    ProgressView().scaleEffect(0.8)
-                                } else {
-                                    TimelineView(.periodic(from: .now, by: 60)) { context in
-                                        Text(thread.age(at: context.date))
-                                    }
-                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                        .padding(.horizontal, 8).padding(.vertical, 4)
-                                        .background(.quaternary, in: Capsule())
-                                    Image(systemName: "arrow.up.forward").font(.caption).foregroundStyle(.secondary)
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .hoverEffectDisabled()
-                        .disabled(state.isMutatingWorkspace || !thread.available)
-                        .accessibilityHint(thread.available ? "Resumes this Codex thread" : "The folder is missing on the Mac")
-                        .modifier(LauncherRowSurface())
-                    }
-                }
-            }
+    private func widgetProjectHeading(_ project: LauncherWidgetProject) -> some View {
+        HStack {
+            Label(project.repository, systemImage: "folder")
+                .font(.headline)
+            Spacer()
+            Button("All Projects") { widgetProject = nil }
         }
+    }
+
+    private var matchingRepos: [RecentRepoSummary] {
+        guard let widgetProject else { return state.filteredRepos }
+        return state.recentRepos.filter { widgetProject.matches(hostID: client.current?.id, repository: $0.nameWithOwner) }
     }
 
     private var matchingWorkspaces: [WorkspaceSummary] {
@@ -348,18 +330,17 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private var quickWorkspaceContent: some View {
+    private func quickWorkspaceContent(_ workspaces: [WorkspaceSummary], emptyMessage: String) -> some View {
         switch state.workspaceState {
         case .idle, .loading:
             compactLoadingView(title: "Loading worktrees...")
         case .failure(let message):
             compactFailureView(message: message)
         case .loaded:
-            if matchingWorkspaces.isEmpty {
-                compactEmptyView(
-                    state.searchText.isEmpty ? "Your worktrees will appear here." : "No matching worktrees.")
+            if workspaces.isEmpty {
+                compactEmptyView(emptyMessage)
             } else {
-                let groups = Dictionary(grouping: matchingWorkspaces) { $0.repo.nameWithOwner }
+                let groups = Dictionary(grouping: workspaces) { $0.repo.nameWithOwner }
                 let order = orderedWorktreeRepos(in: groups)
                 let sessions = windows.terminalSessions.filter { windows.reference(for: $0.id)?.hostID == state.catalogHostID }
                 let sessionsByWorktree = Dictionary(grouping: sessions, by: \.payload.workspaceId)
@@ -425,10 +406,11 @@ struct ContentView: View {
         case .failure(let message):
             compactFailureView(message: message)
         case .loaded:
-            let quickRepos = state.filteredRepos
+            let quickRepos = matchingRepos
 
             if quickRepos.isEmpty {
-                compactEmptyView(state.searchText.isEmpty ? "No recent repos yet." : "No matching repos.")
+                compactEmptyView(widgetProject == nil && state.searchText.isEmpty
+                    ? "No recent repositories yet." : "No matching repositories.")
             } else {
                 LazyVStack(spacing: 10) {
                     ForEach(quickRepos) { repo in

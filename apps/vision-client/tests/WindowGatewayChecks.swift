@@ -28,6 +28,8 @@ enum Fixture {
     static var beforeRenameReply: (() async throws -> Void)?
     static var beforeResumeReply: (() async throws -> Void)?
     static var resumeIDs: [String] = []
+    static var closedThreadViewers: [String] = []
+    static var threadVoiceBodies: [[String: Any]] = []
     static var api: CompanionClient {
         let client = CompanionClient(defaults: CompanionTestPreferences.defaults, credentials: testCredentials(), exchange: exchange)
         let base = URL(string: "http://fixture.invalid:7777")!
@@ -44,7 +46,30 @@ enum Fixture {
         let base = origin(request.url!)
         let path = request.url!.path, method = request.httpMethod ?? "GET", body = request.httpBody
         requests.append("\(method) \(path)")
-        if method == "POST", path.hasPrefix("/api/codex/threads/"), path.hasSuffix("/resume") {
+        if method == "POST", path == "/api/threads/codex" {
+            let input = try JSONSerialization.jsonObject(with: body!) as! [String: String]
+            precondition(input["workspaceId"] == "codex-directory" && input["requestId"] != nil)
+            return try json(["thread": ["provider": "codex", "id": "00000000-0000-4000-8000-000000000003",
+                "title": "New thread", "cwd": "/original/folder", "updatedAt": 2000, "canResumeTerminal": true]], for: request)
+        }
+        if method == "POST", path == "/api/workspaces/codex-directory/sessions" {
+            let input = try JSONSerialization.jsonObject(with: body!) as! [String: String]
+            precondition(input["profile"] == "codex")
+            let session = HostSession(id: input["sessionId"]!, workspaceId: "codex-directory", title: "Codex CLI", cwd: "/original/folder")
+            sessions[base.host!, default: []].append(session)
+            return try json(["session": sessionJSON(session)], for: request)
+        }
+        if method == "POST", path.hasPrefix("/api/threads/"), path.hasSuffix("/viewer-close") {
+            let input = try JSONSerialization.jsonObject(with: body!) as! [String: String]
+            closedThreadViewers.append(input["viewerId"]!)
+            return try json(["ok": true], for: request)
+        }
+        if method == "POST", path.hasPrefix("/api/threads/codex/"), path.hasSuffix("/turns") {
+            let input = try JSONSerialization.jsonObject(with: body!) as! [String: Any]
+            threadVoiceBodies.append(input)
+            return try json(["ok": true], for: request)
+        }
+        if method == "POST", path.hasPrefix("/api/threads/"), path.hasSuffix("/resume") {
             let input = try JSONSerialization.jsonObject(with: body!) as! [String: String]
             let id = input["sessionId"]!
             resumeIDs.append(id)
@@ -56,7 +81,6 @@ enum Fixture {
             if let callback = beforeResumeReply { beforeResumeReply = nil; try await callback() }
             return try json(["session": sessionJSON(sessions[key]![0])], for: request)
         }
-        if path == "/api/codex/threads" { return try json(["threads": []], for: request) }
         if method == "DELETE", path.hasPrefix("/api/sessions/") {
             if let callback = beforeEndSessionReply { beforeEndSessionReply = nil; try await callback() }
             let key = base.host!, id = String(path.dropFirst("/api/sessions/".count))
@@ -253,14 +277,26 @@ struct WindowGatewayChecks {
             title: "Shell", cwd: "/project")
         let closedSession = HostSession(id: "closed-session", workspaceId: "workspace",
             title: "Detached", cwd: "/project")
-        await gateway.client.onSessionSnapshot?(HostSessionsResponse(sessions: [session, closedSession]), target)
+        let exitedSession = HostSession(id: "exited-session", workspaceId: "workspace",
+            title: "Exited", cwd: "/project", status: "exited")
+        let endingSession = HostSession(id: "ending-session", workspaceId: "workspace",
+            title: "Ending", cwd: "/project", status: "running", ending: true)
+        let writer = ThreadSummary(provider: .codex, id: "00000000-0000-4000-8000-000000000009",
+            title: "Idle writer", cwd: "/project", updatedAt: 2000, canResumeTerminal: true, pinned: nil, live: false)
+        let runningSnapshot = HostSessionsResponse(
+            sessions: [session, closedSession, exitedSession, endingSession], codexWriters: [writer])
+        await gateway.client.onSessionSnapshot?(runningSnapshot, target)
         await until { gateway.previewPayload(for: preview.id) != nil }
         precondition(opened == [preview.id], "An OS-restored scene is reused; only missing windows are opened")
         precondition(gateway.terminalPayload(for: terminal.id) != nil)
+        precondition(gateway.runningTerminals(hostID: hostID).map(\.id) == [terminal.id, closedSession.id])
+        precondition(gateway.runningCodexThreads(hostID: hostID) == [writer])
+        precondition(gateway.runningTerminals(hostID: "another-mac").isEmpty)
+        precondition(gateway.runningCodexThreads(hostID: "another-mac") == nil)
         var idleUpdates = 0
         let idleObserver = gateway.objectWillChange.sink { idleUpdates += 1 }
         gateway.observe(id: terminal.id, isPresented: true, isFocused: true)
-        await gateway.client.onSessionSnapshot?(HostSessionsResponse(sessions: [session, closedSession]), target)
+        await gateway.client.onSessionSnapshot?(runningSnapshot, target)
         idleObserver.cancel()
         precondition(idleUpdates == 0, "Unchanged polling and repeated scene observation must not invalidate every launcher/window")
         let beforeCoordinator = Fixture.requests
@@ -305,6 +341,7 @@ struct WindowGatewayChecks {
         gateway.observe(id: terminal.id, isPresented: false, isFocused: false)
         gateway.detachPresenter(presenterID)
         await gateway.client.onSessionSnapshot?(HostSessionsResponse(sessions: [session]), target)
+        precondition(gateway.runningCodexThreads(hostID: hostID) == nil, "An older service clears stale writer data")
         precondition(Fixture.layouts[base.host!]!.windows.count == 2, "Background and disconnect never close saved windows")
         precondition(opened.count == 1)
         precondition(gateway.terminalSessions.first?.isPresented == false)
@@ -843,6 +880,29 @@ struct WindowGatewayChecks {
         try await checkPreviewRenameRebase()
 
         try await checkCodexResume()
+        checkThreadApprovalObservation()
+    }
+
+    static func checkThreadApprovalObservation() {
+        let suite = "ApprovalChime.\(UUID().uuidString)"
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        precondition(ThreadApprovalObservation.chimeEnabled(in: preferences))
+        preferences.set(false, forKey: ThreadApprovalObservation.chimeEnabledKey)
+        precondition(!ThreadApprovalObservation.chimeEnabled(in: preferences), "An explicit mute overrides the default")
+        var approvals = ThreadApprovalObservation()
+        precondition(!approvals.hasPending)
+        precondition(!approvals.observe(["already-pending"]) && approvals.hasPending,
+            "Restoring a window should show existing approvals silently")
+        precondition(!approvals.observe(["already-pending"]))
+        precondition(approvals.observe(["new-approval", "already-pending"]))
+        precondition(!approvals.observe(["already-pending", "new-approval"]),
+            "Replayed or reordered snapshots should be silent")
+        precondition(!approvals.observe(["new-approval"]) && approvals.hasPending)
+        precondition(!approvals.observe([]) && !approvals.hasPending,
+            "Resolving the last approval should clear the badge silently")
+        precondition(approvals.observe(["next-approval"]))
+        print("PASS: thread approvals show a silent baseline, cue new requests, and clear on resolution")
     }
 
     @MainActor
@@ -899,12 +959,15 @@ struct WindowGatewayChecks {
         let gateway = WindowGateway(persistence: WindowPersistence(defaults: defaults), client: client)
         var opened: [String] = []
         gateway.attachPresenter(UUID()) { if case .open(let window) = $0 { opened.append(window.id) } }
-        let thread = CodexThreadSummary(id: "00000000-0000-4000-8000-000000000001", title: "Saved thread",
-            cwd: "/original/folder", updatedAt: 2000, available: true)
+        let thread = ThreadSummary(provider: .codex, id: "00000000-0000-4000-8000-000000000001", title: "Saved thread",
+            cwd: "/original/folder", updatedAt: 2000, canResumeTerminal: true, pinned: nil, live: nil)
         Fixture.beforeResumeReply = { throw URLError(.networkConnectionLost) }
-        await gateway.launcher.resume(thread)
-        precondition(opened.isEmpty && gateway.launcher.feedback?.style == .error)
-        await gateway.launcher.resume(thread)
+        do {
+            try await gateway.resumeThreadTerminal(thread, hostID: "codex-host")
+            preconditionFailure("Expected lost reply")
+        } catch {}
+        precondition(opened.isEmpty)
+        try await gateway.resumeThreadTerminal(thread, hostID: "codex-host")
         precondition(Fixture.resumeIDs.count == 2 && Fixture.resumeIDs[0] == Fixture.resumeIDs[1],
             "A lost resume reply must retain the operation ID")
         let id = Fixture.resumeIDs[0]
@@ -916,7 +979,7 @@ struct WindowGatewayChecks {
         precondition(Fixture.sessions[base.host!]!.first?.codexThreadId == thread.id)
         gateway.observe(id: id, isPresented: true, isFocused: true)
         gateway.close(id: id)
-        await gateway.launcher.resume(thread)
+        try await gateway.resumeThreadTerminal(thread, hostID: "codex-host")
         precondition(opened == [id, id] && Fixture.sessions[base.host!]?.count == 1,
             "Resuming after an explicit close must reopen the existing terminal")
         gateway.observe(id: id, isPresented: true, isFocused: true)
@@ -933,26 +996,70 @@ struct WindowGatewayChecks {
 
         var closeRelease: CheckedContinuation<Void, Never>?
         Fixture.beforeResumeReply = { await withCheckedContinuation { closeRelease = $0 } }
-        let closing = Task { await gateway.launcher.resume(thread) }
+        let closing = Task { try await gateway.resumeThreadTerminal(thread, hostID: "codex-host") }
         await until { closeRelease != nil }
         gateway.close(id: id)
         closeRelease!.resume()
-        await closing.value
+        try await closing.value
         precondition(opened == [id, id] && WindowPersistence(defaults: defaults).windows(hostID: "codex-host").isEmpty,
             "An explicit close must win over an older resume reply")
 
-        let other = CodexThreadSummary(id: "00000000-0000-4000-8000-000000000002", title: "Other",
-            cwd: "/original/folder", updatedAt: 2000, available: true)
+        let other = ThreadSummary(provider: .codex, id: "00000000-0000-4000-8000-000000000002", title: "Other",
+            cwd: "/original/folder", updatedAt: 2000, canResumeTerminal: true, pinned: nil, live: nil)
         var release: CheckedContinuation<Void, Never>?
         Fixture.beforeResumeReply = { await withCheckedContinuation { release = $0 } }
-        let late = Task { await gateway.launcher.resume(other) }
+        let late = Task { try? await gateway.resumeThreadTerminal(other, hostID: "codex-host") }
         await until { release != nil }
         let elsewhere = URL(string: "http://elsewhere.invalid:7777")!
         try client.accept(fixtureHealth("other-host", endpoint: elsewhere), endpoint: elsewhere, authenticated: true)
         release!.resume()
-        await late.value
+        _ = await late.value
         precondition(opened == [id, id], "A late resume cannot open a window after switching Macs")
-        print("PASS: Codex resumes preserve retry identity, reopen through the gateway, recover without launching, and reject late host replies")
+        let threadStore = WindowPersistence(defaults: defaults)
+        let threadRecord = WindowRecord(id: "codex-thread-scene", kind: .thread, targetID: thread.key)
+        try threadStore.set(WindowReference(hostID: "codex-host", window: threadRecord), isOpen: true)
+        let threadGateway = WindowGateway(persistence: WindowPersistence(defaults: defaults), client: client)
+        var restoredThreads: [WindowRecord] = []
+        threadGateway.attachPresenter(UUID()) { if case .open(let window) = $0 { restoredThreads.append(window) } }
+        precondition(restoredThreads == [threadRecord])
+        precondition(threadGateway.threadTarget(for: threadRecord.id)?.threadID == thread.id)
+        let viewerID = threadGateway.threadViewerID(for: threadRecord.id)!
+        threadGateway.observe(id: threadRecord.id, isPresented: true, isFocused: true)
+        precondition(!threadGateway.canDictateThread(threadRecord.id))
+        threadGateway.updateThreadVoice(threadRecord.id, viewerID: viewerID, available: true)
+        precondition(threadGateway.canDictateThread(threadRecord.id))
+        let dictated = TerminalVoiceCommand(targetID: threadRecord.id, commandID: UUID().uuidString,
+            text: "Review the changes", destination: .thread)
+        try await threadGateway.submitThreadDictation(dictated)
+        let sent = Fixture.threadVoiceBodies.last!
+        precondition(sent["viewerId"] as? String == viewerID.uuidString)
+        precondition(sent["requestId"] as? String == dictated.commandID && sent["text"] as? String == dictated.text)
+        precondition(sent["allowSteering"] as? Bool == true)
+        precondition(Fixture.requests.contains("POST /api/threads/codex/\(thread.id)/turns"))
+        threadGateway.observe(id: threadRecord.id, isPresented: false, isFocused: false)
+        precondition(!threadGateway.canDictateThread(threadRecord.id))
+        precondition(threadGateway.threadViewerID(for: threadRecord.id) == viewerID)
+        precondition(Fixture.closedThreadViewers.isEmpty)
+        precondition(WindowPersistence(defaults: defaults).windows(hostID: "codex-host") == [threadRecord])
+        threadGateway.close(id: threadRecord.id)
+        precondition(threadGateway.threadViewerID(for: threadRecord.id) == nil)
+        precondition(WindowPersistence(defaults: defaults).windows(hostID: "codex-host").isEmpty)
+        try threadGateway.open(id: threadRecord.id)
+        precondition(threadGateway.threadViewerID(for: threadRecord.id) != viewerID)
+        threadGateway.observe(id: threadRecord.id, isPresented: true, isFocused: true)
+        threadGateway.updateThreadVoice(threadRecord.id, viewerID: viewerID, available: true)
+        precondition(!threadGateway.canDictateThread(threadRecord.id), "A retired viewer cannot enable dictation")
+        await until { Fixture.closedThreadViewers == [viewerID.uuidString] }
+        print("PASS: Codex resumes preserve retry identity, and explicit thread close retires only the old viewer")
+
+        let launch = threadGateway.launcher.launchWindow!
+        try await launch("codex-directory", "other-host", .codexThread)
+        precondition(restoredThreads.last?.kind == .thread)
+        precondition(!Fixture.requests.contains("POST /api/workspaces/codex-directory/sessions"))
+        try await launch("codex-directory", "other-host", .codex)
+        precondition(restoredThreads.last?.kind == .terminal)
+        precondition(Fixture.requests.filter { $0 == "POST /api/threads/codex" }.count == 1)
+        print("PASS: Codex and Codex CLI open different windows in the selected worktree")
     }
 
     @MainActor
@@ -1014,7 +1121,9 @@ struct WindowGatewayChecks {
         precondition(!Fixture.requests.dropFirst(requestStart).contains(where: { $0.hasPrefix("DELETE") }))
 
         gateway.observe(id: window.id, isPresented: false, isFocused: false)
-        try gateway.open(id: window.id)
+        let reopen = gateway.runningTerminals(hostID: target.id).first { $0.id == window.id }
+        precondition(reopen != nil && reopen?.isPresented == false)
+        try gateway.open(id: reopen!.id)
         gateway.observe(id: window.id, isPresented: true, isFocused: true)
         Fixture.beforeEndSessionReply = { throw URLError(.networkConnectionLost) }
         do { try await gateway.endSession(id: window.id); preconditionFailure("Expected end-session failure") }

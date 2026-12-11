@@ -23,13 +23,13 @@ const contract = JSON.parse(
     "utf8",
   ),
 );
-const [terminal, preview] = contract.windows;
+const [terminal, preview, thread] = contract.windows;
 
 test("layouts survive restart, isolate clients, serialize conflicting edits, and reject corrupt stores", async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "slz-layout-"));
   try {
     const store = new WindowLayoutStore(home);
-    const first = await store.put(client, 0, [terminal, preview]);
+    const first = await store.put(client, 0, [terminal, preview, thread]);
     assert.equal(first.revision, 1);
     assert.deepEqual(await new WindowLayoutStore(home).get(client), first);
     assert.deepEqual((await store.get(otherClient)).windows, []);

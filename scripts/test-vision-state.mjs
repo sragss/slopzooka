@@ -30,6 +30,7 @@ const suites = {
   LauncherStateChecks: [
     ...companionSources,
     "LauncherState",
+    "LauncherWidgetProject",
     "TerminalNavigation",
     "SpeechEndpoint",
   ],
@@ -41,12 +42,14 @@ const suites = {
     "TerminalVoiceController",
     "ImmersiveWorkspaceState",
     "LauncherState",
+    "LauncherWidgetProject",
   ],
   ImmersiveWorkspaceChecks: ["ImmersiveWorkspaceState"],
   TerminalVoiceChecks: ["TerminalVoiceController", "SpeechRecognitionSegment"],
   SpeechCaptureWorkerChecks: ["SpeechCaptureWorker"],
   TerminalZoomChecks: ["TerminalZoom"],
   TerminalNotificationChecks: ["TerminalNotifications"],
+  ThreadRendererChecks: ["CompanionModels", "CompanionTransport"],
 };
 try {
   for (const [suite, sources] of Object.entries(suites)) {
@@ -103,12 +106,15 @@ try {
               ),
               path.join(root, "packages/protocol/fixtures/native-window.v1.json"),
             ]
-          : suite === "CompanionClientChecks"
+          : suite === "ThreadRendererChecks"
+            ? [path.join(root, "apps/mac-companion/public/thread")]
+            : suite === "CompanionClientChecks"
             ? [path.join(root, "packages/protocol/fixtures/presentation.v1.json")]
             : [];
     if (!replayOnly) execFileSync(binary, args, {
       stdio: "inherit",
-      timeout: 10_000,
+      // The renderer exercises a real WebKit process and several view resizes.
+      timeout: suite === "ThreadRendererChecks" ? 30_000 : 10_000,
       ...(suite === "DiagnosticsChecks"
         ? {
             env: {

@@ -156,10 +156,7 @@ struct TerminalWindowView: View {
         .modifier(TerminalVoiceOverlay(id: payload.id, isAvailable: windows.canReceiveVoice(payload.id), canRename: canRename))
         .overlay {
             if windows.hasUnreadNotification(payload.id) {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(.orange, lineWidth: 5)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                WindowAttentionBorder()
             }
         }
         .overlay(alignment: .bottomLeading) {

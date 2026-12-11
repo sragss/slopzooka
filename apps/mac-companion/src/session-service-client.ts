@@ -14,6 +14,7 @@ import {
   SESSION_SERVICE_VERSION,
   CODEX_RESUME_CAPABILITY,
   PREVIEW_ROUTE_CAPABILITY,
+  CLAUDE_RESUME_CAPABILITY,
   type ServiceInfo,
   type SessionLaunch,
 } from "./session-service-protocol.js";
@@ -118,6 +119,9 @@ export class SessionServiceClient {
           env: {
             PATH: process.env.PATH,
             HOME: process.env.HOME,
+            SHELL: process.env.SHELL,
+            CODEX_HOME: process.env.CODEX_HOME,
+            SLOPZOOKA_CODEX_COMMAND: process.env.SLOPZOOKA_CODEX_COMMAND,
             SLOPZOOKA_DIAGNOSTICS_DIR: resolveLogDir(this.home),
             SLOPZOOKA_DIAGNOSTICS_ROLE: "session-service",
           },
@@ -159,8 +163,13 @@ export class SessionServiceClient {
     );
   }
   async create(launch: SessionLaunch) {
+    const resumeCapability = launch.codexResume
+      ? CODEX_RESUME_CAPABILITY
+      : launch.claudeResume
+        ? CLAUDE_RESUME_CAPABILITY
+        : undefined;
     const capabilities =
-      launch.codexResume || launch.previewMcp
+      resumeCapability || launch.previewMcp
         ? (await this.info()).capabilities
         : undefined;
     if (launch.previewMcp && !capabilities?.includes(PREVIEW_ROUTE_CAPABILITY))
@@ -168,7 +177,7 @@ export class SessionServiceClient {
         "This headset Codex launch needs an updated session service for preview routing. Restart it from the Mac menu when you are ready to end existing terminals.",
         503,
       );
-    if (launch.codexResume && !capabilities?.includes(CODEX_RESUME_CAPABILITY))
+    if (resumeCapability && !capabilities?.includes(resumeCapability))
       throw new ServiceError(
         "Resume needs an updated session service. Use the Mac menu to restart the session service when you are ready to end its existing terminals.",
         503,
@@ -241,6 +250,7 @@ export class SessionServiceClient {
     method = "GET",
     body?: unknown,
     timeoutMs = 5000,
+    signal?: AbortSignal,
   ): Promise<T> {
     return new Promise((resolve, reject) => {
       const started = performance.now();
@@ -253,6 +263,7 @@ export class SessionServiceClient {
           path: route,
           method,
           agent: false,
+          signal,
           headers: {
             ...(typeof actionId === "string"
               ? { "X-SlopZooka-Action-ID": actionId }
@@ -309,6 +320,10 @@ export class SessionServiceClient {
       );
       request.once("close", () => clearTimeout(deadline));
       request.on("error", (error) => {
+        if (signal?.aborted) {
+          reject(error);
+          return;
+        }
         this.logger?.warn("service.request.failed", {
           method,
           route: logRoute,

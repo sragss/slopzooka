@@ -112,12 +112,49 @@ struct CompanionClientChecks {
         try await sessionRefreshChecks()
         try await routeChecks()
         try await credentialChecks()
+        try await windowOwnerReconnectChecks()
         try await catalogChecks()
         try await pairingChecks()
         try await connectionMethodChecks()
         try await frontendSharingChecks()
         print("PASS: production companion client preserves request identity, command bodies, minimal responses, timeouts, HTTP status, and transport errors")
     }
+    @MainActor
+    static func windowOwnerReconnectChecks() async throws {
+        let defaults = CompanionTestPreferences.defaults
+        let owner = URL(string: "http://fixture.invalid:7778")!
+        let selected = URL(string: "http://fixture.invalid:7777")!
+        var values: [String: String] = [:]
+        let credentials = CompanionCredentials(read: { values[$0] }, write: { values[$0] = $1 })
+        try credentials.pair(owner, hostID: "window-owner", token: "owner-token")
+        try credentials.pair(selected, hostID: "launcher-mac", token: "launcher-token")
+        let previous = CompanionClient(defaults: defaults, credentials: credentials)
+        try previous.accept(fixtureHealth("window-owner", endpoint: owner), endpoint: owner, authenticated: true)
+
+        var advertisedIdentity = "launcher-mac"
+        var checkedPorts: [Int] = []
+        let restored = CompanionClient(defaults: defaults, credentials: credentials) { request in
+            let url = request.url!
+            switch url.path {
+            case "/health":
+                checkedPorts.append(url.port!)
+                precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer owner-token")
+                return try json(healthJSON(advertisedIdentity, endpoint: owner), for: request)
+            case "/api/sessions": return try json(["sessions": []], for: request)
+            default: return try json(["frontends": []], for: request)
+            }
+        }
+        try restored.accept(fixtureHealth("launcher-mac", endpoint: selected), endpoint: selected, authenticated: true)
+        precondition(restored.recoveryAddress(for: "window-owner") == owner.absoluteString)
+        precondition(restored.recoveryAddress(for: "unknown") == nil)
+        await restored.reconnectWindowHost("window-owner")
+        precondition(!restored.pairedHostIDs.contains("window-owner"), "An address that reports a different owner cannot recover the window")
+        advertisedIdentity = "window-owner"
+        await restored.reconnectWindowHost("window-owner")
+        precondition(restored.current?.id == "window-owner" && restored.isReady)
+        precondition(checkedPorts == [7778, 7778], "Window recovery checks its owner even when the launcher selected another port")
+    }
+
     @MainActor
     static func sessionRefreshChecks() async throws {
         var release: CheckedContinuation<Void, Never>?

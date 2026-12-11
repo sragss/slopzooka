@@ -70,7 +70,7 @@ diagnostics pipeline. See [terminal lag diagnostics](mac-companion.md#investigat
 
 The session service detects BEL, OSC 9, and OSC 777 notifications through the same headless parser. Optional `notificationSequence` counters accompany output frames and attachment checkpoints so alert state survives replay eviction. `TerminalConnection` forwards advancing counters through the WebView bridge in wire order, independently of the terminal render queue; only rendered output advances output acknowledgements. `WindowGateway` owns per-window unread acknowledgements. Native foreground selection clears the indicator. Unchanged session/catalog polls and repeated scene observations do not publish window changes; preview recovery still runs on each catalog result. Scene identity metadata is written only when its encoded reference changes. Each terminal controller anchors its chime to its native scene using the player’s [scene-anchored spatial experience](https://developer.apple.com/documentation/audiotoolbox/spatializing-sound-from-a-uiscene). Reattachment restores unread state silently. Inactive scenes blur xterm so focus-aware programs receive DEC focus-out; attachment and write-ownership recovery resend the current focus report when the program enables DEC focus reporting.
 
-Terminal dictation uses hold-to-talk with a controller-owned two-second cancellation window after final transcription. The centered draft fades in place, × cancels, and acknowledged delivery emits a click and border pulse. Recognition pauses and task rotation preserve the draft until release; disconnect/background cancels the countdown and preserves unsent text. The standalone Voice Playground target references the same native voice sources and substitutes local delivery.
+Terminal and Codex thread dictation share a native hold-to-talk overlay and a controller-owned two-second cancellation window after final transcription. The centered draft fades in place, × cancels, and acknowledged delivery emits a click and border pulse. WindowGateway routes the same voice intent to terminal input or to a Codex turn using the active thread viewer. Recognition pauses and task rotation preserve the draft until release. Disconnect or backgrounding cancels the countdown and preserves unsent text. The standalone Voice Playground target references the same native voice sources and substitutes local delivery.
 
 `SpeechCaptureWorker` serializes audio and speech-framework startup/teardown off the main actor. Cancellation invalidates a capture attempt immediately, including while hardware startup is blocked; late stop/finalize requests cannot affect a replacement attempt. Only value snapshots cross back to `SpeechCaptureController`. Audio levels are throttled before scheduling UI work and publish through a separate meter observed only by the listening waveform, keeping terminal scenes and transcript layout out of the frame-update path. All five bars measure adjacent slices of the newest 20 ms of audio rather than retaining older callbacks; capture adds no smoothing envelope. While listening, a display-paced timeline interpolates between measurements with a 12 ms attack and 40 ms release; new samples retarget from the current height without jumps. Reduce Motion uses the measurements directly without the animation timeline. Bounded timing summaries report actual audio I/O/tap buffering and UI handoff without recording audio or energy levels. The delivery click is prepared and played on its own serial queue, keeping audio setup off the main actor; delivery and feedback timings share the command ID.
 
@@ -121,20 +121,93 @@ Manual method changes retire documents and old requests before connecting again.
 
 Direct's CA is learned only over an already authenticated Local Network route and stored against host identity. A matching discovery ID never grants credentials to an unverified peer. No silent cross-method fallback, generic arbitrary-port proxy, second terminal protocol, new window persistence owner, or media multiplexing through JSON is introduced. The [physical acceptance results](../.plans/2026-11-10-transport-device-results.md) establish AWDL admission and headset terminal use after a listener fix, and record a historical recovery-log discrepancy. The [local recovery follow-up](../.plans/2026-11-10-transport-recovery-followup.md) reproduces and fixes an EOF stall with two real WKWebViews. A [later headset rerun](../.plans/2026-11-10-native-preview-device-results.md#direct-recovery-functional-pass-bounded-idle-recovery-not-established) confirmed fresh input in both terminals after a helper restart without a method toggle; focus-related reconnect flashes leave unattended recovery timing unqualified. Travel, sleep/wake, media throughput, and bounded recovery for every window remain separate qualification.
 
-## Codex threads
+## Threads
 
-`codex-threads.ts` reads only metadata through a bounded local Codex app-server
-reader; Codex owns its history/index formats. The Repos catalog requests one
-page of 25 non-archived threads sorted by update time. Resume revalidates the
-thread and folder on the Mac, then asks the session service to execute
-`codex resume <thread-id>`. The service owns request deduplication and reuses a
-running terminal for that thread and Codex home/command. Resumed terminals exit
-with Codex so an idle fallback shell cannot masquerade as a running resume.
-External folders use a stable directory-derived worktree ID without creating a
-Git worktree record. Their shell requests resolve only through an existing
-service-owned session. Window registration and restoration still use
-`WindowGateway` and the existing terminal layout records. Codex activity in other
-applications is not inferred from the reader's process-local runtime status.
+`codex-threads.ts` owns bounded Codex App Server readers for saved history,
+search, and excerpts. `thread-http.ts` projects those reads and local Claude
+Code Agent SDK history into the shared types in
+`packages/protocol/src/threads.ts`. Codex and Claude own their storage
+formats. The older Codex metadata routes retain compatibility with existing
+clients. Terminal resume revalidates the thread and original folder on the Mac,
+then uses the existing session service to reuse a running resume for the same
+provider, thread, and CLI configuration. External folders use a stable
+directory-derived worktree ID without creating a Git worktree record. Their
+shell requests resolve through the existing service-owned session. Codex
+terminal resumes on the headset keep the pairing-bound preview registration
+used by normal terminal launches.
+
+`codex-live.ts` owns a single App Server connection and a bounded live projection
+in the retained session service. The launcher’s **Running** tab reads retained
+PTYs and attached Codex writers from the existing session snapshot. Selecting
+a row opens its stable target through the window gateway. Sending from a saved
+thread acquires the Codex writer when available. A definite external writer
+conflict falls back to Codex’s text queue on the Mac. The same retained owner shares
+that attachment with both viewers. Explicit terminal resumes already carry their
+thread ID. A fresh CLI's launch record has none, so after Codex refuses a writer
+attachment, the retained service can check whether the thread's lock descriptor
+belongs to one of its PTY process trees. Codex remains the authority on whether
+writing is allowed. Terminal attribution requires an unambiguous process
+match. An older retained service keeps its existing
+behavior until restarted. The service serializes launch and send intent, owns
+upstream approvals, and reconciles completed items over deltas. It validates
+interrupts against the running turn ID. A versioned snapshot includes typed
+commentary, tool activity, unfinished answer text, and pending approvals. Viewers send the last
+revision in an authenticated HTTP long poll. A response can carry the latest
+snapshot or indicate that no update arrived. A viewer that disconnects releases
+its poll, and the runtime has an independent lifetime. The same paired HTTP
+routing works over Local Network and Direct. Updates and controls do not go
+through the terminal stream or a second LAN listener.
+
+The dashboard serves the Threads renderer and the headset bundles those same
+generated assets. `ThreadWindowView.swift` binds the document to its
+gateway-resolved thread and bridges a small set of typed requests to
+`CompanionClient`. The web document does not hold pairing credentials. Window
+layouts store the host and stable provider/thread identity. Switching routes
+lets the existing client resolve the accepted transport, while TypeScript
+retains scroll and disclosure state.
+
+Thread activity carries typed icon references derived from connector IDs or
+public web hosts. The transcript and Sources panel share an icon renderer.
+Both devices resolve those references through the paired companion, which
+reads app branding from App Server and looks up public-site favicons by domain.
+The companion caches bounded downloads. The transcript can render before its
+icons arrive, using built-in glyphs for tool categories. The projection keeps
+Codex's running-summary labels as timeline markers. The renderer groups
+following activity under those labels, using a current plan step when a live
+turn has yet to publish a summary. History reads request full items on a
+separate App Server reader so their labels survive reattachment.
+
+MCP icon references
+identify the server and tool. The companion discovers branding on a short-lived
+App Server reader, independent of live turn execution, and prefers tool icons
+over server icons for each theme. It accepts bounded inline images and HTTPS
+images from the configured server origin or an existing trusted asset host.
+
+On visionOS, a native window ornament sends the Details toggle to the bundled
+document and renders the reported connection and panel state. The document is
+the panel state owner. The thread window is bound to one identity and the
+launcher opens other threads through the gateway. Each native viewer observes
+approval IDs from the same authenticated snapshots it gives the transcript. The
+first snapshot establishes a silent baseline. New IDs update the ornament and
+can play the shared scene-anchored window chime when enabled.
+Thread approvals and terminal notifications render the same native attention
+border. Each view drives it from its own alert state.
+
+The launcher publishes repository names and the stable Mac ID to an App Group
+file for the Project Shortcut widget. The extension reads that file to populate
+the picker. Tapping the widget routes a host-scoped repository link to Projects
+in the launcher. Any workspace launch still follows the normal gateway path.
+
+The thread renderer loads math, syntax highlighting, and diagrams only when a
+message needs them. The Mac renders PDF pages with its bundled Core Graphics
+helper and sends the same page images to both clients. `thread-artifacts.ts` scopes local resolution
+to the owning chat's generated outputs and visualization directory. The
+authenticated thread API returns bounded media, file data, and spreadsheet
+drafts. Browser HTML previews use short-lived authenticated document URLs.
+The headset serves the same prepared HTML through a window-local WebKit URL
+scheme handler. Both use an opaque-origin script sandbox with a separate
+content policy. Only the bundled transcript can invoke the native request
+bridge.
 
 ## Native diagnostics
 

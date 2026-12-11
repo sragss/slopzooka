@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private enum ConnectionPage: Hashable { case chooseMac, options }
 
@@ -41,7 +42,6 @@ private struct MacConnectionView: View {
     @EnvironmentObject private var windows: WindowGateway
     @State private var showManualAddress = false
     @State private var address = ""
-    @FocusState private var pairingCodeFocused: Bool
 
     private var showsPicker: Bool { isSetup || isPicker }
     private var canSelect: Bool { !client.isPairing && !client.isChecking && !state.isMutatingWorkspace }
@@ -153,24 +153,12 @@ private struct MacConnectionView: View {
             } else {
                 Text("Enter the four-digit code shown on your Mac.").font(.headline)
             }
-            TextField("4-digit code", text: $client.pairingCode)
-                .font(.system(size: 32, weight: .medium, design: .monospaced))
-                .keyboardType(.numberPad).textContentType(.oneTimeCode)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .focused($pairingCodeFocused).disabled(client.isPairing)
+            PairingCodeField(text: $client.pairingCode, enabled: !client.isPairing)
+                .frame(height: 44)
                 .onChange(of: client.pairingCode) { _, value in
                     let digits = String(value.filter { $0 >= "0" && $0 <= "9" }.prefix(CompanionClient.pairingCodeLength))
                     if value != digits { client.pairingCode = digits; return }
                     if digits.count == CompanionClient.pairingCodeLength { Task { await client.pair() } }
-                }
-                .task(id: client.current) {
-                    await Task.yield()
-                    guard !Task.isCancelled else { return }
-                    pairingCodeFocused = !client.isPairing
-                    await client.showConnectionCode()
-                }
-                .onChange(of: client.isPairing) { _, pairing in
-                    if !pairing && client.needsPairing { pairingCodeFocused = true }
                 }
             if let message = client.pairingError {
                 Text(message).font(.footnote).foregroundStyle(.orange).textSelection(.enabled)
@@ -179,6 +167,7 @@ private struct MacConnectionView: View {
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 20))
+        .task(id: client.current) { await client.showConnectionCode() }
     }
 
     private var nearbyMacs: some View {
@@ -377,5 +366,69 @@ struct ConnectionActivityRing: View {
     private var arc: some View {
         Circle().inset(by: 1).trim(from: 0, to: 0.27)
             .stroke(.cyan, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+    }
+}
+
+private struct PairingCodeField: UIViewRepresentable {
+    @Binding var text: String
+    let enabled: Bool
+    @Environment(\.scenePhase) private var phase
+
+    func makeUIView(context: Context) -> Field {
+        let field = Field()
+        field.placeholder = "4-digit code"
+        field.accessibilityLabel = "Four-digit pairing code"
+        field.font = .monospacedSystemFont(ofSize: 32, weight: .medium)
+        field.textColor = .label
+        field.keyboardType = .numberPad
+        field.textContentType = .oneTimeCode
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.addTarget(field, action: #selector(Field.editingChanged), for: .editingChanged)
+        return field
+    }
+
+    func updateUIView(_ field: Field, context: Context) {
+        field.onEdit = { text = $0 }
+        if field.text != text { field.text = text }
+        if field.isEnabled != enabled {
+            field.isEnabled = enabled
+            field.needsInitialFocus = enabled
+            if !enabled { field.resignFirstResponder() }
+        }
+        field.sceneActive = phase == .active
+        field.requestInitialFocus()
+    }
+
+    final class Field: UITextField {
+        var onEdit: (String) -> Void = { _ in }
+        var sceneActive = false
+        var needsInitialFocus = true
+        private var focusScheduled = false
+
+        @objc func editingChanged() { onEdit(text ?? "") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            requestInitialFocus()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            requestInitialFocus()
+        }
+
+        func requestInitialFocus() {
+            guard needsInitialFocus, !focusScheduled, isEnabled, sceneActive, window != nil, !bounds.isEmpty else { return }
+            // UIKit can present the keyboard once the field has joined the active scene.
+            focusScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                focusScheduled = false
+                guard needsInitialFocus, isEnabled, sceneActive, window != nil else { return }
+                if isFirstResponder || becomeFirstResponder() { needsInitialFocus = false }
+            }
+        }
     }
 }
