@@ -113,7 +113,8 @@ try {
             : [];
     if (!replayOnly) execFileSync(binary, args, {
       stdio: "inherit",
-      timeout: 10_000,
+      // The renderer exercises a real WebKit process and several view resizes.
+      timeout: suite === "ThreadRendererChecks" ? 30_000 : 10_000,
       ...(suite === "DiagnosticsChecks"
         ? {
             env: {
