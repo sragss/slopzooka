@@ -318,10 +318,22 @@ try {
         ),
     );
     server.registerTool(
+      "preview_reload",
+      {
+        description:
+          "Only for a user-requested headset preview. Reload an open preview in place after the source app changes. Use preview_id from preview_list. Keeps the scene and its placement, using Local Network for web previews and either route for Mac window streams. Does not restart the source app or confirm that the page loaded. Never close and reopen a preview as a substitute for reload.",
+        inputSchema: z.object({ preview_id: handleSchema }),
+      },
+      ({ preview_id }) =>
+        run("preview_reload", async () =>
+          useHandle(preview_id, (control, id) => control.reload(id)),
+        ),
+    );
+    server.registerTool(
       "preview_close",
       {
         description:
-          "Only for a user-requested headset preview. Close a preview and leave the source app and terminal processes running. Acknowledgement is desired state, not observed headset visibility.",
+          "Only for a user-requested headset preview. Dismiss the preview window and leave the source app and terminal processes running. Use preview_reload to refresh content in place. Acknowledgement is desired state, not observed headset visibility.",
         inputSchema: z.object({ preview_id: handleSchema }),
       },
       ({ preview_id }) =>

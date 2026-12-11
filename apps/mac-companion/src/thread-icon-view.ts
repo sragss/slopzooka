@@ -16,6 +16,7 @@ const toolGlyphs: Record<string, string> = {
   Tool: "M15 5l4 4 M5 19l2-5 9-9a2.8 2.8 0 0 1 4 4l-9 9-6 1Z",
   Activity: "M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4Z",
   Web: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z M3 12h18 M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18Z",
+  Browser: "M3 5h18v14H3z M3 9h18 M6 7h.01 M9 7h.01",
 };
 
 export function threadIconRenderer(

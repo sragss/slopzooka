@@ -4,7 +4,12 @@
 
 ## Prerequisites
 
-Use macOS, Node.js 22+, pnpm 10.28.0 (pinned in `package.json`), and Xcode with the visionOS SDK. CI uses Xcode 26.3 (Swift 6.2), and local development also supports Xcode 27.2 (Swift 6.4). Native checks require Xcode command-line tools. HTTPS fixtures require `openssl`. Install the project tools you intend to run, and authenticate GitHub CLI with `gh auth login` for repository browsing, or set `GITHUB_TOKEN` / `GH_TOKEN`.
+Use macOS, Node.js 22+, pnpm 10.28.0 (pinned in `package.json`), and Xcode.
+Install the visionOS SDK for headset builds. CI uses Xcode 26.3 (Swift 6.2),
+and local development also supports Xcode 27.2 (Swift 6.4). Native checks
+require Xcode command-line tools. HTTPS fixtures require `openssl`. See the
+[Mac-only quickstart](README.md#mac-only-quickstart) for boot and
+[optional integrations](docs/mac-companion.md#optional-integrations) for credentials.
 
 ```sh
 pnpm install
@@ -183,10 +188,8 @@ CI opts into ad-hoc signing with `SLOPZOOKA_SIGN_IDENTITY=-`. Local builds norma
 
 ### Physical Vision Pro checks
 
-For Project Shortcut widget testing, sign both `SlopZooka` and `LauncherWidget`
-with the same development team. Set up `group.com.samragsdale.SlopZooka` for
-both App IDs. If using different bundle identifiers, update the App Group in
-`LauncherWidgetShared.entitlements` and `LauncherWidgetProject.swift` together.
+Follow the [Vision Pro build and signing setup](docs/vision-pro.md#build-and-run-on-vision-pro)
+to provision the headset and the Project Shortcut widget’s shared App Group.
 
 For an isolated Mac notification check, run `pnpm test:terminal-notifications`.
 This builds a small native app around the production terminal renderer, WebView

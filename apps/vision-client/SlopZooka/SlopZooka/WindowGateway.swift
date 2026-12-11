@@ -33,6 +33,8 @@ private struct WindowState {
     var threadVoiceAvailable = false
     var renameRequest: UUID?
     var previewRequest: (revision: Int, task: Task<Void, Never>)?
+    var attemptedPreviewRecovery = false
+    var appliedPreviewReloadID: String?
 
     var terminal: TerminalWindowPayload? { if case .terminal(let payload) = content { return payload }; return nil }
     var preview: PreviewWindowPayload? { if case .preview(let payload, _) = content { return payload }; return nil }
@@ -44,6 +46,7 @@ private struct WindowState {
         reloadRevision += 1
         previewRequest?.task.cancel()
         previewRequest = nil
+        attemptedPreviewRecovery = false
         error = nil
     }
 }
@@ -209,6 +212,23 @@ final class WindowGateway: ObservableObject {
     func message(for id: String) -> String { windows[id]?.error ?? persistenceError ?? "Reconnecting to your Mac…" }
     func contentError(for id: String) -> String? { windows[id]?.error }
     func reloadToken(for id: String) -> Int { windows[id]?.reloadRevision ?? 0 }
+    func previewContentRevision(for id: String) -> Int { windows[id]?.resolvedPreviewRevision ?? 0 }
+    func isRecoveringPreviewConnection(id: String) -> Bool { windows[id]?.attemptedPreviewRecovery == true }
+    func previewNavigationSucceeded(id: String, revision: Int) {
+        if windows[id]?.reloadRevision == revision, windows[id]?.attemptedPreviewRecovery == true {
+            windows[id]?.attemptedPreviewRecovery = false
+        }
+    }
+    func recoverPreviewConnection(id: String, revision: Int) {
+        guard var window = windows[id], window.preview?.usesGateway == true,
+            window.openRequested != false, window.resolvedPreviewRevision == revision,
+            window.reloadRevision == revision, !window.attemptedPreviewRecovery else { return }
+        window.invalidateContent()
+        window.attemptedPreviewRecovery = true
+        windows[id] = window
+        log.info("preview.connection.recovering", ["windowId": id, "hostId": window.reference?.hostID ?? ""])
+        Task { await synchronize() }
+    }
     func updateTerminalLoadState(id: String, loadState: TerminalLoadState) {
         if windows[id]?.terminal != nil, windows[id]?.loadState != loadState { windows[id]?.loadState = loadState }
     }
@@ -611,9 +631,13 @@ final class WindowGateway: ObservableObject {
         for hostID in hostID.map({ [$0] }) ?? Array(client.knownHostIDs) {
             for record in persistence.windows(hostID: hostID) {
                 let reference = WindowReference(hostID: hostID, window: record)
-                // WindowReference equality is scene identity (ignores names).
-                // Presentation metadata must still follow a remote rename.
-                if windows[record.id]?.reference?.hostID != hostID || windows[record.id]?.reference?.window != record {
+                let previous = windows[record.id]?.reference
+                // Presentation metadata can change without replacing the scene.
+                if let reloadID = record.previewReloadID, windows[record.id]?.appliedPreviewReloadID != reloadID {
+                    if previous == reference { windows[record.id]?.invalidateContent() }
+                    windows[record.id, default: WindowState()].appliedPreviewReloadID = reloadID
+                }
+                if previous?.hostID != hostID || previous?.window != record {
                     windows[record.id, default: WindowState()].reference = reference
                 }
                 prepareThreadViewer(record)
@@ -636,6 +660,7 @@ final class WindowGateway: ObservableObject {
         }
         let result = try await client.openFrontend(hostID: hostID, id: record.targetID)
         guard var url = URLComponents(string: result.frontend.url) else { throw URLError(.badURL) }
+        let usesGateway = result.exposedPort != nil && result.accessToken != nil
         if let port = result.exposedPort, let token = result.accessToken {
             url.scheme = result.gatewayScheme ?? "http"
             if result.frontend.url.hasPrefix("https://") && url.scheme != "https" {
@@ -650,6 +675,6 @@ final class WindowGateway: ObservableObject {
         }
         guard let resolved = url.url else { throw URLError(.badURL) }
         return PreviewWindowPayload(id: record.id, title: result.frontend.displayTitle,
-            urlString: resolved.absoluteString, certificateAuthority: result.certificateAuthority)
+            urlString: resolved.absoluteString, certificateAuthority: result.certificateAuthority, usesGateway: usesGateway)
     }
 }

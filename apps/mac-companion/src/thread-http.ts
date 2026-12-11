@@ -31,6 +31,7 @@ import {
   boundedTurns,
   codexItem,
   codexSummary,
+  projectBrowserCompletion,
   readCodexHistoryPage,
   readCodexTurns,
   threadTextLimit,
@@ -264,24 +265,32 @@ function publicUpdate(
       canAttachImages:
         supportsImages &&
         (snapshot.canSend || snapshot.canEnableWriting === true),
-      turns: publicTurns(snapshot.turns),
+      turns: publicTurns(snapshot.turns, snapshot.thread.provider === "codex"),
     },
   };
 }
 
-function publicTurns(turns: ThreadTurn[]): ThreadTurn[] {
+function publicTurns(turns: ThreadTurn[], isCodex: boolean): ThreadTurn[] {
   return turns.map((turn) => ({
     ...turn,
-    items: turn.items.map(({ imagePath: _imagePath, sources, ...item }) => ({
-      ...item,
+    items: turn.items.flatMap((raw) => {
+      const projected = isCodex
+        ? projectBrowserCompletion(raw, turn.state === "running")
+        : raw;
+      if (!projected) return [];
+      const { imagePath: _imagePath, sources, ...item } = projected;
       // Retained session services can still hold the old prompt projection.
-      ...(item.kind === "prompt" && sources
-        ? { text: unwrapImagePrompt(item.text, sources) }
-        : {}),
-      ...(sources
-        ? { sources: sources.map(({ id, name }) => ({ id, name })) }
-        : {}),
-    })),
+      if (item.kind === "prompt" && sources)
+        item.text = unwrapImagePrompt(item.text, sources);
+      return [
+        {
+          ...item,
+          ...(sources
+            ? { sources: sources.map(({ id, name }) => ({ id, name })) }
+            : {}),
+        },
+      ];
+    }),
   }));
 }
 
@@ -496,7 +505,7 @@ export function installThreadRoutes(
     );
     res
       .set("Cache-Control", "no-store")
-      .json({ ...page, turns: publicTurns(page.turns) });
+      .json({ ...page, turns: publicTurns(page.turns, true) });
   });
 
   app.post("/api/threads/:provider/:id/questions", async (req, res) => {

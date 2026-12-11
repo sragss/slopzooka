@@ -4,17 +4,14 @@
 
 ## Build and install
 
-Build on macOS with Node.js 22+, pnpm 10.28.0, and Xcode with visionOS support.
-The Mac build needs an Apple Development or Developer ID signing identity; see
-[signing options](#signing-and-distribution) for local test builds.
+Build on macOS with Node.js 22+, pnpm 10.28.0, and Xcode's macOS toolchain. The
+visionOS SDK is for the headset build. For a source companion you can try
+without signing, use the [Mac-only quickstart](../README.md#mac-only-quickstart).
 
 ```sh
 pnpm install
 pnpm build:mac-app
 ```
-
-Install your preferred agent CLI on the Mac. For GitHub repo browsing, run
-`gh auth login` or set `GITHUB_TOKEN` / `GH_TOKEN`.
 
 Builds stage and verify a complete signed bundle before replacing the last good build. A failed compile leaves the previous app intact. Quit an app running directly from `build/mac-app` before rebuilding; the build refuses to overwrite a live app.
 
@@ -32,6 +29,8 @@ A companion crash triggers bounded restart attempts without restarting the sessi
 
 The build uses an available Apple Development / Developer ID certificate so its signing identity survives updates and macOS can retain folder permissions. Set `SLOPZOOKA_SIGN_IDENTITY` to a specific identity when multiple teams are installed. Without a certificate, the build stops with setup guidance; `SLOPZOOKA_SIGN_IDENTITY=-` explicitly permits an ad-hoc test build, whose privacy permissions may reset after every rebuild. Run the app from Applications rather than from a repo inside Documents or Downloads. The bundle targets the build machine's architecture. Distribution to other Macs still requires Developer ID signing/notarization.
 
+Set `SLOPZOOKA_BUILD_DIR` to build outside the default `build/mac-app` directory.
+
 See [packaged-app verification](../CONTRIBUTING.md#verify) for build and supervision checks.
 
 ## Dashboard and Portless
@@ -40,22 +39,42 @@ When an installed Portless proxy is configured, the companion automatically regi
 
 The named URL follows the existing proxy: `https://slopzooka.localhost` on HTTPS port 443, or e.g. `https://slopzooka.localhost:1355` on a custom port. SlopZooka does not restart the shared proxy, change its port, install Portless, or alter certificate trust. The static alias remains available across companion restarts. If Safari cannot resolve a `.localhost` name, use Portless’s `hosts sync` setup or the direct localhost URL. Set `SLOPZOOKA_PORTLESS=0` to disable the dashboard alias. Opening from the menu signs the browser in at the selected hostname. Visiting a dashboard URL directly still requires pairing once per browser and hostname.
 
-Portless is optional. The registry adapter is tested against the Portless 0.14 schema; use the Node version required by your installed Portless when running Portless itself.
+Portless is optional. Set `PORTLESS_STATE_DIR` to select a particular Portless
+instance. The registry adapter is tested against the Portless 0.14 schema; use
+the Node version required by your installed Portless when running Portless itself.
 
 ## Host configuration
 
-| Variable                                                                              | Purpose                                                                       |
-| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `SLOPZOOKA_PORT`                                                                      | Companion port, default `7777`                                                |
-| `SLOPZOOKA_PORTLESS`                                                                  | Set `0` to disable automatic dashboard alias registration and redirection     |
-| `SLOPZOOKA_HOST`                                                                      | Bind address, default dual-stack `::`                                         |
-| `SLOPZOOKA_HOME`                                                                      | Worktree index, clones, worktrees, and pairing store; default `~/.slopzooka` |
-| `SLOPZOOKA_SIGN_IDENTITY`                                                             | Build signing identity; `-` opts into ad-hoc signing                          |
-| `SLOPZOOKA_BUILD_DIR`                                                                 | Build output directory, default `build/mac-app`                               |
-| `SLOPZOOKA_CODEX_COMMAND` / `SLOPZOOKA_CLAUDE_COMMAND` / `SLOPZOOKA_OPENCODE_COMMAND` | Explicit agent command overrides                                              |
-| `PORTLESS_STATE_DIR`                                                                  | Portless instance to discover                                                 |
+The companion boots with defaults and needs no `.env` file or credentials.
+Set overrides in the environment that launches the companion. The Finder-launched
+app recovers your login shell's `PATH`. Shell exports from a Terminal session
+apply when you launch from that session.
 
-Agent commands use their normal permission behavior.
+| Optional override | Purpose |
+| ----------------- | ------- |
+| `SLOPZOOKA_PORT` | Companion port, default `7777` |
+| `SLOPZOOKA_HOST` | Bind address, default dual-stack `::` |
+| `SLOPZOOKA_HOME` | Data for worktrees, pairing, and sessions, default `~/.slopzooka` |
+| `SLOPZOOKA_DIRECT` | Set `0` to disable Direct to Mac advertising |
+| `SLOPZOOKA_PORTLESS` | Set `0` to disable the optional dashboard alias |
+
+Use the [isolated development setup](../CONTRIBUTING.md#run-the-companion) when
+running a source companion beside the installed app.
+
+## Optional integrations
+
+- **GitHub browsing.** Run `gh auth login` on the Mac, or pass `GITHUB_TOKEN` or
+  `GH_TOKEN` in the companion's launch environment.
+- **GitHub cloning.** SlopZooka clones through GitHub SSH URLs. Set up GitHub SSH
+  access separately from the credentials used to browse repos. Local repos work
+  with Git alone.
+- **Coding agents.** Install and sign in to the CLI you want to use.
+  `SLOPZOOKA_CODEX_COMMAND`, `SLOPZOOKA_CLAUDE_COMMAND`, and
+  `SLOPZOOKA_OPENCODE_COMMAND` override the executable or launch command.
+  Agents use their normal authentication and permission settings.
+- **Ask and agent previews.** [Ask](coordinator.md#mac-configuration) has its
+  own config file. The [preview MCP](#terminal-preview-mcp-development) uses
+  the headset pairing for SlopZooka-launched Codex terminals.
 
 ## Threads
 
@@ -68,6 +87,8 @@ recent local Codex and Claude Code threads. It includes local Codex pins when th
 installed App Server exposes them. New Codex threads start in one of your existing
 SlopZooka projects. Open the same thread on the Mac and headset to follow one
 running turn.
+
+Browser completions appear under thread activity with the title Codex supplied.
 
 Open a saved Codex thread to browse its transcript. **Enable Writing** connects
 the original chat when its writer is available. If another Codex app holds the
@@ -352,64 +373,20 @@ window stream or a web app rendered on the headset. It uses the paired headset's
 launcher layout. Closing a preview releases its viewer and leaves source apps
 and terminals running.
 
-This first version requires an operator-provisioned configuration file. It does
-not automatically register with existing Codex terminals or change global Codex
-settings. Enable native capture on the companion and use an updated headset app
-with remote-layout reconciliation before testing it. Keep development on an
-isolated companion home/port until the device gate is complete.
+### Codex terminals launched from SlopZooka
 
-Create an owner-only JSON file (`chmod 600`) containing:
+Pair your headset and choose **Open with → Codex CLI** in its launcher.
+SlopZooka automatically adds the MCP to the terminal and binds it to the
+companion and headset that launched it. No manual config file or global
+Codex settings change is needed. This also applies to supported Codex
+terminal launches from saved threads or Ask. Another viewer can join the
+terminal without changing its preview destination.
 
-```json
-{
-  "origin": "http://127.0.0.1:7778",
-  "hostId": "<paired companion UUID>",
-  "clientId": "<intended headset client UUID>",
-  "token": "<credential issued by that companion's pairing flow>"
-}
-```
+After updating the companion, relaunch any Codex CLI session that loaded the
+old MCP. If the companion reports that the retained session service is too old,
+use **Settings → Restart Session Service** when you can end its running sessions.
 
-Use the intended headset's existing client ID, not a new UUID or a value inferred
-from whichever launcher is visible. The client ID partitions layouts; the bearer
-credential authenticates access. Do not paste credentials into agent prompts or
-commit this file. The adapter accepts only explicit loopback HTTP origins, checks
-companion identity before each tool operation, rejects redirects, and keeps
-credentials outside tool responses.
-
-The packaged stdio command is:
-
-```text
-/Applications/SlopZooka.app/Contents/Resources/runtime/node
-```
-
-with arguments:
-
-```text
-/Applications/SlopZooka.app/Contents/Resources/host/src/preview-mcp.mjs
-/absolute/path/to/private-preview-config.json
-```
-
-Use that command/argument pair in the terminal agent's MCP configuration. For a
-checkout, run `pnpm --filter @slz/mac-companion exec tsx src/preview-mcp.ts
-/absolute/path/to/private-preview-config.json` from the repo root. Standard
-output is exclusively MCP protocol traffic.
-
-A Codex terminal started from the headset uses the companion and headset app that launched it. This includes a saved thread opened from the launcher or Ask. Opening a second viewer for a running thread keeps its original destination. Production and test builds can run side by side. Terminal launches carry the pairing automatically and require a session service with preview routing support. An older service reports the update it needs. Schedule its restart when you can end its terminals.
-
-Laptop Codex checks registered pairings on each `preview_list` call. An updated
-companion registers a pairing when the headset synchronizes its window layout.
-If one pairing is ready, the MCP uses it. If several are ready, pass the chosen
-ID as `destination` on the next `preview_list` call. Later operations use the
-destination encoded in the handle. A session launched from a headset stays bound
-to that pairing. The installed private configuration remains usable for older
-companions. An isolated development companion can participate by setting
-`SLOPZOOKA_PREVIEW_REGISTRY="$HOME/.slopzooka/preview-destinations"` at launch.
-
-After updating the Mac app, restart existing Codex sessions that loaded the old
-MCP. Open the headset launcher once to register its pairing. For shells that
-start Codex manually, keep `SLOPZOOKA_SESSION_ID` in the MCP `env_vars` to associate
-previews with the shell session. **End Session** closes its owned previews and
-preserves previews shared with another session.
+### Preview tools
 
 Start with `preview_list`. For a Mac window stream, call
 `preview_open(source_id, name?)` with an ID from `sources`. For a web preview,
@@ -417,11 +394,18 @@ call `preview_open_web(frontend_id, name?)` with an ID from `web_sources`, or
 pass `url` and the selected `destination` ID. An undiscovered HTTP or HTTPS URL
 is registered in **Frontends** through the existing Mac route. Repeated opens
 reuse the same preview for that frontend. Web previews require Local Network
-and work independently of screen recording permission.
+and work independently of screen recording permission. For Mac window streams,
+grant [Screen Recording access](vision-pro.md#mac-window-previews-experimental)
+on the companion Mac.
 
 Prefer web previews for a running dev server or website the user will interact
 with on Vision Pro. Stream a Mac window to show a native Mac app, a browser
 tab's current state, or actions the agent performs on the Mac.
+
+Use `preview_reload(preview_id)` to refresh an already open preview in place
+after changing the app. It preserves the window and its placement. Update
+both the companion and headset for this tool. The reply confirms that the
+companion saved the request. The headset shows whether the page loads.
 
 Use `preview_rename(preview_id, name)` and `preview_close(preview_id)` for
 either preview type. The companion supplies stream dimensions and naming does
@@ -436,6 +420,55 @@ intent after a revision conflict.
 
 The mutation receipt records how the Mac confirmed the desired state. A normal save returns `confirmation: "write_reply"`. If the reply is lost, the adapter verifies the companion identity again and reads the same client's layout once. A matching result returns `confirmation: "layout_readback"`. If the state differs or the read fails, the tool reports uncertainty. Use `preview_list` to inspect the layout before deciding on another change. Readback never resends the write.
 
+### Laptop Codex and manual configuration
+
+A laptop Codex session with the MCP installed discovers registered pairings each
+time it calls `preview_list`. Open the headset launcher once so the companion
+can register its pairing through window-layout sync. If several pairings are
+ready, choose one with `preview_list(destination)`. Later operations use the
+destination encoded in the tool's handle. An isolated development companion
+can opt into that shared registry by setting
+`SLOPZOOKA_PREVIEW_REGISTRY="$HOME/.slopzooka/preview-destinations"` at launch.
+
+For a manually configured MCP that needs a private fallback pairing, create an
+owner-only JSON file (`chmod 600`).
+
+```json
+{
+  "origin": "http://127.0.0.1:7778",
+  "hostId": "<paired companion UUID>",
+  "clientId": "<existing headset client UUID>",
+  "token": "<credential issued by that companion's pairing flow>"
+}
+```
+
+Use the intended headset's existing client ID. The client ID selects its
+layout, and the credential authenticates access. Keep the file outside the
+repo and out of agent prompts. The adapter checks companion identity and
+accepts explicit loopback HTTP origins.
+
+In the agent's stdio MCP configuration, use
+`/Applications/SlopZooka.app/Contents/Resources/runtime/node` as the command
+and pass these arguments in order.
+
+```text
+/Applications/SlopZooka.app/Contents/Resources/host/src/preview-mcp.mjs
+/absolute/path/to/private-preview-config.json
+```
+
+From a source checkout, use the repo root as the working directory.
+
+```sh
+pnpm --filter @slz/mac-companion exec tsx src/preview-mcp.ts /absolute/path/to/private-preview-config.json
+```
+
+For Codex started manually inside a SlopZooka shell, include
+`SLOPZOOKA_SESSION_ID` in the MCP's `env_vars` to associate previews with
+that shell. **End Session** closes its owned previews and preserves those
+shared with another session.
+
+### Troubleshooting
+
 For an incident, `preview.list.completed` identifies the pairing that answered and its availability. Search the companion diagnostics for `preview.write.confirmed`, `preview.write.uncertain`, `preview.write.rejected`, or `preview.route.rejected`. Use the host, client, session and action IDs to distinguish two running instances and match an MCP action to its HTTP requests. Terminal MCPs also emit bounded structured events on stderr, so their local trace is available if the companion cannot receive diagnostics. Fields include confirmation method, revision or rejection reason as applicable. Preview names, screen content and bearer credentials stay out of these events.
 
 The MCP may remain configured during ordinary laptop coding. Its server instructions
@@ -448,7 +481,7 @@ On a request, `preview_list` checks the target headset before enumerating source
 The agent should report that once and continue ordinary work, without polling or
 queuing a retry. For a selected ready headset, `state` describes Mac capture
 readiness separately.
-Every open, rename and close requires a new readiness reply immediately before its
+Every open, reload, rename and close requires a new readiness reply immediately before its
 layout write, including conflict retries. If the headset does not respond within
 five seconds, or has no active window presenter, the tool saves no change. Reconnect
 and explicitly ask again; keeping the MCP installed does not create deferred work.
@@ -461,4 +494,3 @@ be updated; older headsets that do not answer are unavailable to these tools.
 A device can disconnect just after answering, so even an accepted change remains
 “visibility not observed,” not proof that the wearer saw it. Existing user-requested
 saved windows still restore normally; a failed offline MCP call adds no new intent.
-Automatic terminal provisioning is not part of this development version.

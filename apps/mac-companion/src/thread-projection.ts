@@ -65,6 +65,41 @@ const oneLine = (value: string) =>
     .trim()
     .slice(0, 200);
 
+const browserCompletionPrefix = "::browser-complete{title=";
+const browserCompletion =
+  /^::browser-complete\{title=("(?:[^"\\\r\n]|\\.)*")\}$/;
+
+export function projectBrowserCompletion(
+  item: ThreadItem,
+  running: boolean,
+): ThreadItem | undefined {
+  if (item.kind !== "commentary" || item.questions?.length) return item;
+  const text = item.text.trim();
+  const match = browserCompletion.exec(text);
+  if (match) {
+    try {
+      return {
+        ...item,
+        kind: "activity",
+        label: "Browser",
+        text: oneLine(JSON.parse(match[1]!)) || "Used the browser",
+      };
+    } catch {
+      return item;
+    }
+  }
+  // Keep the original deltas in the live run. Only the public snapshot hides
+  // an unfinished directive while waiting for the rest of its text.
+  if (
+    running &&
+    text &&
+    (browserCompletionPrefix.startsWith(text) ||
+      (text.startsWith(browserCompletionPrefix) && !text.endsWith("}")))
+  )
+    return;
+  return item;
+}
+
 export const summaryHeading = (value: unknown): string =>
   oneLine(
     string(value)
