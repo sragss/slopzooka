@@ -1,6 +1,8 @@
 # Repository guidance
 
-SlopZooka is a macOS companion and visionOS client for spatial coding. Read
+SlopZooka is a macOS companion and visionOS client for spatial coding. For a
+first boot, follow the [Mac-only quickstart](README.md#mac-only-quickstart) and
+verify `/health` before asking for credentials or headset setup. Read
 [CONTRIBUTING.md](CONTRIBUTING.md) for development and verification, and
 [docs/architecture.md](docs/architecture.md) for the source map and ownership.
 Historical plans in `docs/archive` are context, not current requirements.

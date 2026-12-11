@@ -56,7 +56,7 @@ test("a lost layout reply gets one identity-checked readback and no replay", asy
     }),
   );
   app.get("/api/window-layout/availability", (_req, res) =>
-    res.json({ available: true }),
+    res.json({ available: true, previewReloadAvailable: true }),
   );
   app.get("/api/window-layout", (_req, res) => {
     reads++;
@@ -93,13 +93,18 @@ test("a lost layout reply gets one identity-checked readback and no replay", asy
     const opened = await control.open("window:a", "PRIVATE_NAME");
     assert.equal(opened.confirmation, "layout_readback");
     assert.equal(opened.visibility, "not_observed");
+    const reloaded = await control.reload(opened.preview_id);
+    assert.equal(reloaded.confirmation, "layout_readback");
+    assert.equal(reloaded.visibility, "not_observed");
+    assert.ok(layout.windows[0]?.previewReloadID);
+    assert.equal(writes, 2, "A lost reload reply does not replay the write");
     afterWrite = () =>
       layout.windows.push({ kind: "terminal", id: "other", targetID: "other" });
     const renamed = await control.rename(opened.preview_id, "PRIVATE_RENAME");
     assert.equal(renamed.confirmation, "layout_readback");
     afterWrite = undefined;
     assert.equal((await control.close(opened.preview_id)).desired_open, false);
-    assert.deepEqual([checks, reads, writes], [6, 6, 3]);
+    assert.deepEqual([checks, reads, writes], [8, 8, 4]);
     afterWrite = () => {
       layout.windows[1]!.name = "concurrent rename";
     };
@@ -122,7 +127,7 @@ test("a lost layout reply gets one identity-checked readback and no replay", asy
     await assert.rejects(control.open("window:a"), /confirm whether/);
     assert.deepEqual(
       [checks, reads, writes],
-      [14, 13, 7],
+      [16, 15, 8],
       "replaced host never gets authenticated readback",
     );
   });
@@ -139,7 +144,7 @@ test("a lost layout reply gets one identity-checked readback and no replay", asy
         e.event === "preview.write.confirmed" &&
         e.fields.confirmation === "layout_readback",
     ).length,
-    3,
+    4,
   );
   assert.equal(
     events.filter((e) => e.event === "preview.write.uncertain").length,

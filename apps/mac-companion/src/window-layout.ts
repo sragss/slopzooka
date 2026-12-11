@@ -13,6 +13,7 @@ export type WindowRecord = {
   targetID: string;
   name?: string;
   ownerSessionIds?: string[];
+  previewReloadID?: string;
 };
 export type WindowLayout = {
   version: 1;
@@ -44,6 +45,8 @@ function parseWindowRecords(value: unknown): WindowRecord[] {
       !text(record.targetID) ||
       !["terminal", "preview", "thread"].includes(record.kind) ||
       ids.has(record.id) ||
+      (record.previewReloadID !== undefined &&
+        (record.kind !== "preview" || !validClient(record.previewReloadID))) ||
       (record.ownerSessionIds !== undefined &&
         (record.kind !== "preview" ||
           !Array.isArray(record.ownerSessionIds) ||
@@ -69,6 +72,9 @@ function parseWindowRecords(value: unknown): WindowRecord[] {
           }
         : {}),
       ...(record.name === undefined ? {} : { name: record.name }),
+      ...(record.previewReloadID === undefined
+        ? {}
+        : { previewReloadID: record.previewReloadID }),
     };
   });
 }
@@ -180,6 +186,12 @@ export class WindowLayoutStore {
           if (!owners.size) continue;
           record.ownerSessionIds = [...owners].sort();
         }
+        // Reload updates the content of an existing scene. An older writer
+        // may round-trip the layout without this field.
+        const reloadID =
+          previous && (record.previewReloadID ?? previous.previewReloadID);
+        if (reloadID) record.previewReloadID = reloadID;
+        else delete record.previewReloadID;
         nextWindows.push(record);
       }
       // Remote opens append in arrival order. The headset sorts by ID.
@@ -246,6 +258,7 @@ export function installWindowLayoutRoutes(
   type Readiness = {
     available: boolean;
     webPreviewAvailable?: boolean;
+    previewReloadAvailable?: boolean;
     reason?: "no_presenter" | "timeout" | "busy";
   };
   const probes = new Map<
@@ -311,6 +324,9 @@ export function installWindowLayoutRoutes(
             ? {
                 available: true,
                 webPreviewAvailable: connectionMethod(req) === "localNetwork",
+                ...(req.body.previewReloadAvailable === true
+                  ? { previewReloadAvailable: true }
+                  : {}),
               }
             : { available: false, reason: "no_presenter" },
         );

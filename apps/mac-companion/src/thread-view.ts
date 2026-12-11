@@ -610,6 +610,7 @@ const activityLabels: Record<string, [string, string]> = {
   Tool: ["Used a tool", "Used tools"],
   MCP: ["Used an MCP tool", "Used MCP tools"],
   Web: ["Opened a web page", "Opened web pages"],
+  Browser: ["Used the browser", "Used the browser"],
   Search: ["Searched the web", "Searched the web"],
   Plan: ["Updated the plan", "Updated the plan"],
 };

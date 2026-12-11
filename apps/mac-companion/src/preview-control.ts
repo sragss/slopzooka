@@ -44,6 +44,7 @@ const configSchema = z.object({
 const readinessSchema = z.object({
   available: z.boolean(),
   webPreviewAvailable: z.boolean().optional(),
+  previewReloadAvailable: z.boolean().optional(),
   reason: z.enum(["no_presenter", "timeout", "busy"]).optional(),
 });
 export type PreviewReadiness = z.infer<typeof readinessSchema>;
@@ -138,13 +139,15 @@ function matchesIntent(
   actual: WindowRecord | undefined,
   name?: string,
   owner?: string,
+  reloadID?: string,
 ): boolean {
   if (!expected || !actual) return expected === actual;
   return (
     actual.kind === expected.kind &&
     actual.targetID === expected.targetID &&
     (name === undefined || actual.name === name) &&
-    (owner === undefined || actual.ownerSessionIds?.includes(owner) === true)
+    (owner === undefined || actual.ownerSessionIds?.includes(owner) === true) &&
+    (reloadID === undefined || actual.previewReloadID === reloadID)
   );
 }
 
@@ -456,8 +459,21 @@ export class PreviewControl {
       return id;
     });
   }
+  async reload(id: string) {
+    await this.verifyHost();
+    const reloadID = randomUUID();
+    return this.mutate("reload", (layout) => {
+      const record = layout.windows.find(
+        (window) => window.id === id && window.kind === "preview",
+      );
+      if (!record)
+        throw new ServiceError("Preview is not open on this headset.", 404);
+      record.previewReloadID = reloadID;
+      return id;
+    });
+  }
   private async mutate(
-    operation: "show_terminal" | "open" | "rename" | "close",
+    operation: "show_terminal" | "open" | "rename" | "close" | "reload",
     apply: (layout: WindowLayout) => string,
     requestedName?: string,
     web = false,
@@ -473,6 +489,8 @@ export class PreviewControl {
       const layout = await this.layout();
       const id = apply(layout);
       const expected = layout.windows.find((w) => w.id === id);
+      const reloadID =
+        operation === "reload" ? expected?.previewReloadID : undefined;
       const owner = this.config.ownerSessionId;
       const requiredOwner =
         operation === "open" &&
@@ -493,7 +511,18 @@ export class PreviewControl {
           503,
         );
       }
-      if (web) this.requireWebPreview(readiness);
+      if (operation === "reload" && readiness.previewReloadAvailable !== true)
+        throw new ServiceError(
+          "Update the Mac companion and headset app to reload a preview from MCP. You can use Reload on the headset.",
+          409,
+        );
+      if (
+        web ||
+        (operation === "reload" &&
+          expected &&
+          !expected.targetID.startsWith("window:"))
+      )
+        this.requireWebPreview(readiness);
       let saved: WindowLayout;
       let confirmation: "write_reply" | "layout_readback" = "write_reply";
       try {
@@ -527,7 +556,13 @@ export class PreviewControl {
         if (
           !observed ||
           observed.revision < layout.revision ||
-          !matchesIntent(expected, actual, requestedName, requiredOwner)
+          !matchesIntent(
+            expected,
+            actual,
+            requestedName,
+            requiredOwner,
+            reloadID,
+          )
         ) {
           this.logger?.warn("preview.write.uncertain", {
             ...fields,
@@ -557,7 +592,9 @@ export class PreviewControl {
           410,
         );
       }
-      if (!matchesIntent(expected, actual, requestedName, requiredOwner))
+      if (
+        !matchesIntent(expected, actual, requestedName, requiredOwner, reloadID)
+      )
         throw new ServiceError(
           "The companion did not save the requested preview change. Check preview_list.",
           409,

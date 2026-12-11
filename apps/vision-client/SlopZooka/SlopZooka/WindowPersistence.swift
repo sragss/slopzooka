@@ -8,6 +8,7 @@ struct WindowRecord: Codable, Hashable, Identifiable {
     let targetID: String
     var name: String? = nil
     var ownerSessionIds: [String]? = nil
+    var previewReloadID: String? = nil
 
     func sameContent(as other: Self) -> Bool {
         id == other.id && kind == other.kind && targetID == other.targetID
@@ -82,6 +83,7 @@ final class WindowPersistence {
             let existing = records[id].flatMap { $0.sameContent(as: change.window) ? $0 : nil }
             if change.isOpen {
                 records[id] = change.window
+                records[id]?.previewReloadID = existing?.previewReloadID
                 if let existing { records[id]?.name = existing.name }
             } else {
                 records[id] = nil

@@ -2,9 +2,33 @@
 
 [Back to README](../README.md) · [Mac setup](mac-companion.md)
 
+## Build and run on Vision Pro
+
+Open `apps/vision-client/SlopZooka/SlopZooka.xcodeproj` in Xcode with visionOS
+platform support installed. Select the **SlopZooka** scheme. For a quick build
+check, choose a Vision Pro simulator. Follow these steps for a physical headset.
+
+1. Pair the headset with Xcode in **Device Hub**. On the headset, enable
+   **Settings → Privacy & Security → Developer Mode**, restart when prompted,
+   and confirm on the headset. If the option is missing, initiate pairing
+   from Xcode first. [Apple’s Developer Mode guide](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
+2. Sign in under **Xcode → Settings → Apple Accounts**. In **Signing &
+   Capabilities**, enable automatic signing for both **SlopZooka** and
+   **LauncherWidget**, choose the same team, and give the targets unique bundle
+   IDs under your control, such as `com.example.SlopZooka` and
+   `com.example.SlopZooka.LauncherWidget`. [Apple’s device signing guide](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices#set-up-code-signing-for-physical-devices)
+3. Register an App Group under your team, such as `group.com.example.SlopZooka`,
+   and enable it for both App IDs. Replace the repo’s group identifier with
+   yours in [LauncherWidgetShared.entitlements](../apps/vision-client/SlopZooka/LauncherWidgetShared.entitlements)
+   and [LauncherWidgetProject.swift](../apps/vision-client/SlopZooka/SlopZooka/LauncherWidgetProject.swift).
+   The widget reads the project catalog from that shared container. [Apple’s App Groups guide](https://developer.apple.com/documentation/xcode/configuring-app-groups)
+4. Select your physical Vision Pro as the run destination and Run. If Xcode
+   offers **Register Device**, use it to include your headset in the
+   provisioning profile. [Apple’s device setup guide](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
+
 ## Connect to your Mac
 
-Open `apps/vision-client/SlopZooka/SlopZooka.xcodeproj` in Xcode and run the headset app. On first launch, choose a nearby Mac in **Connect to a Mac**, or enter its address manually. The launcher uses the Mac’s computer name. If nearby Macs share a name, the picker also shows their connection addresses. The app tries discovered addresses for the selected Mac in order. If pairing is needed, the launcher opens the number pad. Enter the four-digit code shown on the Mac and the headset submits it automatically. The Mac menu also shows the code. The app stores pairing credentials in Keychain and uses the saved connection method on later launches.
+With the companion running, choose a nearby Mac in **Connect to a Mac**, or enter its address manually. The launcher uses the Mac’s computer name. If nearby Macs share a name, the picker also shows their connection addresses. The app tries discovered addresses for the selected Mac in order. If pairing is needed, the launcher opens the number pad. Enter the four-digit code from the Mac menu or the development companion’s Terminal output. The headset submits it automatically, stores the pairing in Keychain, and uses the saved connection method on later launches.
 
 The display dismisses after 45 seconds, successful pairing, or an authenticated reconnection by the device that requested it. Late display requests from a recently connected device do not reopen the prompt; other devices can still pair. Repeated display requests are limited to once per minute. Manual host/IP entry remains available behind Enter address manually. A verified IP is never rewritten into an untested hostname.
 
@@ -114,6 +138,7 @@ Expand **… → Previews** to see the worktree’s apps and discovery notices. 
 Frontend rows in the launcher and terminal dropdown use the same bordered, rectangular surfaces as repo rows, with compact titles, single-line details, and circular icons. The launcher list sits directly on the page without an extra glass panel. Choose **Add URL** to enter an address in a focused sheet. URL edits update all frontend lists for that Mac together. Windows connected to another Mac keep that Mac's listing; a slow terminal connection does not hold up frontend discovery.
 
 In local browser previews, **Back**, **Forward**, **Reload preview**, and **Close preview** sit to the right of the title, above the page. Look anywhere on an enabled button to highlight its full surface, then pinch to activate it. VoiceOver reads each control by name. Status messages carry the meaning of their adjacent decorative icons.
+If a local preview can’t connect, SlopZooka asks the Mac for a fresh gateway address once and keeps the window in place.
 
 ### Project Shortcut widget
 

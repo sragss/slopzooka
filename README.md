@@ -11,12 +11,28 @@ Apparently one screen full of agents wasn't enough.
 - **Just say it.** Dictate a prompt, pause to think, then send. A keyboard works too.
 - **Come back later.** Close a window or disconnect. Your sessions keep running on your Mac.
 
-## Try it
+## Mac-only quickstart
 
-You'll need a Mac and Apple Vision Pro on the same trusted local network. Build from source for now.
+On macOS with Node.js 22+, pnpm 10.28.0, and Xcode installed, run these commands from the repo root.
 
-1. [Build and open the Mac app](docs/mac-companion.md#build-and-install). Install your favorite agent CLI on the Mac.
-2. [Run the Vision Pro app from Xcode](docs/vision-pro.md#connect-to-your-mac).
-3. Pair with the code on your Mac, pick a repo and an agent, and make yourself some room.
+```sh
+pnpm install --frozen-lockfile
+pnpm dev:companion
+```
 
-[Vision Pro guide](docs/vision-pro.md) · [Web previews](docs/frontends.md) · [Contributing](CONTRIBUTING.md)
+In another terminal, run `curl -fsS http://localhost:7777/health`. Look for
+`"ok":true` and `"sessionServiceAvailable":true`. Open
+[the dashboard](http://localhost:7777/dashboard) and enter the four-digit code
+printed by the companion. The dashboard can start with an empty repo catalog.
+This path needs no `.env`, API keys, Apple sign-in, or headset.
+
+If a companion is already running, use the
+[isolated development setup](CONTRIBUTING.md#run-the-companion).
+
+## Try it on Vision Pro
+
+1. [Build and open the Mac menu-bar app](docs/mac-companion.md#build-and-install). Install and sign in to your preferred agent CLI if you want to use it.
+2. [Sign and run the Vision Pro app from Xcode](docs/vision-pro.md#build-and-run-on-vision-pro).
+3. On the same trusted local network, [pair with the code on your Mac](docs/vision-pro.md#connect-to-your-mac) and make yourself some room.
+
+[Web previews](docs/frontends.md) · [Contributing](CONTRIBUTING.md)

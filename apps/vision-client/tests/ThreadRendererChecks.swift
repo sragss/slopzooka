@@ -109,6 +109,11 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
                 updated = true
                 try await check("!!document.querySelector('.answer h2') && document.querySelector('details').open && document.querySelector('summary').textContent === 'Worked for 24s' && !document.querySelector('.text-shimmer') && !document.querySelector('.answer script') && !document.querySelector('.answer img')")
                 try await check("Array.from(document.querySelectorAll('summary[data-kind=Summary]')).map(row => row.textContent).join('|') === 'Send eight approved emails|Updated the tracker' && document.querySelector('summary[data-kind=Summary]').parentElement.open")
+                try await check("""
+                Array.from(document.querySelectorAll('.activity-item')).some(row =>
+                  row.textContent.includes('Checked the <Overview> tab') &&
+                  row.querySelector('.activity-icon svg') && !row.querySelector('overview'))
+                """)
                 _ = try await view.evaluateJavaScript("window.dispatchEvent(new Event('slz-toggle-thread-details')); 0")
                 try await check("Array.from(document.querySelectorAll('#details-body button')).some(b => b.textContent.includes('Daily notes'))")
                 _ = try await view.evaluateJavaScript("Array.from(document.querySelectorAll('#details-body button')).find(b => b.textContent.includes('Daily notes')).click(); 0")
@@ -326,6 +331,7 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
         let items = active + (updated ? [
             ["id": "summary-tracker", "kind": "summary", "text": "Updating the tracker", "completedLabel": "Updated the tracker"],
             ["id": "write-tracker", "kind": "activity", "label": "Files", "text": "tracker.md"],
+            ["id": "browser-completion", "kind": "activity", "label": "Browser", "text": "Checked the <Overview> tab"],
             ["id": "answer", "kind": "answer",
             "text": "I checked the release notes against the changes. The reconnect behavior is covered, and the remaining headset check is called out in the review.\n\n## Release review\n\n| Project | State | Checks |\n| --- | :---: | ---: |\n| Companion | Ready | 8 |\n\n$$\n\\sqrt{12}\n$$\n\n```sh\ngit diff --stat\n```\n\n[Open the report](https://example.com/report)\n\nSee [Daily notes](/workspace/slopzooka/outputs/daily.md).\n\n<script>throw 1</script> ![image](https://example.com/image.png)\n\n" +
                 "\u{E200}visualize\u{E202}{\"path\":\"/workspace/slopzooka/work/header-options.html\"}\u{E201}"]] : [])

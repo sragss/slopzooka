@@ -39,6 +39,7 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
   let state = "ready";
   let headset: "active" | "background" | "offline" = "active";
   let useDirect = false;
+  let supportsReload = true;
   const frontends = [
     {
       id: "app:fixture",
@@ -139,6 +140,7 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
                 body: JSON.stringify({
                   probe: layout.presentationProbe,
                   available: headset === "active",
+                  previewReloadAvailable: supportsReload,
                 }),
               },
             );
@@ -213,6 +215,7 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
         "preview_list",
         "preview_open",
         "preview_open_web",
+        "preview_reload",
         "preview_rename",
       ],
     );
@@ -549,7 +552,53 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
       ).name,
       "Renamed web app",
     );
+    const reloadArgs = { preview_id: web.preview_id };
+    const beforeReload = await store.get(clientId);
+    for (const route of ["legacy", "direct"] as const) {
+      supportsReload = route !== "legacy";
+      useDirect = route === "direct";
+      const refused = await first.callTool({
+        name: "preview_reload",
+        arguments: reloadArgs,
+      });
+      assert.equal(refused.isError, true);
+      assert.match(
+        JSON.stringify(refused),
+        /Update the Mac companion|require Local Network/,
+      );
+      assert.deepEqual(await store.get(clientId), beforeReload);
+    }
+    useDirect = false;
+    const reloaded = await call(first, "preview_reload", reloadArgs);
+    assert.equal(reloaded.preview_id, web.preview_id);
+    assert.equal(reloaded.visibility, "not_observed");
+    const afterReload = await store.get(clientId);
+    const reloadedWindow = afterReload.windows.find(
+      (row) => prefix + row.id === web.preview_id,
+    )!;
+    const { previewReloadID, ...unchangedWindow } = reloadedWindow;
+    assert.ok(previewReloadID);
+    assert.deepEqual(
+      unchangedWindow,
+      beforeReload.windows.find((row) => prefix + row.id === web.preview_id),
+    );
+    const legacyWindows = afterReload.windows.map(
+      ({ previewReloadID: _id, ...row }) => row,
+    );
+    assert.deepEqual(
+      await store.put(clientId, afterReload.revision, legacyWindows),
+      afterReload,
+      "An older headset's layout write must not erase a pending reload",
+    );
     await call(first, "preview_close", { preview_id: web.preview_id });
+    const closed = await store.get(clientId);
+    const missing = await first.callTool({
+      name: "preview_reload",
+      arguments: reloadArgs,
+    });
+    assert.equal(missing.isError, true);
+    assert.match(JSON.stringify(missing), /Preview is not open/);
+    assert.deepEqual(await store.get(clientId), closed);
 
     const registration = {
       url: "http://localhost:4321/scenario-2",
@@ -615,6 +664,18 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
       message: /The owning terminal has ended/,
     });
     assert.deepEqual(await store.get(clientId), survivingLayout);
+    useDirect = true;
+    const capture = survivingLayout.windows.find(
+      (row) => row.targetID === "window:a",
+    )!;
+    const refreshedCapture = await call(first, "preview_reload", {
+      preview_id: prefix + capture.id,
+    });
+    assert.equal(refreshedCapture.preview_id, prefix + capture.id);
+    assert.ok(
+      (await store.get(clientId)).windows.find((row) => row.id === capture.id)
+        ?.previewReloadID,
+    );
     await fs.chmod(file, 0o644);
     await assert.rejects(readPreviewConfig(file), /owner-only/);
     assert.ok(

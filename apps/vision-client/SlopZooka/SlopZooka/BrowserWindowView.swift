@@ -55,7 +55,10 @@ struct BrowserWindowView: View {
         if let url = payload.url {
             PreviewWebView(url: url, hostID: windows.reference(for: payload.id)?.hostID, certificateAuthority: payload.certificateAuthority,
                 navigation: navigation,
-                reloadToken: windows.reloadToken(for: payload.id))
+                reloadToken: windows.previewContentRevision(for: payload.id),
+                recovering: windows.isRecoveringPreviewConnection(id: payload.id),
+                onConnectionFailure: { windows.recoverPreviewConnection(id: payload.id, revision: $0) },
+                onConnected: { windows.previewNavigationSucceeded(id: payload.id, revision: $0) })
                 .id(payload.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -108,6 +111,10 @@ struct BrowserWindowView: View {
 
     private var status: (text: String, color: Color)? {
         if let previewID, let error = windows.contentError(for: previewID) { return (error, .red) }
+        if let previewID, windows.isRecoveringPreviewConnection(id: previewID),
+            windows.previewContentRevision(for: previewID) != windows.reloadToken(for: previewID) {
+            return ("Reconnecting to preview…", .secondary)
+        }
         switch navigation.loadState {
         case .idle: return nil
         case .loading: return ("Loading Preview", .secondary)
@@ -153,10 +160,14 @@ private struct PreviewWebView: UIViewRepresentable {
     let certificateAuthority: String?
     let navigation: BrowserNavigation
     let reloadToken: Int
+    let recovering: Bool
+    let onConnectionFailure: (Int) -> Void
+    let onConnected: (Int) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(navigation: navigation, fallbackURL: url, reloadToken: reloadToken,
-            certificateAuthority: certificateAuthority, hostID: hostID)
+            certificateAuthority: certificateAuthority, hostID: hostID,
+            onConnectionFailure: onConnectionFailure, onConnected: onConnected)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -176,18 +187,21 @@ private struct PreviewWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.previewTrust = PreviewTrust(endpoint: url, certificateAuthority: certificateAuthority)
+        let revisionChanged = context.coordinator.reloadToken != reloadToken
+        context.coordinator.reloadToken = reloadToken
         if context.coordinator.fallbackURL != url {
             context.coordinator.fallbackURL = url
             webView.load(URLRequest(url: url))
-        } else if context.coordinator.reloadToken != reloadToken {
+        } else if revisionChanged {
             // Reload the existing document and preserve its isolated cookies and navigation history.
-            if webView.url == nil {
+            // A recovery re-enters through the gateway's GET bootstrap rather
+            // than replaying the request that happened to fail.
+            if recovering || webView.url == nil {
                 webView.load(URLRequest(url: url))
             } else {
                 webView.reload()
             }
         }
-        context.coordinator.reloadToken = reloadToken
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -202,13 +216,20 @@ private struct PreviewWebView: UIViewRepresentable {
         var fallbackURL: URL
         var reloadToken: Int
         var previewTrust: PreviewTrust?
+        private var navigationRevision: Int
+        private let onConnectionFailure: (Int) -> Void
+        private let onConnected: (Int) -> Void
         private let log: AppLog
 
-        init(navigation: BrowserNavigation, fallbackURL: URL, reloadToken: Int, certificateAuthority: String?, hostID: String?) {
+        init(navigation: BrowserNavigation, fallbackURL: URL, reloadToken: Int, certificateAuthority: String?, hostID: String?,
+             onConnectionFailure: @escaping (Int) -> Void, onConnected: @escaping (Int) -> Void) {
             self.log = AppLog("preview-webview", fields: ["hostId": hostID ?? ""])
             self.navigation = navigation
             self.fallbackURL = fallbackURL
             self.reloadToken = reloadToken
+            self.navigationRevision = reloadToken
+            self.onConnectionFailure = onConnectionFailure
+            self.onConnected = onConnected
             self.previewTrust = PreviewTrust(endpoint: fallbackURL, certificateAuthority: certificateAuthority)
         }
 
@@ -229,11 +250,15 @@ private struct PreviewWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            navigationRevision = reloadToken
             self.navigation.started(navigation, in: webView)
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            self.navigation.finished(navigation, in: webView)
+            if self.navigation.isCurrent(navigation, in: webView) {
+                self.navigation.finished(navigation, in: webView)
+                onConnected(navigationRevision)
+            }
         }
 
         func webView(
@@ -251,6 +276,13 @@ private struct PreviewWebView: UIViewRepresentable {
         private func fail(_ navigation: WKNavigation?, in webView: WKWebView, error: Error) {
             if self.navigation.finished(navigation, in: webView, error: error) {
                 log.error("navigation.failed", error: error)
+                if let urlError = error as? URLError, urlError.code == .cannotConnectToHost,
+                    let failedURL = urlError.failingURL,
+                    failedURL.scheme == fallbackURL.scheme,
+                    failedURL.host?.lowercased() == fallbackURL.host?.lowercased(),
+                    failedURL.port == fallbackURL.port {
+                    onConnectionFailure(navigationRevision)
+                }
             }
         }
     }

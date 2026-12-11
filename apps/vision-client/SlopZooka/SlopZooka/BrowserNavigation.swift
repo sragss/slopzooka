@@ -51,13 +51,17 @@ final class BrowserNavigation: ObservableObject {
     /// Returns whether the current navigation failed and should be logged.
     @discardableResult
     func finished(_ navigation: WKNavigation?, in webView: WKWebView, error: Error? = nil) -> Bool {
-        guard self.webView === webView, let navigation, latestNavigation === navigation else { return false }
+        guard isCurrent(navigation, in: webView) else { return false }
         if let error, (error as? URLError)?.code != .cancelled {
             loadState = .failed(error.localizedDescription)
             return true
         }
         loadState = .idle
         return false
+    }
+
+    func isCurrent(_ navigation: WKNavigation?, in webView: WKWebView) -> Bool {
+        self.webView === webView && navigation != nil && latestNavigation === navigation
     }
 
     func goBack() {

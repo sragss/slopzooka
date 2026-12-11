@@ -235,7 +235,12 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
             type: "agentMessage",
             phase: "final_answer",
             text: savedText,
-          }],
+          }, ...(pinnedThread ? [{
+            id: "saved-browser",
+            type: "agentMessage",
+            phase: "commentary",
+            text: '::browser-complete{title="Checked the saved page"}',
+          }] : [])],
         };
         result = { data: lockedThread || pinnedThread ? [savedTurn] : [], nextCursor: pinnedThread ? "older-turn" : null };
       }
@@ -263,7 +268,10 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         }
         const older = message.params.cursor === "earlier-fixture-page";
         result = {
-          data: [{
+          data: [...(older ? [{
+            turnId: "earlier-turn",
+            item: { type: "agentMessage", id: "browser-saved", phase: "commentary", text: '::browser-complete{title="Checked the earlier page"}' },
+          }] : []), {
             turnId: older ? "earlier-turn" : "saved-turn",
             item: older
               ? { type: "userMessage", id: "earlier-prompt", content: [{ type: "text", text: "An older prompt" }] }
@@ -312,6 +320,7 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         notify("item/started", {threadId, turnId, item: {type: "mcpToolCall", id: "mcp-test", server: "fixture_mcp", tool: "inspect_record", status: "inProgress"}});
         notify("item/started", {threadId, turnId, item: {type: "webSearch", id: "site-test", query: "", action: {type: "openPage", url: "https://developer.apple.com/documentation?test=example"}}});
         notify("item/completed", {threadId, turnId, item: {type: "imageView", id: "view-image", path: path.join(home, "project", "fixture.png")}});
+        notify("item/agentMessage/delta", {threadId, turnId, itemId: "browser-live", delta: '::browser-complete{title="Checked'});
         notify("item/agentMessage/delta", {threadId, turnId, itemId: "progress", delta: "Checking "});
         if (turnNumber === 1) {
           inputRequestThread = threadId;
@@ -331,6 +340,7 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         streamTimer = setInterval(() => {
           if (!fs.existsSync(path.join(home, "request-approval"))) return;
           clearInterval(streamTimer);
+          notify("item/agentMessage/delta", {threadId, turnId, itemId: "browser-live", delta: ' the browser preview"}'});
           notify("item/completed", {threadId, turnId, item: {type: "agentMessage", id: "progress", phase: "commentary", text: "Checking files"}});
           notify("item/completed", {threadId, turnId, item: {...command, status: "completed"}});
           approval = {threadId, turnId};

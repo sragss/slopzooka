@@ -20,7 +20,11 @@ import { ServiceError } from "../src/errors.js";
 import { createDiagnostics } from "../src/logger.js";
 import { SessionServiceClient } from "../src/session-service-client.js";
 import { installThreadRoutes } from "../src/thread-http.js";
-import { boundedTurns, codexItem } from "../src/thread-projection.js";
+import {
+  boundedTurns,
+  codexItem,
+  projectBrowserCompletion,
+} from "../src/thread-projection.js";
 import {
   prependThreadHistory,
   visibleThreadTimeline,
@@ -80,6 +84,31 @@ test("paged history fills gaps in partial turns and complete snapshots replace t
   assert.deepEqual(visibleThreadTimeline(archive, [replacement]), [
     replacement,
   ]);
+});
+
+test("project standalone browser completions without rewriting quoted directives", () => {
+  const text = `::browser-complete{title=${JSON.stringify('Checked the "Overview" tab')}}`;
+  const marker = { id: "browser", kind: "commentary" as const, text };
+  assert.deepEqual(projectBrowserCompletion(marker, false), {
+    ...marker,
+    kind: "activity",
+    label: "Browser",
+    text: 'Checked the "Overview" tab',
+  });
+  for (const fragment of ["::bro", '::browser-complete{title="Checked']) {
+    assert.equal(
+      projectBrowserCompletion({ ...marker, text: fragment }, true),
+      undefined,
+    );
+  }
+  for (const item of [
+    { ...marker, kind: "prompt" as const },
+    { ...marker, kind: "answer" as const },
+    { ...marker, text: `For example: ${text}` },
+    { ...marker, text: '::browser-complete{title="unfinished' },
+  ]) {
+    assert.equal(projectBrowserCompletion(item, false), item);
+  }
 });
 
 test("project ChatGPT cross-chat deliveries from the Codex App Server envelope", () => {
@@ -623,6 +652,18 @@ test(
         )
       ).json();
       assert.equal(olderPage.turns[0]?.items[0]?.text, "An older prompt");
+      assert.deepEqual(olderPage.turns[0]?.items[1], {
+        id: "browser-saved",
+        kind: "activity",
+        label: "Browser",
+        text: "Checked the earlier page",
+      });
+      assert.deepEqual(savedHistory.snapshot?.turns[0]?.items[1], {
+        id: "saved-browser",
+        kind: "activity",
+        label: "Browser",
+        text: "Checked the saved page",
+      });
       assert.equal(olderPage.nextCursor, undefined);
       const artifactRoute = pinnedRoute + "/artifact";
       const reference = "workspace-visualization/output/sampler.html";
@@ -796,6 +837,9 @@ test(
           : undefined;
       });
       assert.ok(checking.busy);
+      assert.ok(
+        !checking.turns[0]?.items.some(({ id }) => id === "browser-live"),
+      );
       assert.equal(checking.hasOlderTurns, false);
       assert.equal(checking.thread.model, "fixture-model");
       assert.equal(checking.thread.effort, "high");
@@ -1019,6 +1063,15 @@ test(
       const approval = await eventually(
         async () => (await snapshot(viewerB, "", headsetViewer))?.approvals[0],
       );
+      const browserActivity = (await snapshot(viewerA))?.turns[0]?.items.find(
+        ({ id }) => id === "browser-live",
+      );
+      assert.deepEqual(browserActivity, {
+        id: "browser-live",
+        kind: "activity",
+        label: "Browser",
+        text: "Checked the browser preview",
+      });
       const actions = await Promise.all(
         [viewerA, viewerB].map((viewer) =>
           viewer.request(route + "/approvals", {

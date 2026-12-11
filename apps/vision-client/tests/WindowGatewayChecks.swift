@@ -121,6 +121,7 @@ enum Fixture {
         if path == "/api/window-layout/availability", method == "POST" {
             let answer = try JSONSerialization.jsonObject(with: body!) as! [String: Any]
             precondition(answer["probe"] as? String == presentationProbe)
+            precondition(answer["previewReloadAvailable"] as? Bool == true)
             presentationReplies.append(answer["available"] as! Bool)
             return try json(["ok": true], for: request)
         }
@@ -654,6 +655,38 @@ struct WindowGatewayChecks {
         precondition(routed.reloadToken(for: terminal.id) > routeReloads)
         precondition(routed.reference(for: terminal.id)?.hostID == hostID && routeCommands.count == presentedCount)
         print("PASS: route replacement refreshes terminal and preview content while preserving host, session, and scene identity")
+
+        let stalePreviewRevision = routed.previewContentRevision(for: preview.id)
+        let recoveryCommands = routeCommands.count
+        let oldPort = routed.previewPayload(for: preview.id)?.url?.port
+        Fixture.previewPort += 1
+        let recoveredPort = Fixture.previewPort
+        routed.recoverPreviewConnection(id: preview.id, revision: stalePreviewRevision)
+        routed.recoverPreviewConnection(id: preview.id, revision: stalePreviewRevision)
+        precondition(routed.previewPayload(for: preview.id)?.url?.port == oldPort)
+        await until { routed.previewPayload(for: preview.id)?.url?.port == recoveredPort }
+        let recoveredRevision = routed.previewContentRevision(for: preview.id)
+        routed.recoverPreviewConnection(id: preview.id, revision: recoveredRevision)
+        precondition(routed.reloadToken(for: preview.id) == recoveredRevision && recoveredRevision == stalePreviewRevision + 1)
+        precondition(routeCommands.count == recoveryCommands)
+        routed.previewNavigationSucceeded(id: preview.id, revision: recoveredRevision)
+        precondition(!routed.isRecoveringPreviewConnection(id: preview.id))
+        print("PASS: stale gateway connection recovers once without reloading the old address or recreating the scene")
+
+        let remoteReloadCommands = routeCommands.count
+        let remoteReloadRevision = routed.reloadToken(for: preview.id)
+        let layoutHost = otherBase.host!
+        let remotePreview = Fixture.layouts[layoutHost]!.windows.firstIndex { $0.id == preview.id }!
+        Fixture.layouts[layoutHost]!.windows[remotePreview].previewReloadID = UUID().uuidString
+        Fixture.layouts[layoutHost]!.revision += 1
+        Fixture.previewPort += 1
+        let remoteReloadPort = Fixture.previewPort
+        await routed.client.onSessionSnapshot?(sameInstance, routed.client.current!)
+        await until { routed.previewPayload(for: preview.id)?.url?.port == remoteReloadPort }
+        await routed.client.onSessionSnapshot?(sameInstance, routed.client.current!)
+        precondition(routed.reloadToken(for: preview.id) == remoteReloadRevision + 1)
+        precondition(routeCommands.count == remoteReloadCommands)
+        print("PASS: remote preview reload refreshes content in place and applies each saved marker once")
 
         // A replacement resolution must not wait for a cancelled request to finish.
         for closeAndReopen in [false, true] {

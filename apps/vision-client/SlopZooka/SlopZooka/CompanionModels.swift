@@ -186,6 +186,7 @@ struct PreviewWindowPayload {
     let title: String
     let urlString: String
     var certificateAuthority: String? = nil
+    var usesGateway = false
     var url: URL? { URL(string: urlString) }
 }
 
