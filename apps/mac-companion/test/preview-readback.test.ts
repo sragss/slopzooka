@@ -25,7 +25,7 @@ test("a lost layout reply gets one identity-checked readback and no replay", asy
     checks = 0;
   let failRead = false;
   const actions: string[] = [];
-  app.use((req, _res, next) => {
+  app.use(["/health", "/api"], (req, _res, next) => {
     actions.push(req.header("X-SlopZooka-Action-ID")!);
     next();
   });
@@ -34,7 +34,7 @@ test("a lost layout reply gets one identity-checked readback and no replay", asy
     assert.equal(req.header("Authorization"), undefined);
     res.json({ hostId: host });
   });
-  app.use((req, _res, next) => {
+  app.use("/api", (req, _res, next) => {
     assert.equal(req.header("X-SlopZooka-Client-ID"), clientId);
     assert.equal(req.header("Authorization"), "Bearer PRIVATE_TOKEN");
     next();

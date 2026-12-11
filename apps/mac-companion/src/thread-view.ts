@@ -13,11 +13,19 @@ import {
   type DraftImage,
 } from "./thread-draft-images.js";
 import { threadComposerControls } from "./thread-composer-controls.js";
+import { bindThreadDictation } from "./thread-dictation.js";
+import { threadQuestionCard } from "./thread-question-card.js";
+import {
+  prependThreadHistory,
+  visibleThreadTimeline,
+} from "./thread-timeline.js";
 import { threadDetails } from "./thread-details.js";
 import { activityIcon, threadIconRenderer } from "./thread-icon-view.js";
+import { codexRecentHistoryLimit } from "../../../packages/protocol/src/threads.js";
 import type {
   ThreadArtifact,
   ThreadContext,
+  ThreadHistoryPage,
   ThreadCatalog,
   ThreadIconImages,
   ThreadIdentity,
@@ -80,15 +88,28 @@ const input = $<HTMLTextAreaElement>("input");
 const send = $<HTMLButtonElement>("send");
 const resume = $<HTMLButtonElement>("resume");
 const search = $<HTMLInputElement>("search");
-const native = (
-  window as Window & {
-    webkit?: {
-      messageHandlers?: {
-        thread?: { postMessage(body: Record<string, string>): Promise<string> };
-      };
+const threadHost = window as Window & {
+  slzThreadMicClearance?: number;
+  webkit?: {
+    messageHandlers?: {
+      thread?: { postMessage(body: Record<string, string>): Promise<string> };
     };
-  }
-).webkit?.messageHandlers?.thread;
+  };
+};
+const native = threadHost.webkit?.messageHandlers?.thread;
+const micClearance = threadHost.slzThreadMicClearance;
+if (
+  native &&
+  micClearance !== undefined &&
+  Number.isFinite(micClearance) &&
+  micClearance > 0
+) {
+  document.body.setAttribute("data-native-voice", "");
+  document.body.style.setProperty(
+    "--native-mic-clearance",
+    `${micClearance}px`,
+  );
+}
 const composerControls = threadComposerControls({
   input,
   loadModels: async () =>
@@ -99,13 +120,31 @@ const composerControls = threadComposerControls({
           }
         ).models
       : (await api<{ models: ThreadModel[] }>("/api/threads/models")).models,
-  nativeDictate: native
-    ? (draft) => native.postMessage({ action: "dictate", draft })
-    : undefined,
+  browserDictation: !native,
   report: (message) => {
     $("message").textContent = message;
   },
 });
+const questionCard = threadQuestionCard(
+  $("questions"),
+  (input, mic, questionID) =>
+    bindThreadDictation({
+      input,
+      mic,
+      questionID,
+      nativeDictate: native
+        ? (draft) =>
+            native.postMessage({
+              action: "dictate",
+              draft,
+              questionId: questionID,
+            })
+        : undefined,
+      report: (text) => {
+        $("message").textContent = text;
+      },
+    }).dispose,
+);
 const draftImages = threadDraftImages(composer, syncComposer, (value) => {
   $("message").textContent = value;
 });
@@ -116,9 +155,19 @@ const same = (a: ThreadIdentity | undefined, b: ThreadIdentity) =>
   !!a && key(a) === key(b);
 
 let target: ThreadIdentity | undefined;
-let viewer: { controller: AbortController; id?: string } | undefined;
+interface ThreadViewer {
+  controller: AbortController;
+  id?: string;
+  sentAt?: number;
+  refresh?: () => void;
+  questionReply?: { questionId: string; answers: string; requestId: string };
+}
+let viewer: ThreadViewer | undefined;
 let connected = false;
 let current: ThreadSnapshot | undefined;
+let historyTurns: ThreadTurn[] = [];
+let historyCursor: string | undefined = "";
+let loadingHistory = false;
 let catalog: ThreadCatalog | undefined;
 let requesting = false;
 let interrupting: string | undefined;
@@ -176,7 +225,16 @@ async function api<T>(
 
 async function threadRequest<T>(
   thread: ThreadIdentity,
-  action: "snapshot" | "attach" | "send" | "approve" | "interrupt" | "context",
+  action:
+    | "snapshot"
+    | "send"
+    | "attach"
+    | "branch"
+    | "approve"
+    | "interrupt"
+    | "context"
+    | "history"
+    | "answer-question",
   args: Record<string, string>,
   signal?: AbortSignal,
 ): Promise<T> {
@@ -191,15 +249,27 @@ async function threadRequest<T>(
     }
     case "context":
       return api<T>(path + "/context");
-    case "attach": {
-      const reply = await fetch(path + "/attach", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ viewerId: viewer?.id }),
+    case "history":
+      return api<T>(
+        path + "/history?" + new URLSearchParams({ cursor: args.cursor ?? "" }),
+        undefined,
         signal,
-      });
-      return { ok: reply.ok, status: reply.status } as T;
-    }
+      );
+    case "answer-question":
+      return api<T>(
+        path + "/questions",
+        {
+          questionId: args.questionId,
+          requestId: args.requestId,
+          answers: JSON.parse(args.answers ?? "[]"),
+          viewerId: viewer?.id,
+        },
+        signal,
+      );
+    case "attach":
+      return api<T>(path + "/attach", { viewerId: viewer?.id });
+    case "branch":
+      return api<T>(path + "/branch", args);
     case "send": {
       const { images, ...fields } = args;
       return api<T>(path + "/turns", {
@@ -267,6 +337,11 @@ const statusText = {
   saved: "Saved history",
 };
 let connectionState: keyof typeof statusText = "connecting";
+function snapshotStatus(snapshot: ThreadSnapshot): keyof typeof statusText {
+  if (snapshot.busy) return "live";
+  if (snapshot.canSend) return "ready";
+  return "saved";
+}
 let reportedControls = "";
 
 function reportWindowControls(): void {
@@ -300,28 +375,36 @@ function follow(): void {
   scroll.scrollTop = scroll.scrollHeight;
 }
 $("jump").onclick = follow;
+async function copyText(node: Element): Promise<void> {
+  const text = node.textContent ?? "";
+  if (native) {
+    await native.postMessage({ action: "copy", text });
+  } else if (navigator.clipboard) {
+    await navigator.clipboard.writeText(text);
+  } else {
+    const selection = window.getSelection();
+    if (!selection) throw new Error("Clipboard unavailable");
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    try {
+      if (!document.execCommand("copy"))
+        throw new Error("Clipboard unavailable");
+    } finally {
+      selection.removeAllRanges();
+    }
+  }
+}
 document.addEventListener("click", (event) => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
     ".copy-code",
   );
   const code = button?.closest("figure")?.querySelector("code");
   if (!button || !code) return;
-  const text = code.textContent ?? "";
   void (async () => {
     try {
-      if (native) await native.postMessage({ action: "copy", text });
-      else if (navigator.clipboard) await navigator.clipboard.writeText(text);
-      else {
-        const selection = window.getSelection();
-        if (!selection) throw new Error("Clipboard unavailable");
-        const range = document.createRange();
-        range.selectNodeContents(code);
-        selection.removeAllRanges();
-        selection.addRange(range);
-        if (!document.execCommand("copy"))
-          throw new Error("Clipboard unavailable");
-        selection.removeAllRanges();
-      }
+      await copyText(code);
       button.textContent = "Copied";
     } catch {
       button.textContent = "Copy failed";
@@ -344,6 +427,7 @@ type ActivityView = {
   items: HTMLElement;
 };
 type TurnView = {
+  id: string;
   node: HTMLElement;
   items: Map<string, ItemView>;
   activity: Map<string, ActivityView>;
@@ -365,7 +449,7 @@ function order(parent: HTMLElement, children: HTMLElement[]): void {
     else parent.insertBefore(child, cursor);
   }
 }
-function previewContext(): PreviewContext | undefined {
+function previewContext(turnId?: string): PreviewContext | undefined {
   const identity = target;
   const thread = current?.thread;
   return thread && identity
@@ -381,15 +465,77 @@ function previewContext(): PreviewContext | undefined {
                 action: "artifact",
                 reference,
                 edits: JSON.stringify(edits ?? {}),
+                ...(turnId ? { turnId } : {}),
               }),
             ) as ThreadArtifact;
           return api<ThreadArtifact>(
             "/api/threads/" + key(identity) + "/artifact",
-            { reference, edits },
+            { reference, edits, turnId },
           );
         },
       }
     : undefined;
+}
+function renderDelegation(
+  node: HTMLElement,
+  text: string,
+  sentAt?: number,
+): void {
+  node.className = "delegated-prompt";
+  const attribution = document.createElement("div");
+  attribution.className = "delegated-attribution";
+  attribution.textContent = "Sent by ChatGPT from another chat";
+  const bubble = document.createElement("div");
+  bubble.className = "prompt";
+  const body = document.createElement("div");
+  body.className = "delegated-text";
+  body.textContent = text;
+  bubble.append(body);
+  if (text.length > 320 || text.split("\n", 7).length > 6) {
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "delegated-toggle";
+    const expand = (expanded: boolean) => {
+      toggle.setAttribute("aria-expanded", String(expanded));
+      toggle.textContent = expanded ? "Show less" : "Show more";
+      body.classList.toggle("collapsed", !expanded);
+    };
+    expand(false);
+    toggle.onclick = () => expand(body.classList.contains("collapsed"));
+    bubble.append(toggle);
+  }
+  const actions = document.createElement("div");
+  actions.className = "delegated-actions";
+  if (sentAt !== undefined) {
+    const timestamp = new Date(sentAt);
+    const time = document.createElement("time");
+    time.dateTime = timestamp.toISOString();
+    time.textContent = timestamp.toLocaleTimeString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    actions.append(time);
+  }
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "delegated-copy";
+  const status = document.createElement("span");
+  status.className = "sr-only";
+  status.setAttribute("role", "status");
+  copy.setAttribute("aria-label", "Copy message");
+  copy.title = "Copy message";
+  copy.onclick = () => {
+    void copyText(body).then(
+      () => {
+        status.textContent = copy.title = "Copied";
+      },
+      () => {
+        status.textContent = copy.title = "Copy failed";
+      },
+    );
+  };
+  actions.append(copy, status);
+  node.replaceChildren(attribution, bubble, actions);
 }
 function renderItem(view: TurnView, item: ThreadItem): HTMLElement {
   const value = JSON.stringify(item);
@@ -398,12 +544,19 @@ function renderItem(view: TurnView, item: ThreadItem): HTMLElement {
   const node = previous?.node ?? document.createElement("div");
   node.className = item.kind === "activity" ? "activity-item" : item.kind;
   clearPreviews(node);
-  if (item.imageName) {
+  if (item.kind === "prompt" && item.delegation) {
+    renderDelegation(node, item.text, item.delegation.sentAt);
+  } else if (item.imageName) {
     node.replaceChildren(
-      viewedThumbnail(item.id, item.imageName, previewContext(), markdown),
+      viewedThumbnail(
+        item.id,
+        item.imageName,
+        previewContext(view.id),
+        markdown,
+      ),
     );
   } else if (item.kind === "prompt" && item.sources?.length) {
-    const context = previewContext();
+    const context = previewContext(view.id);
     const strip = document.createElement("div");
     strip.className = "prompt-image-strip";
     strip.append(
@@ -483,6 +636,7 @@ function activityView(
 
 function renderTurn(turn: ThreadTurn, running: boolean): HTMLElement {
   const view = turns.get(turn.id) ?? {
+    id: turn.id,
     node: document.createElement("article"),
     items: new Map(),
     activity: new Map(),
@@ -735,42 +889,132 @@ function activeTurn(): ThreadTurn | undefined {
   return current?.busy && turn?.state === "running" ? turn : undefined;
 }
 
-const enableWriting = $<HTMLButtonElement>("enable-writing");
-let attaching = false;
 let writeError = "";
+let attaching = false;
+const branchRequests = new Map<string, string>();
+
+async function branchChat(): Promise<void> {
+  const source = target;
+  if (!source || source.provider !== "codex") return;
+  const buttons = [
+    $<HTMLButtonElement>("branch-chat"),
+    $<HTMLButtonElement>("branch-saved-chat"),
+  ];
+  if (buttons.some((button) => button.disabled)) return;
+  const sourceKey = key(source);
+  const request = branchRequests.get(sourceKey) ?? requestId();
+  branchRequests.set(sourceKey, request);
+  for (const button of buttons) button.disabled = true;
+  $("message").textContent = "";
+  try {
+    const result = await threadRequest<{ thread?: ThreadSummary }>(
+      source,
+      "branch",
+      { requestId: request },
+    );
+    branchRequests.delete(sourceKey);
+    if (!native && result.thread && same(target, source)) {
+      open(result.thread);
+      void loadCatalog();
+    }
+  } catch (error) {
+    if (same(target, source)) $("message").textContent = message(error);
+  } finally {
+    for (const button of buttons) button.disabled = false;
+  }
+}
+
+$("branch-chat").onclick = () => {
+  void branchChat();
+};
+$("branch-saved-chat").onclick = () => {
+  void branchChat();
+};
+$("enable-writing").onclick = () => {
+  const source = target;
+  if (!source || !current?.canEnableWriting || attaching) return;
+  const viewing = viewer;
+  attaching = true;
+  writeError = "";
+  syncComposer();
+  void threadRequest(source, "attach", {})
+    .then(() => refreshAfterAction(viewing))
+    .catch((error) => {
+      if (viewer === viewing) writeError = message(error);
+    })
+    .finally(() => {
+      if (viewer !== viewing) return;
+      attaching = false;
+      syncComposer();
+    });
+};
+
+function refreshAfterAction(viewing: ThreadViewer | undefined): void {
+  if (!viewing || viewer !== viewing) return;
+  viewing.sentAt = performance.now();
+  viewing.refresh?.();
+}
 
 function syncComposer(): void {
-  enableWriting.hidden =
-    current?.canEnableWriting !== true || !!current.canSend;
-  enableWriting.disabled = !connected || attaching;
-  const retry = !!writeError;
-  enableWriting.toggleAttribute("data-retry", retry);
-  $("enable-writing-retry").hidden = !retry;
-  const writingLabel = $("enable-writing-label");
-  writingLabel.hidden = retry;
-  writingLabel.textContent = attaching ? "Checking…" : "Enable writing";
-  enableWriting.setAttribute(
-    "aria-label",
-    retry ? "Retry enabling writing" : writingLabel.textContent,
+  const thread = target;
+  const questionReply = viewer?.questionReply;
+  if (
+    viewer &&
+    questionReply &&
+    !current?.questions?.some(({ id }) => id === questionReply.questionId)
+  )
+    viewer.questionReply = undefined;
+  questionCard.update(
+    current?.questions ?? [],
+    connected && !!current?.canSend,
+    async (questionId, answers) => {
+      const viewing = viewer;
+      if (!thread || !viewing) return;
+      const encoded = JSON.stringify(answers);
+      const prior = viewing.questionReply;
+      const reply =
+        prior?.questionId === questionId && prior.answers === encoded
+          ? prior
+          : { questionId, answers: encoded, requestId: requestId() };
+      viewing.questionReply = reply;
+      await threadRequest(
+        thread,
+        "answer-question",
+        reply,
+        viewing.controller.signal,
+      );
+      if (viewing.questionReply === reply) viewing.questionReply = undefined;
+      refreshAfterAction(viewing);
+    },
   );
-  enableWriting.title = retry ? "Retry enabling writing" : "";
   const locked = !!current && !current.canSend;
   composer.toggleAttribute("data-locked", locked);
   $("composer-fields").inert = locked;
   $("composer-lock").hidden = !locked;
+  const savedCodex = locked && current?.thread.provider === "codex";
   $("lock-message").textContent =
-    writeError ||
-    (current?.thread.provider === "claude"
+    current?.thread.provider === "claude"
       ? "Continue in Claude Code"
-      : "Read-only thread");
-  composerControls.setEnabled(
-    connected && !!current?.canSend && !current.busy && !requesting,
+      : writeError || "Saved chat";
+  const enable = $<HTMLButtonElement>("enable-writing");
+  enable.hidden = !savedCodex || !current?.canEnableWriting;
+  enable.disabled = !connected || attaching;
+  enable.dataset.retry = writeError ? "true" : "false";
+  enable.textContent = attaching
+    ? "Enabling…"
+    : writeError
+      ? "↻"
+      : "Enable Writing";
+  enable.setAttribute(
+    "aria-label",
+    writeError ? "Retry enabling writing" : "Enable Writing",
   );
+  $("branch-saved-chat").hidden = !savedCodex;
+  const canEdit =
+    connected && !!current?.canSend && !current.busy && !requesting;
+  composerControls.setEnabled(canEdit, !!current?.canSend);
+  draftImages.setEnabled(current?.canAttachImages === true, canEdit);
   const active = activeTurn();
-  draftImages.setEnabled(
-    current?.canAttachImages === true,
-    connected && !!current?.canSend && !current.busy && !requesting,
-  );
   send.type = active ? "button" : "submit";
   send.dataset.mode = active ? "stop" : "send";
   const label = active ? "Stop turn" : "Send message";
@@ -778,6 +1022,7 @@ function syncComposer(): void {
   send.title = label;
   send.disabled =
     !connected ||
+    !current?.canSend ||
     (active
       ? interrupting === active.id
       : requesting ||
@@ -870,7 +1115,22 @@ document.addEventListener("keydown", (event) => {
 function render(snapshot: ThreadSnapshot, thread: ThreadIdentity): void {
   const atEnd = !current || nearEnd();
   const finished = current?.busy && !snapshot.busy;
+  const firstRecent =
+    current?.turns.findIndex((turn) => turn.id === snapshot.turns[0]?.id) ?? -1;
+  if (current && firstRecent > 0) {
+    const visible = visibleThreadTimeline(historyTurns, current.turns);
+    const boundary = visible.findIndex(
+      (turn) => turn.id === snapshot.turns[0]?.id,
+    );
+    const prefix = visible.slice(0, boundary);
+    const ids = new Set(prefix.map((turn) => turn.id));
+    historyTurns = [
+      ...prefix,
+      ...historyTurns.filter((turn) => !ids.has(turn.id)),
+    ];
+  }
   current = snapshot;
+  $("branch-chat").hidden = !!native || snapshot.thread.provider !== "codex";
   detailsToggle.hidden = !!native;
   if (activeTurn()?.id !== interrupting) interrupting = undefined;
   $("title").textContent = snapshot.thread.title;
@@ -879,17 +1139,8 @@ function render(snapshot: ThreadSnapshot, thread: ThreadIdentity): void {
   project.textContent =
     snapshot.thread.cwd.split("/").filter(Boolean).at(-1) ?? "";
   project.title = snapshot.thread.cwd;
-  status(snapshot.busy ? "live" : snapshot.canSend ? "ready" : "saved");
-  const live = activeTurn();
-  order(
-    turnList,
-    snapshot.turns.map((turn) => renderTurn(turn, turn === live)),
-  );
-  for (const id of turns.keys())
-    if (!snapshot.turns.some((turn) => turn.id === id)) {
-      clearPreviews(turns.get(id)!.node);
-      turns.delete(id);
-    }
+  status(snapshotStatus(snapshot));
+  renderTimeline();
   if (snapshot.canSend) writeError = "";
   composer.hidden = false;
   composerControls.setThread(snapshot.thread);
@@ -921,10 +1172,103 @@ function render(snapshot: ThreadSnapshot, thread: ThreadIdentity): void {
   }
 }
 
+function renderTimeline(): void {
+  const timeline = visibleThreadTimeline(historyTurns, current?.turns ?? []);
+  const liveID = activeTurn()?.id;
+  order(
+    turnList,
+    timeline.map((turn) => renderTurn(turn, turn.id === liveID)),
+  );
+  const older = $<HTMLButtonElement>("load-older");
+  // Older retained services only expose the recent turns and partial markers.
+  const hasOlderTurns =
+    current?.hasOlderTurns ??
+    (current?.turns.length ?? 0) >= codexRecentHistoryLimit;
+  older.hidden =
+    current?.thread.provider !== "codex" ||
+    !timeline.length ||
+    historyCursor === undefined ||
+    (!historyCursor &&
+      !hasOlderTurns &&
+      !timeline.some((turn) => turn.partial));
+  older.disabled = loadingHistory;
+  older.textContent = loadingHistory ? "Loading…" : "Load older messages";
+}
+
+$<HTMLButtonElement>("load-older").onclick = () => {
+  const thread = target;
+  const signal = viewer?.controller.signal;
+  if (
+    !thread ||
+    !signal ||
+    historyCursor === undefined ||
+    loadingHistory ||
+    $("load-older").hidden
+  )
+    return;
+  loadingHistory = true;
+  $("message").textContent = "";
+  renderTimeline();
+  void (async () => {
+    let cursor: string | undefined = historyCursor;
+    const itemKey = (turn: ThreadTurn, item: ThreadItem) =>
+      `${turn.id}/${item.id}`;
+    const existing = new Set(
+      visibleThreadTimeline(historyTurns, current?.turns ?? []).flatMap(
+        (turn) => turn.items.map((item) => itemKey(turn, item)),
+      ),
+    );
+    const pages: ThreadTurn[][] = [];
+    for (
+      let pageNumber = 0;
+      pageNumber < 6 && cursor !== undefined;
+      pageNumber++
+    ) {
+      const page: ThreadHistoryPage = await threadRequest(
+        thread,
+        "history",
+        { cursor },
+        signal,
+      );
+      if (signal.aborted) return;
+      pages.push(page.turns);
+      if (page.nextCursor === cursor)
+        throw new Error("Could not move to the previous page.");
+      cursor = page.nextCursor;
+      if (
+        page.turns.some((turn) =>
+          turn.items.some((item) => !existing.has(itemKey(turn, item))),
+        )
+      )
+        break;
+    }
+    const top = scroll.getBoundingClientRect().top;
+    const anchor = Array.from(
+      turnList.querySelectorAll<HTMLElement>(".turn > *"),
+    ).find((item) => item.getBoundingClientRect().bottom > top);
+    const offset = anchor?.getBoundingClientRect().top;
+    for (const page of pages)
+      historyTurns = prependThreadHistory(page, historyTurns);
+    historyCursor = cursor;
+    renderTimeline();
+    if (anchor?.isConnected && offset !== undefined)
+      scroll.scrollTop += anchor.getBoundingClientRect().top - offset;
+  })()
+    .catch((error: unknown) => {
+      if (!signal.aborted) $("message").textContent = message(error);
+    })
+    .finally(() => {
+      if (signal.aborted) return;
+      loadingHistory = false;
+      renderTimeline();
+    });
+};
+
 async function watch(
   thread: ThreadIdentity,
-  signal: AbortSignal,
+  viewing: ThreadViewer,
 ): Promise<void> {
+  const { signal } = viewing.controller;
   let revision = "";
   let failures = 0;
   while (!signal.aborted) {
@@ -945,17 +1289,33 @@ async function watch(
         revision = update.snapshot.revision;
       } else if (current) {
         syncComposer();
-        status(current.busy ? "live" : current.canSend ? "ready" : "saved");
+        status(snapshotStatus(current));
       }
       if (current?.thread.provider === "claude") return;
       if (failures && !detailPanel.hidden) refreshDetails();
       failures = 0;
-      const interval = update.snapshot?.busy
-        ? 140
-        : update.snapshot
-          ? 250
-          : 1400;
-      await delay(Math.max(0, interval - (performance.now() - start)));
+      const interval = revision.startsWith("history:")
+        ? 4000
+        : update.snapshot?.busy
+          ? 140
+          : update.snapshot
+            ? 250
+            : 1400;
+      if ((viewing.sentAt ?? -1) >= start) continue;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(
+          wake,
+          Math.max(0, interval - (performance.now() - start)),
+        );
+        function wake() {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", wake);
+          viewing.refresh = undefined;
+          resolve();
+        }
+        viewing.refresh = wake;
+        signal.addEventListener("abort", wake, { once: true });
+      });
     } catch (error) {
       if (signal.aborted) return;
       if (failures === 0 && !current) $("message").textContent = message(error);
@@ -991,9 +1351,14 @@ function open(thread: ThreadIdentity): void {
     controller,
     id: !native && thread.provider === "codex" ? requestId() : undefined,
   };
-  const signal = controller.signal;
   target = thread;
   current = undefined;
+  $("branch-chat").hidden = true;
+  historyTurns = [];
+  historyCursor = "";
+  loadingHistory = false;
+  $("load-older").hidden = true;
+  questionCard.reset();
   detailsGeneration++;
   detailsContext = undefined;
   showDetails(false);
@@ -1005,8 +1370,8 @@ function open(thread: ThreadIdentity): void {
   interrupting = undefined;
   pendingSend = undefined;
   draftImages.remove(draftImages.list());
-  attaching = false;
   writeError = "";
+  attaching = false;
   composerControls.setThread(undefined);
   syncComposer();
   input.value = "";
@@ -1024,37 +1389,8 @@ function open(thread: ThreadIdentity): void {
     window.history.replaceState(null, "", url);
     renderCatalog();
   }
-  void watch(thread, signal);
+  void watch(thread, viewer);
 }
-
-enableWriting.onclick = () => {
-  const thread = target;
-  if (!thread || enableWriting.disabled || enableWriting.hidden) return;
-  const signal = viewer?.controller.signal;
-  const isCurrent = () => !signal?.aborted && same(target, thread);
-  attaching = true;
-  $("message").textContent = "";
-  syncComposer();
-  void threadRequest<{ ok: boolean; status?: number }>(
-    thread,
-    "attach",
-    {},
-    signal,
-  )
-    .then(({ ok, status }) => {
-      if (isCurrent() && !ok)
-        writeError =
-          status === 409 ? "In use elsewhere" : "Writing unavailable";
-    })
-    .catch(() => {
-      if (isCurrent()) writeError = "Writing unavailable";
-    })
-    .finally(() => {
-      if (!isCurrent()) return;
-      attaching = false;
-      syncComposer();
-    });
-};
 
 composer.onsubmit = (event) => {
   event.preventDefault();
@@ -1064,13 +1400,14 @@ composer.onsubmit = (event) => {
   if (
     !thread ||
     !current?.canSend ||
-    current.busy ||
+    current?.busy ||
     requesting ||
     send.disabled ||
     (!text && !images.length)
   )
     return;
-  const signal = viewer?.controller.signal;
+  const viewing = viewer;
+  const signal = viewing?.controller.signal;
   const stillHere = () => !signal?.aborted && same(target, thread);
   const settings = composerControls.selection();
   const payload =
@@ -1097,16 +1434,17 @@ composer.onsubmit = (event) => {
       ids.push(await uploadImage(thread, image, signal));
       if (!stillHere()) return;
     }
-    await threadRequest(thread, "send", {
+    return threadRequest(thread, "send", {
       ...fields,
       ...(ids.length ? { images: JSON.stringify(ids) } : {}),
     });
   })()
-    .then(() => {
-      if (!stillHere()) return;
+    .then((reply) => {
+      if (!stillHere() || !reply) return;
       if (input.value.trim() === text) input.value = "";
       draftImages.remove(payload.images);
       pendingSend = undefined;
+      refreshAfterAction(viewing);
     })
     .catch((error) => {
       if (stillHere()) $("message").textContent = message(error);
@@ -1160,7 +1498,28 @@ function renderCatalog(): void {
         label.textContent = row.title;
         const detail = document.createElement("small");
         detail.textContent = `${providerName(row.provider)} · ${row.cwd.split("/").filter(Boolean).at(-1) ?? "/"}`;
-        button.append(label, detail);
+        const text = document.createElement("span");
+        text.className = "thread-row-text";
+        text.append(label, detail);
+        const avatar = document.createElement("span");
+        avatar.className = "thread-repo-avatar";
+        avatar.setAttribute("aria-hidden", "true");
+        const fallback = activityIcon();
+        drawActivityIcon(fallback, row.repository ? "Folder" : "Thread");
+        avatar.append(fallback);
+        const owner = row.repository?.match(
+          /^([a-z\d][a-z\d-]{0,38})\/[^/]+$/i,
+        )?.[1];
+        if (owner) {
+          const image = document.createElement("img");
+          image.alt = "";
+          image.loading = "lazy";
+          image.onload = () => fallback.remove();
+          image.onerror = () => image.remove();
+          image.src = `/api/repo-avatar?owner=${encodeURIComponent(owner.toLowerCase())}&format=image`;
+          avatar.append(image);
+        }
+        button.append(avatar, text);
         button.onclick = () => open(row);
         section.append(button);
       }

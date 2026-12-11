@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { stopProcessTree } from "./process-tree.js";
+import { fileOpenInProcessTree, stopProcessTree } from "./process-tree.js";
 import pty, { type IPty } from "node-pty";
 import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
@@ -83,6 +83,29 @@ export class SessionManager {
   private readonly terminations = new Set<Promise<void>>();
   private stopping = false;
   constructor(private readonly logger?: Logger) {}
+  hasCodexTerminal(threadId: string): boolean {
+    return [...this.sessions.values()].some(
+      ({ summary }) =>
+        summary.status === "running" && summary.codexThreadId === threadId,
+    );
+  }
+
+  async hasTerminalWriter(threadId: string): Promise<boolean> {
+    if (!validCodexThreadId(threadId)) return false;
+    const roots = new Set(
+      [...this.sessions.values()]
+        .filter(({ summary }) => summary.status === "running")
+        .map(({ pty }) => pty.pid),
+    );
+    return fileOpenInProcessTree(
+      path.resolve(
+        process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex"),
+        "thread-writer-locks",
+        `${threadId.toLowerCase()}.lock`,
+      ),
+      roots,
+    );
+  }
   summaries(): SessionSummary[] {
     return [...this.sessions.values()].map((s) => ({
       ...s.summary,

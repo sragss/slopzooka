@@ -70,7 +70,7 @@ diagnostics pipeline. See [terminal lag diagnostics](mac-companion.md#investigat
 
 The session service detects BEL, OSC 9, and OSC 777 notifications through the same headless parser. Optional `notificationSequence` counters accompany output frames and attachment checkpoints so alert state survives replay eviction. `TerminalConnection` forwards advancing counters through the WebView bridge in wire order, independently of the terminal render queue; only rendered output advances output acknowledgements. `WindowGateway` owns per-window unread acknowledgements. Native foreground selection clears the indicator. Unchanged session/catalog polls and repeated scene observations do not publish window changes; preview recovery still runs on each catalog result. Scene identity metadata is written only when its encoded reference changes. Each terminal controller anchors its chime to its native scene using the player’s [scene-anchored spatial experience](https://developer.apple.com/documentation/audiotoolbox/spatializing-sound-from-a-uiscene). Reattachment restores unread state silently. Inactive scenes blur xterm so focus-aware programs receive DEC focus-out; attachment and write-ownership recovery resend the current focus report when the program enables DEC focus reporting.
 
-Terminal dictation uses hold-to-talk with a controller-owned two-second cancellation window after final transcription. The centered draft fades in place, × cancels, and acknowledged delivery emits a click and border pulse. Recognition pauses and task rotation preserve the draft until release; disconnect/background cancels the countdown and preserves unsent text. The standalone Voice Playground target references the same native voice sources and substitutes local delivery.
+Terminal and Codex thread dictation share a native hold-to-talk overlay and a controller-owned two-second cancellation window after final transcription. The centered draft fades in place, × cancels, and acknowledged delivery emits a click and border pulse. WindowGateway routes the same voice intent to terminal input or to a Codex turn using the active thread viewer. Recognition pauses and task rotation preserve the draft until release. Disconnect or backgrounding cancels the countdown and preserves unsent text. The standalone Voice Playground target references the same native voice sources and substitutes local delivery.
 
 `SpeechCaptureWorker` serializes audio and speech-framework startup/teardown off the main actor. Cancellation invalidates a capture attempt immediately, including while hardware startup is blocked; late stop/finalize requests cannot affect a replacement attempt. Only value snapshots cross back to `SpeechCaptureController`. Audio levels are throttled before scheduling UI work and publish through a separate meter observed only by the listening waveform, keeping terminal scenes and transcript layout out of the frame-update path. All five bars measure adjacent slices of the newest 20 ms of audio rather than retaining older callbacks; capture adds no smoothing envelope. While listening, a display-paced timeline interpolates between measurements with a 12 ms attack and 40 ms release; new samples retarget from the current height without jumps. Reduce Motion uses the measurements directly without the animation timeline. Bounded timing summaries report actual audio I/O/tap buffering and UI handoff without recording audio or energy levels. The delivery click is prepared and played on its own serial queue, keeping audio setup off the main actor; delivery and feedback timings share the command ID.
 
@@ -137,10 +137,18 @@ terminal resumes on the headset keep the pairing-bound preview registration
 used by normal terminal launches.
 
 `codex-live.ts` owns a single App Server connection and a bounded live projection
-in the retained session service. **Enable writing** acquires the Codex writer
-before exposing the composer for saved threads. The same retained owner shares
-that attachment with both viewers. An older retained service keeps its existing
-send behavior until restarted. The service serializes launch and send intent, owns
+in the retained session service. The launcher’s **Running** tab reads retained
+PTYs and attached Codex writers from the existing session snapshot. Selecting
+a row opens its stable target through the window gateway. Sending from a saved
+thread acquires the Codex writer when available. A definite external writer
+conflict falls back to Codex’s text queue on the Mac. The same retained owner shares
+that attachment with both viewers. Explicit terminal resumes already carry their
+thread ID. A fresh CLI's launch record has none, so after Codex refuses a writer
+attachment, the retained service can check whether the thread's lock descriptor
+belongs to one of its PTY process trees. Codex remains the authority on whether
+writing is allowed. Terminal attribution requires an unambiguous process
+match. An older retained service keeps its existing
+behavior until restarted. The service serializes launch and send intent, owns
 upstream approvals, and reconciles completed items over deltas. It validates
 interrupts against the running turn ID. A versioned snapshot includes typed
 commentary, tool activity, unfinished answer text, and pending approvals. Viewers send the last

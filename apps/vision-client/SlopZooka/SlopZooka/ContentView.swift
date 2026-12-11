@@ -17,10 +17,11 @@ struct ContentView: View {
     var body: some View {
         Group {
             if client.hasWorkspace {
-                workspace.frame(width: 910, height: 580)
+                workspace.frame(minWidth: 760, maxWidth: .infinity, minHeight: 500, maxHeight: .infinity)
             } else {
                 MacConnectionFlow(isSetup: true)
-                    .frame(width: 550, height: 480)
+                    .frame(maxWidth: 550)
+                    .frame(minWidth: 550, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
             }
         }
         .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 32))
@@ -69,7 +70,7 @@ struct ContentView: View {
     }
 
     private enum LauncherSection: String, CaseIterable, Identifiable {
-        case repos = "Projects", worktrees = "Terminals", threads = "Threads", frontends = "Frontends"
+        case threads = "Threads", running = "Running", repos = "Projects", worktrees = "Terminals", frontends = "Frontends"
         var id: Self { self }
         var title: String {
             switch self {
@@ -83,6 +84,7 @@ struct ContentView: View {
             case .repos: "folder"
             case .worktrees: "point.topleft.down.to.point.bottomright.curvepath"
             case .threads: "text.bubble"
+            case .running: "play.circle"
             case .frontends: "globe"
             }
         }
@@ -182,6 +184,10 @@ struct ContentView: View {
                         .disabled(!client.isReady)
                     ThreadsLauncher(hostID: hostID).id(hostID).disabled(!client.isReady)
                 }
+            case .running:
+                if let hostID = state.catalogHostID {
+                    RunningLauncher(hostID: hostID).id(hostID)
+                }
             case .frontends:
                 FrontendListView(hostID: state.catalogHostID).disabled(!client.isReady)
             }
@@ -189,13 +195,16 @@ struct ContentView: View {
     }
 
     private var worktreesContent: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        let exitedTerminals = windows.terminalSessions.filter {
+            !$0.isRunning && windows.reference(for: $0.id)?.hostID == state.catalogHostID
+        }
+        return VStack(alignment: .leading, spacing: 20) {
             HStack {
                 toolPicker
                 Spacer()
-                if !windows.terminalSessions.isEmpty {
-                    Menu("Reopen Terminal", systemImage: "terminal") {
-                        ForEach(windows.terminalSessions) { session in
+                if !exitedTerminals.isEmpty {
+                    Menu("Exited Terminals", systemImage: "terminal") {
+                        ForEach(exitedTerminals) { session in
                             Button(session.payload.displayTitle) {
                                 do { try windows.open(id: session.id) }
                                 catch { state.feedback = LaunchFeedback(message: error.localizedDescription, style: .error) }

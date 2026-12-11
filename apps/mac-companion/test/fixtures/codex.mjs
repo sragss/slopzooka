@@ -94,6 +94,7 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
   let streamTimer;
   let turnNumber = 0;
   let approval;
+  let inputRequestThread;
   const reply = (id, result) => console.log(JSON.stringify({ id, result }));
   const notify = (method, params) => console.log(JSON.stringify({ method, params }));
   const lines = readline.createInterface({ input: process.stdin });
@@ -101,6 +102,12 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
     const message = JSON.parse(line);
     record({ method: message.method, params: message.params });
     if (mode === "hang" || message.id === undefined) return;
+    if (mode === "live" && message.id === "input-fixture" && inputRequestThread) {
+      record({ method: "fixture/user-input-answer", params: message.result });
+      notify("serverRequest/resolved", { threadId: inputRequestThread, requestId: message.id });
+      inputRequestThread = undefined;
+      return;
+    }
     if (mode === "live" && message.id === "approval-fixture" && approval) {
       const {threadId, turnId} = approval;
       approval = undefined;
@@ -144,7 +151,12 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         console.log(
           JSON.stringify({
             id: message.id,
-            error: { code: -32600, message: "private error" },
+            error: {
+              code: -32600,
+              message: message.params.threadId.endsWith("1")
+                ? `thread not loaded: ${message.params.threadId}`
+                : "private error",
+            },
           }),
         );
         return;
@@ -154,6 +166,7 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
     if (mode === "live") {
       const lockedThread = message.params?.threadId === threads[28].id;
       const releasedWriter = () => fs.existsSync(path.join(home, "release-locked-writer"));
+      const forkWithUnavailableHistory = "3ee70211-e0af-4c22-8af1-ea90920a0002";
       if (message.method === "model/list") {
         result = { data: [{
           model: "fixture-model", displayName: "Fixture Model", isDefault: true,
@@ -200,11 +213,18 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         result = { data: [{ id: "pins", name: "Pinned" }] };
       }
       if (message.method === "thread/turns/list") {
+        if (message.params.threadId === forkWithUnavailableHistory) {
+          console.log(JSON.stringify({
+            id: message.id,
+            error: { code: -32000, message: "Branch history unavailable" },
+          }));
+          return;
+        }
         const pinnedThread = message.params.threadId === threads[29].id;
         let savedText = lockedThread && releasedWriter() ? "Saved while another app held the writer" : "Saved pinned transcript";
         if (pinnedThread) {
-          savedText += "\n\n" + ["sampler", "alias"].map((name) =>
-            `\uE200visualize\uE202${JSON.stringify({ path: path.join(threads[29].cwd, "output", name + ".html") })}\uE201`,
+          savedText += "\n\n" + ["output/sampler.html", "output/alias.html", "work/header-options.html"].map((name) =>
+            `\uE200visualize\uE202${JSON.stringify({ path: path.join(threads[29].cwd, name) })}\uE201`,
           ).join("\n");
         }
         const savedTurn = {
@@ -217,7 +237,7 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
             text: savedText,
           }],
         };
-        result = { data: lockedThread || pinnedThread ? [savedTurn] : [] };
+        result = { data: lockedThread || pinnedThread ? [savedTurn] : [], nextCursor: pinnedThread ? "older-turn" : null };
       }
       if (message.method === "thread/resume") {
         if (lockedThread && !releasedWriter()) {
@@ -229,7 +249,30 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         }
         result = { thread: threads.find((thread) => thread.id === message.params.threadId) };
       }
+      if (message.method === "thread/fork") {
+        const id = fs.existsSync(path.join(home, "reject-fork-history"))
+          ? forkWithUnavailableHistory
+          : "3ee70211-e0af-4c22-8af1-ea90920a0001";
+        result = { thread: { ...threads[28], id, name: "Branched thread" } };
+      }
       if (message.method === "thread/start") result = { thread: threads[0] };
+      if (message.method === "thread/items/list") {
+        if (message.params.cursor === "") {
+          console.log(JSON.stringify({ id: message.id, error: { code: -32602, message: "Invalid empty cursor" } }));
+          return;
+        }
+        const older = message.params.cursor === "earlier-fixture-page";
+        result = {
+          data: [{
+            turnId: older ? "earlier-turn" : "saved-turn",
+            item: older
+              ? { type: "userMessage", id: "earlier-prompt", content: [{ type: "text", text: "An older prompt" }] }
+              : { type: "agentMessage", id: "saved-answer", phase: "final_answer", text: "Saved pinned transcript" },
+          }],
+          nextCursor: older ? null : "earlier-fixture-page",
+        };
+      }
+      if (message.method === "turn/steer") return reply(message.id, { turnId: message.params.expectedTurnId });
       if (message.method === "thread/unsubscribe") {
         const failOnce = path.join(home, "reject-next-unsubscribe");
         if (fs.existsSync(failOnce)) {
@@ -270,6 +313,21 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         notify("item/started", {threadId, turnId, item: {type: "webSearch", id: "site-test", query: "", action: {type: "openPage", url: "https://developer.apple.com/documentation?test=example"}}});
         notify("item/completed", {threadId, turnId, item: {type: "imageView", id: "view-image", path: path.join(home, "project", "fixture.png")}});
         notify("item/agentMessage/delta", {threadId, turnId, itemId: "progress", delta: "Checking "});
+        if (turnNumber === 1) {
+          inputRequestThread = threadId;
+          console.log(JSON.stringify({
+            id: "input-fixture",
+            method: "item/tool/requestUserInput",
+            params: { threadId, turnId, itemId: "fixture-choice", questions: [{
+              id: "style", header: "Style", question: "Which style?", isOther: false,
+              options: [{ label: "Concise", description: "Use fewer words" }],
+            }] },
+          }));
+          notify("item/completed", {threadId, turnId, item: {
+            type: "agentMessage", id: "async-fixture", text: "One more choice.", delivery: "async",
+            questions: [{ title: "What should I include?", options: ["Examples"] }],
+          }});
+        }
         streamTimer = setInterval(() => {
           if (!fs.existsSync(path.join(home, "request-approval"))) return;
           clearInterval(streamTimer);

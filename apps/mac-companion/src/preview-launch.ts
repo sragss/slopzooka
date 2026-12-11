@@ -1,3 +1,8 @@
+import { createHash } from "node:crypto";
+import {
+  defaultPreviewHome,
+  registerPreviewDestination,
+} from "./preview-destinations.js";
 import { writePreviewConfig } from "./preview-control.js";
 import path from "node:path";
 import type { Request } from "express";
@@ -16,39 +21,77 @@ export function headsetCodexLaunch(options: {
   previewArgs: string[];
   logger: Logger;
 }) {
-  return async (
+  const registered = new Map<string, Promise<void>>();
+  const registers =
+    options.home === defaultPreviewHome ||
+    !!process.env.SLOPZOOKA_PREVIEW_REGISTRY;
+  function pairing(req: Request) {
+    const client = z.uuid().safeParse(req.header("X-SlopZooka-Client-ID"));
+    const token = req.header("Authorization")?.match(/^Bearer (.+)$/)?.[1];
+    if (!client.success || !token) return undefined;
+    const clientId = client.data.toLowerCase();
+    return {
+      config: {
+        origin: options.origin,
+        hostId: options.hostId,
+        clientId,
+        token,
+      },
+      file: path.join(
+        options.home,
+        "preview-routes",
+        options.hostId + "-" + clientId + ".json",
+      ),
+    };
+  }
+  async function publish(route: NonNullable<ReturnType<typeof pairing>>) {
+    await writePreviewConfig(route.file, route.config);
+    if (registers) await registerPreviewDestination(route.file, route.config);
+  }
+  function register(req: Request) {
+    if (!registers) return;
+    const route = pairing(req);
+    if (!route) return;
+    const key =
+      route.config.clientId +
+      ":" +
+      createHash("sha256").update(route.config.token).digest("hex");
+    if (registered.has(key)) return;
+    if (registered.size >= 32)
+      registered.delete(registered.keys().next().value!);
+    registered.set(
+      key,
+      publish(route).catch(() => {
+        registered.delete(key);
+        options.logger.warn("preview.route.registration_failed", {
+          clientId: route.config.clientId,
+        });
+      }),
+    );
+  }
+  async function bind(
     req: Request,
     sessionId: string,
-  ): Promise<SessionLaunch["previewMcp"]> => {
-    const header = req.header("X-SlopZooka-Client-ID");
-    if (header === undefined) return undefined;
-    const client = z.uuid().safeParse(header);
-    const token = req.header("Authorization")?.match(/^Bearer (.+)$/)?.[1];
-    if (!client.success || !token)
+  ): Promise<SessionLaunch["previewMcp"]> {
+    if (req.header("X-SlopZooka-Client-ID") === undefined) return undefined;
+    const route = pairing(req);
+    if (!route)
       throw new ServiceError(
         "A paired headset client is required for this preview route.",
         400,
       );
-    const clientId = client.data.toLowerCase();
-    const file = path.join(
-      options.home,
-      "preview-routes",
-      options.hostId + "-" + clientId + ".json",
-    );
-    await writePreviewConfig(file, {
-      origin: options.origin,
-      hostId: options.hostId,
-      clientId,
-      token,
-    });
+    // The bound terminal can use its private route even without shared discovery.
+    await writePreviewConfig(route.file, route.config);
+    register(req);
     options.logger.info("preview.route.requested", {
       hostId: options.hostId,
-      clientId,
+      clientId: route.config.clientId,
       sessionId,
     });
     return {
       command: options.previewCommand,
-      args: [...options.previewArgs, file, sessionId],
+      args: [...options.previewArgs, route.file, sessionId],
     };
-  };
+  }
+  return Object.assign(bind, { register });
 }

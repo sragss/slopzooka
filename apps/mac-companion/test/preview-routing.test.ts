@@ -44,6 +44,10 @@ async function startCompanion(t: TestContext, codexHome: string, name: string) {
       env: {
         ...process.env,
         SLOPZOOKA_HOME: home,
+        SLOPZOOKA_PREVIEW_REGISTRY: path.join(
+          codexHome,
+          "preview-destinations",
+        ),
         SLOPZOOKA_PORT: String(port),
         SLOPZOOKA_HOST: "127.0.0.1",
         SLOPZOOKA_PORTLESS: "0",
@@ -139,6 +143,9 @@ async function startCompanion(t: TestContext, codexHome: string, name: string) {
     offline: () => {
       available = false;
     },
+    online: () => {
+      available = true;
+    },
   };
 }
 
@@ -171,7 +178,18 @@ test(
     async function connect(command: string, args: string[]) {
       const client = new Client({ name: "routing-test", version: "1" });
       await client.connect(
-        new StdioClientTransport({ command, args, cwd: root, stderr: "pipe" }),
+        new StdioClientTransport({
+          command,
+          args,
+          cwd: root,
+          stderr: "pipe",
+          env: {
+            SLOPZOOKA_PREVIEW_REGISTRY: path.join(
+              codexHome,
+              "preview-destinations",
+            ),
+          },
+        }),
       );
       t.after(() => client.close());
       return async (name: string, args: Record<string, unknown> = {}) => {
@@ -181,7 +199,26 @@ test(
       };
     }
     const laptop = await connect(process.execPath, defaultArgs);
-    assert.equal((await laptop("preview_list")).host_id, prod.config.hostId);
+    await until(async () => {
+      const files = await fs
+        .readdir(path.join(codexHome, "preview-destinations"))
+        .catch(() => []);
+      return files.filter((file) => file.endsWith(".route")).length === 2
+        ? true
+        : undefined;
+    });
+    assert.equal((await laptop("preview_list")).state, "choose_destination");
+    assert.equal(
+      (
+        await laptop("preview_list", {
+          destination: `${prod.config.hostId}/${prod.config.clientId}`,
+        })
+      ).host_id,
+      prod.config.hostId,
+    );
+    prod.offline();
+    assert.equal((await laptop("preview_list")).host_id, rig.config.hostId);
+    prod.online();
     const baseline = (await prod.api("/api/window-layout")) as WindowLayout;
     const resumed = await rig.api(
       "/api/codex/threads/00000000-0000-4000-8000-000000000001/resume",

@@ -25,11 +25,13 @@ import {
   type ThreadTurn,
   type ThreadUpdate,
 } from "../../../packages/protocol/src/threads.js";
-import { CodexThreads } from "./codex-threads.js";
+import { CodexThreads, checkoutRepository } from "./codex-threads.js";
 import { entries, object, string } from "./codex-connection.js";
 import {
   boundedTurns,
+  codexItem,
   codexSummary,
+  readCodexHistoryPage,
   readCodexTurns,
   threadTextLimit,
   threadTitle,
@@ -43,6 +45,7 @@ import { ThreadImages } from "./thread-images.js";
 import type { headsetCodexLaunch } from "./preview-launch.js";
 import { resumeThreadTerminal } from "./codex-http.js";
 import { ThreadIconCache } from "./thread-icons.js";
+import { pendingAsyncQuestions, validAnswers } from "./thread-questions.js";
 import {
   visualizationMarker,
   visualizationSpec,
@@ -155,22 +158,23 @@ class ThreadHistory {
 
   async codexSummary(id: string): Promise<ThreadSummary> {
     return this.codex.withReader(async (rpc) => {
-      const result = await rpc
-        .request("thread/read", { threadId: id, includeTurns: false })
-        .catch((error: unknown) => {
-          if (error instanceof ServiceError && error.statusCode === 422)
-            throw notFound();
-          throw error;
-        });
-      const summary = codexSummary(object(result.thread));
+      const result = await rpc.request("thread/read", {
+        threadId: id,
+        includeTurns: false,
+      });
+      const row = object(result.thread);
+      const summary = codexSummary(row);
       if (summary?.id !== id) throw notFound();
       return {
         ...summary,
+        updatedAt:
+          typeof row.updatedAt === "number" && Number.isFinite(row.updatedAt)
+            ? row.updatedAt * 1000
+            : summary.updatedAt,
         canResumeTerminal: await directoryExists(summary.cwd),
       };
     });
   }
-
   async snapshot(
     target: ThreadIdentity,
     liveCapable: boolean,
@@ -179,12 +183,17 @@ class ThreadHistory {
   ): Promise<ThreadSnapshot> {
     if (target.provider === "codex") {
       const thread = await this.codexSummary(target.id);
-      const turns = await readCodexTurns(this.codex, target.id);
+      const { turns, hasOlderTurns } = await readCodexTurns(
+        this.codex,
+        target.id,
+      );
       return {
         thread,
         revision: `history:${instance}`,
         turns: boundedTurns(turns),
+        hasOlderTurns,
         approvals: [],
+        questions: pendingAsyncQuestions(turns).reverse().slice(0, 6),
         canSend: liveCapable && !requiresAttach && thread.canResumeTerminal,
         canEnableWriting:
           liveCapable && requiresAttach && thread.canResumeTerminal,
@@ -252,25 +261,28 @@ function publicUpdate(
   return {
     snapshot: {
       ...snapshot,
-      canAttachImages: supportsImages && snapshot.canSend,
-      turns: snapshot.turns.map((turn) => ({
-        ...turn,
-        items: turn.items.map((item) => ({
-          ...item,
-          imagePath: undefined,
-          // Retained session services can still hold the old prompt projection.
-          ...(item.kind === "prompt" && item.sources
-            ? { text: unwrapImagePrompt(item.text, item.sources) }
-            : {}),
-          ...(item.sources
-            ? {
-                sources: item.sources.map(({ id, name }) => ({ id, name })),
-              }
-            : {}),
-        })),
-      })),
+      canAttachImages:
+        supportsImages &&
+        (snapshot.canSend || snapshot.canEnableWriting === true),
+      turns: publicTurns(snapshot.turns),
     },
   };
+}
+
+function publicTurns(turns: ThreadTurn[]): ThreadTurn[] {
+  return turns.map((turn) => ({
+    ...turn,
+    items: turn.items.map(({ imagePath: _imagePath, sources, ...item }) => ({
+      ...item,
+      // Retained session services can still hold the old prompt projection.
+      ...(item.kind === "prompt" && sources
+        ? { text: unwrapImagePrompt(item.text, sources) }
+        : {}),
+      ...(sources
+        ? { sources: sources.map(({ id, name }) => ({ id, name })) }
+        : {}),
+    })),
+  }));
 }
 
 export function installThreadRoutes(
@@ -287,6 +299,9 @@ export function installThreadRoutes(
     supportsViewerClose = supportsLive,
     supportsModels = supportsLive,
     supportsImages = supportsLive,
+    supportsBranch = supportsLive,
+    supportsEnd = supportsLive,
+    supportsSteering = supportsLive,
   }: {
     home: string;
     supportsLive: () => boolean;
@@ -295,6 +310,9 @@ export function installThreadRoutes(
     supportsViewerClose?: () => boolean;
     supportsModels?: () => boolean;
     supportsImages?: () => boolean;
+    supportsBranch?: () => boolean;
+    supportsEnd?: () => boolean;
+    supportsSteering?: () => boolean;
   },
 ): void {
   const history = new ThreadHistory(codex);
@@ -365,6 +383,24 @@ export function installThreadRoutes(
         canResumeTerminal: await directoryExists(thread.cwd),
       })),
     );
+    const directories = [
+      ...new Set(
+        threads
+          .filter((thread) => thread.canResumeTerminal && !thread.repository)
+          .map((thread) => thread.cwd),
+      ),
+    ];
+    const repositories = new Map<string, string>();
+    for (let offset = 0; offset < directories.length; offset += 8) {
+      await Promise.all(
+        directories.slice(offset, offset + 8).map(async (directory) => {
+          const repository = await checkoutRepository(directory);
+          if (repository) repositories.set(directory, repository);
+        }),
+      );
+    }
+    for (const thread of threads)
+      thread.repository ??= repositories.get(thread.cwd);
     return {
       threads,
       warnings,
@@ -430,20 +466,60 @@ export function installThreadRoutes(
       }
     }
     const requiresAttach = canSend && supportsWriteAttach();
-    const historyRevision = `${instance}:${canSend}:${requiresAttach}`;
-    if (after === `history:${historyRevision}`) {
+    const revision = `${instance}:${canSend}:${requiresAttach}`;
+    if (after === `history:${revision}`) {
       res.json({});
       return;
     }
+    const snapshot = await history.snapshot(
+      target,
+      canSend,
+      revision,
+      requiresAttach,
+    );
+    res.json(publicUpdate({ snapshot }, supportsImages()));
+  });
+
+  app.get("/api/threads/:provider/:id/history", async (req, res) => {
+    const target = identity(req);
+    if (target.provider !== "codex") throw notFound();
+    const cursor = req.query.cursor;
+    if (
+      cursor !== undefined &&
+      (typeof cursor !== "string" || cursor.length > 2048)
+    )
+      throw new ServiceError("Invalid history cursor.", 400);
+    const page = await readCodexHistoryPage(
+      codex,
+      target.id,
+      cursor || undefined,
+    );
+    res
+      .set("Cache-Control", "no-store")
+      .json({ ...page, turns: publicTurns(page.turns) });
+  });
+
+  app.post("/api/threads/:provider/:id/questions", async (req, res) => {
+    const target = identity(req);
+    if (target.provider !== "codex") throw notFound();
+    const { questionId, answers, requestId, viewerId } = req.body ?? {};
+    if (
+      typeof questionId !== "string" ||
+      !questionId ||
+      questionId.length > 160 ||
+      !validAnswers(answers) ||
+      !validId(requestId) ||
+      (viewerId !== undefined && !validThreadId(viewerId))
+    )
+      throw new ServiceError("Invalid question answer.", 400);
+    requireLive();
     res.json(
-      publicUpdate({
-        snapshot: await history.snapshot(
-          target,
-          canSend,
-          historyRevision,
-          requiresAttach,
-        ),
-      }),
+      await sessions.request(
+        `/live-codex/${target.id}/questions`,
+        "POST",
+        { questionId, answers, requestId, viewerId },
+        35_000,
+      ),
     );
   });
 
@@ -489,6 +565,37 @@ export function installThreadRoutes(
       ),
     );
   });
+  app.post("/api/threads/:provider/:id/branch", async (req, res) => {
+    const target = identity(req);
+    const { requestId } = req.body ?? {};
+    if (target.provider !== "codex") throw notFound();
+    if (!validId(requestId))
+      throw new ServiceError("Invalid branch request.", 400);
+    requireLive();
+    if (!supportsBranch())
+      throw new ServiceError(
+        "Restart the Mac session service to branch chats.",
+        503,
+      );
+    const source =
+      (await liveSnapshot(target.id))?.thread ??
+      (await history.codexSummary(target.id));
+    if (!(await directoryExists(source.cwd)))
+      throw new ServiceError(
+        "This thread’s folder is missing on the Mac.",
+        409,
+      );
+    res
+      .status(201)
+      .json(
+        await sessions.request(
+          `/live-codex/${target.id}/branch`,
+          "POST",
+          { requestId },
+          35_000,
+        ),
+      );
+  });
   app.post("/api/threads/:provider/:id/viewer-close", async (req, res) => {
     const target = identity(req);
     const { viewerId } = req.body ?? {};
@@ -503,6 +610,25 @@ export function installThreadRoutes(
       await sessions.request(`/live-codex/${target.id}/viewer-close`, "POST", {
         viewerId,
       }),
+    );
+  });
+
+  app.post("/api/threads/:provider/:id/end", async (req, res) => {
+    const target = identity(req);
+    if (target.provider !== "codex") throw notFound();
+    requireLive();
+    if (!supportsEnd())
+      throw new ServiceError(
+        "Restart the Mac session service to end Codex sessions here.",
+        503,
+      );
+    res.json(
+      await sessions.request(
+        `/live-codex/${target.id}/end`,
+        "POST",
+        {},
+        45_000,
+      ),
     );
   });
 
@@ -521,8 +647,14 @@ export function installThreadRoutes(
           "Restart the Mac session service to attach images.",
           503,
         );
-      if (!(await liveSnapshot(target.id))?.canSend)
-        throw new ServiceError("Enable writing before attaching images.", 409);
+      if (
+        !(await liveSnapshot(target.id))?.canSend &&
+        !(await history.codexSummary(target.id)).canResumeTerminal
+      )
+        throw new ServiceError(
+          "This thread’s folder is missing on the Mac.",
+          409,
+        );
       if (!Buffer.isBuffer(req.body))
         throw new ServiceError("Invalid image.", 400);
       const id = await uploads.put(
@@ -542,6 +674,7 @@ export function installThreadRoutes(
       effort,
       viewerId,
       images = [],
+      allowSteering = false,
     } = req.body ?? {};
     if (
       thread.provider !== "codex" ||
@@ -549,6 +682,9 @@ export function installThreadRoutes(
       !validId(requestId) ||
       typeof text !== "string" ||
       !Array.isArray(images) ||
+      typeof allowSteering !== "boolean" ||
+      (allowSteering &&
+        (images.length > 0 || model !== undefined || effort !== undefined)) ||
       images.length > maxThreadImages ||
       !images.every(validThreadImageId) ||
       (!text.trim() && !images.length) ||
@@ -557,7 +693,6 @@ export function installThreadRoutes(
       (effort !== undefined && !validThreadModelOption(effort))
     )
       throw new ServiceError("Invalid message.", 400);
-    requireLive();
     if (images.length && !supportsImages())
       throw new ServiceError(
         "Restart the Mac session service to attach images.",
@@ -568,8 +703,15 @@ export function installThreadRoutes(
         "Restart the Mac session service to change models.",
         503,
       );
-    const owned = await liveSnapshot(thread.id);
-    const summary = owned?.thread ?? (await history.codexSummary(thread.id));
+    requireLive();
+    const snapshot = await liveSnapshot(thread.id);
+    const canSteer = allowSteering && supportsSteering();
+    if (allowSteering && snapshot?.busy && !canSteer)
+      throw new ServiceError(
+        "Restart the Mac session service to steer a running turn.",
+        503,
+      );
+    const summary = snapshot?.thread ?? (await history.codexSummary(thread.id));
     res.json(
       await sessions.request(`/live-codex/${thread.id}/turns`, "POST", {
         requestId,
@@ -578,6 +720,7 @@ export function installThreadRoutes(
         model,
         effort,
         viewerId,
+        ...(canSteer ? { allowSteering: true } : {}),
         images: await Promise.all(
           images.map((id: string) => uploads.locate(thread.id, id)),
         ),
@@ -630,7 +773,7 @@ export function installThreadRoutes(
     const target = identity(req);
     if (target.provider !== "codex") throw notFound();
     const owned = supportsLive() ? await liveSnapshot(target.id) : undefined;
-    const { reference, edits } = req.body ?? {};
+    const { reference, edits, turnId } = req.body ?? {};
     const viewed =
       typeof reference === "string"
         ? /^(viewed|viewed-thumbnail)\/(.+)$/.exec(reference)
@@ -640,15 +783,26 @@ export function installThreadRoutes(
       if (!validId(itemId)) throw notFound();
       const snapshot =
         owned ?? (await history.snapshot(target, false, instance, false));
-      const imagePath = snapshot.turns
+      const imageFor = (item: ThreadItem) =>
+        item.id === itemId
+          ? item.imagePath
+          : item.sources?.find((entry) => entry.id === itemId)?.imagePath;
+      let imagePath = snapshot.turns
         .flatMap((turn) => turn.items)
-        .flatMap((item) => [
-          ...(item.imagePath
-            ? [{ id: item.id, imagePath: item.imagePath }]
-            : []),
-          ...(item.sources ?? []),
-        ])
-        .find((entry) => entry.id === itemId)?.imagePath;
+        .map(imageFor)
+        .find(Boolean);
+      if (!imagePath && validId(turnId)) {
+        const parentId = itemId.replace(/:source:\d+$/, "");
+        const result = await codex.withReader((rpc) =>
+          rpc.request("thread/items/read", {
+            threadId: target.id,
+            turnId,
+            itemIds: [parentId],
+          }),
+        );
+        const item = codexItem(object(entries(result.data)[0]?.item));
+        if (item) imagePath = imageFor(item);
+      }
       if (!imagePath) throw notFound();
       res
         .set("Cache-Control", "no-store")

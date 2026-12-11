@@ -6,6 +6,7 @@ struct TerminalSessionState: Identifiable {
     var id: String { payload.id }
     let isPresented: Bool
     let isFocused: Bool
+    let isRunning: Bool
     let loadState: TerminalLoadState
     let lastFocusedAt: Date
 }
@@ -19,6 +20,7 @@ private struct WindowState {
     var content: Content?
     var isPresented = false
     var isFocused = false
+    var terminalRunning = false
     var lastFocusedAt = Date.distantPast
     var loadState: TerminalLoadState = .idle
     var notifications = TerminalNotifications()
@@ -28,6 +30,7 @@ private struct WindowState {
     var openRequested: Bool?
     var lastCloseRevision = 0
     var threadViewerID: UUID?
+    var threadVoiceAvailable = false
     var renameRequest: UUID?
     var previewRequest: (revision: Int, task: Task<Void, Never>)?
 
@@ -36,6 +39,7 @@ private struct WindowState {
     var resolvedPreviewRevision: Int? { if case .preview(_, let revision) = content { return revision }; return nil }
 
     mutating func invalidateContent() {
+        threadVoiceAvailable = false
         if preview?.nativeWindow != nil { content = nil } // Retire capture before a new resolve; preserve the native scene.
         reloadRevision += 1
         previewRequest?.task.cancel()
@@ -63,6 +67,7 @@ final class WindowGateway: ObservableObject {
     let client: CompanionClient
     private let persistence: WindowPersistence
     @Published private var windows: [String: WindowState] = [:]
+    @Published private var codexWriters: [String: [ThreadSummary]] = [:]
     @Published private(set) var persistenceError: String?
     private var companionInstances: [String: (route: UUID, process: String?)] = [:]
     private var presenters: [UUID: (WindowCommand) -> Void] = [:]
@@ -70,16 +75,24 @@ final class WindowGateway: ObservableObject {
     private var closeRevision = 0
     // Retain uncertain launch intent so a retry uses the same server operation.
     private var threadResumeIDs: [String: String] = [:]
+    private var branchRequests: [ThreadWindowTarget: String] = [:]
+    private var branching: Set<ThreadWindowTarget> = []
 
     init(persistence: WindowPersistence? = nil, client: CompanionClient? = nil) {
         self.client = client ?? CompanionClient()
         self.launcher = LauncherState(client: self.client)
         self.persistence = persistence ?? WindowPersistence()
-        launcher.launchTerminal = { [weak self] workspaceID, hostID, profile in
-            try await self?.launchTerminal(workspaceID: workspaceID, hostID: hostID, profile: profile)
+        launcher.launchWindow = { [weak self] workspaceID, hostID, target in
+            guard let self else { throw CancellationError() }
+            if target == .codexThread {
+                try await self.launchThread(workspaceID: workspaceID, hostID: hostID)
+            } else {
+                try await self.launchTerminal(workspaceID: workspaceID, hostID: hostID, profile: target.workspaceProfile)
+            }
         }
         self.client.onRouteRetiring = { [weak self] hostID in
             guard let self else { return }
+            self.codexWriters.removeValue(forKey: hostID)
             for (id, window) in self.windows where window.reference?.hostID == hostID {
                 self.windows[id]?.invalidateContent()
                 self.windows[id]?.content = nil
@@ -105,6 +118,9 @@ final class WindowGateway: ObservableObject {
                 }
             }
             self.companionInstances[hostID] = instance
+            if self.codexWriters[hostID] != snapshot.codexWriters {
+                self.codexWriters[hostID] = snapshot.codexWriters
+            }
             let sessions = snapshot.sessions
             let ids = Set(sessions.map(\.id))
             for (id, window) in self.windows where window.reference?.hostID == hostID && window.reference?.window.kind == .terminal && !ids.contains(id) {
@@ -121,7 +137,8 @@ final class WindowGateway: ObservableObject {
         windows.values.compactMap { window -> TerminalSessionState? in
             guard let payload = window.terminal else { return nil }
             return TerminalSessionState(payload: payload, isPresented: window.isPresented,
-                isFocused: window.isFocused, loadState: window.loadState, lastFocusedAt: window.lastFocusedAt)
+                isFocused: window.isFocused, isRunning: window.terminalRunning,
+                loadState: window.loadState, lastFocusedAt: window.lastFocusedAt)
         }.sorted {
             if $0.isFocused != $1.isFocused { return $0.isFocused }
             if $0.isPresented != $1.isPresented { return $0.isPresented }
@@ -129,6 +146,11 @@ final class WindowGateway: ObservableObject {
             return $0.id < $1.id
         }
     }
+    func runningTerminals(hostID: String) -> [TerminalSessionState] {
+        terminalSessions.filter { $0.isRunning && windows[$0.id]?.reference?.hostID == hostID }
+    }
+    func runningCodexThreads(hostID: String) -> [ThreadSummary]? { codexWriters[hostID] }
+
     func terminalPayload(for id: String) -> TerminalWindowPayload? { windows[id]?.terminal }
 
     func rename(id: String, name: String, target: TerminalVoiceController.NameTarget = .window) async throws {
@@ -235,6 +257,28 @@ final class WindowGateway: ObservableObject {
         }
     }
 
+    func updateThreadVoice(_ id: String, viewerID: UUID, available: Bool) {
+        guard windows[id]?.threadViewerID == viewerID, windows[id]?.threadVoiceAvailable != available else { return }
+        windows[id]?.threadVoiceAvailable = available
+    }
+
+    func canDictateThread(_ id: String) -> Bool {
+        guard let window = windows[id], window.isPresented, window.threadViewerID != nil, window.threadVoiceAvailable,
+            let reference = window.reference, persistence.windows(hostID: reference.hostID).contains(reference.window),
+            threadTarget(for: id)?.provider == .codex else { return false }
+        return true
+    }
+
+    func submitThreadDictation(_ command: TerminalVoiceCommand) async throws {
+        let id = command.targetID
+        guard command.destination == .thread, canDictateThread(id),
+            let target = threadTarget(for: id), let viewerID = threadViewerID(for: id) else {
+            throw CompanionError(message: "Reconnect to a writable chat before retrying.")
+        }
+        _ = try await client.sendThreadMessage(target, requestID: command.commandID, text: command.text,
+            viewerID: viewerID, allowSteering: true)
+    }
+
     func open(id: String) throws {
         guard let reference = windows[id]?.reference else { throw CompanionError(message: "Reconnect to your Mac before opening this window.") }
         log.info("window.open.requested", ["windowId": id, "hostId": reference.hostID, "kind": reference.window.kind.rawValue])
@@ -250,6 +294,22 @@ final class WindowGateway: ObservableObject {
         let id = "\(hostID):thread:\(target)"
         remember(WindowReference(hostID: hostID, window: WindowRecord(id: id, kind: .thread, targetID: target)))
         try open(id: id)
+    }
+    func launchThread(workspaceID: String, hostID: String, requestID: String = UUID().uuidString) async throws {
+        let response = try await client.createThread(hostID: hostID, workspaceID: workspaceID, requestID: requestID)
+        try Task.checkCancellation()
+        guard client.current?.id == hostID else { throw CancellationError() }
+        try openThread(response.thread, hostID: hostID)
+    }
+    func branchThread(_ source: ThreadWindowTarget) async throws {
+        guard branching.insert(source).inserted else { return }
+        defer { branching.remove(source) }
+        let requestID = branchRequests[source] ?? UUID().uuidString
+        branchRequests[source] = requestID
+        let response = try await client.branchThread(source, requestID: requestID)
+        try Task.checkCancellation()
+        try openThread(response.thread, hostID: source.hostID)
+        branchRequests[source] = nil
     }
     func threadTarget(for id: String) -> ThreadWindowTarget? {
         guard let reference = reference(for: id), reference.window.kind == .thread else { return nil }
@@ -385,6 +445,13 @@ final class WindowGateway: ObservableObject {
         close(id: id)
     }
 
+    func endThreadSession(_ target: ThreadWindowTarget) async throws {
+        let id = windows.keys.first { threadTarget(for: $0) == target }
+        let viewerID = id.flatMap { threadViewerID(for: $0) }
+        try await client.endThreadSession(target)
+        if let id, let viewerID, viewerID == threadViewerID(for: id) { close(id: id) }
+    }
+
     /// Reload content while preserving native scenes, placement, and running PTYs.
     func reload(id: String? = nil) {
         log.info("content.reload.requested", ["windowId": id ?? "all", "hostId": id.flatMap { windows[$0]?.reference?.hostID } ?? client.current?.id ?? ""])
@@ -444,9 +511,11 @@ final class WindowGateway: ObservableObject {
         let reference = WindowReference(hostID: hostID,
             window: WindowRecord(id: session.id, kind: .terminal, targetID: session.id))
         guard windows[session.id]?.terminal != payload || windows[session.id]?.reference != reference
+            || windows[session.id]?.terminalRunning != session.isRunning
             || windows[session.id]?.error != nil else { return }
         var next = windows[session.id] ?? WindowState()
         next.content = .terminal(payload)
+        next.terminalRunning = session.isRunning
         next.reference = reference
         next.error = nil
         windows[session.id] = next

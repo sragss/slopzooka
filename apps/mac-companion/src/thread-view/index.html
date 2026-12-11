@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; media-src blob:; frame-src 'self' slz-thread-preview:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src blob:; frame-src 'self' slz-thread-preview:; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Threads · SlopZooka</title>
   <link rel="stylesheet" href="./ui.css">
   <script defer src="./ui.js"></script>
@@ -64,10 +64,12 @@
           <span aria-hidden="true">☷</span>
         </button>
         <button id="resume" class="quiet" type="button" hidden>Resume in Terminal</button>
+        <button id="branch-chat" class="quiet" type="button" hidden>Branch Chat</button>
       </div>
     </header>
     <div id="history" tabindex="0" aria-label="Thread messages">
       <div id="thread-loading" role="status" hidden><span class="sr-only">Opening thread</span></div>
+      <button type="button" id="load-older" class="quiet" hidden>Load older messages</button>
       <div id="turns"></div>
       <button type="button" id="jump" hidden>Jump to latest ↓</button>
     </div>
@@ -78,6 +80,7 @@
     <footer>
       <p id="message" class="notice" role="status"></p>
       <div id="approvals"></div>
+      <div id="questions"></div>
       <form id="composer" hidden>
         <div id="composer-fields">
           <div id="draft-images" class="draft-image-strip" aria-label="Images in draft" hidden></div>
@@ -102,11 +105,9 @@
         <div id="composer-lock" class="composer-lock" hidden>
           <div class="lock-content">
             <span class="lock-icon" aria-hidden="true"></span>
-            <p id="lock-message" role="status">Read-only thread</p>
-            <button type="button" id="enable-writing" class="quiet" hidden>
-              <span id="enable-writing-label">Enable writing</span>
-              <span id="enable-writing-retry" aria-hidden="true" hidden>↻</span>
-            </button>
+            <p id="lock-message" role="status">Saved chat</p>
+            <button type="button" id="enable-writing" class="composer-button" hidden>Enable Writing</button>
+            <button type="button" id="branch-saved-chat" class="composer-button branch-action" hidden>Branch Chat</button>
           </div>
         </div>
         <div id="model-options" popover aria-label="Model and reasoning">

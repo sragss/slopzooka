@@ -37,8 +37,6 @@ struct RepoRowView: View {
             if isBusy {
                 ProgressView()
                     .scaleEffect(0.8)
-            } else {
-                Image(systemName: "arrow.up.forward").font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(14)

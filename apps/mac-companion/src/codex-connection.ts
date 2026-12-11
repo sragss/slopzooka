@@ -23,11 +23,49 @@ export const codexUnavailable = () =>
     503,
   );
 
+export const externalCodexWriter = "This thread is open in another Codex app.";
+export const terminalCodexWriter = "Open in a SlopZooka terminal";
+
+export class CodexWriterConflict extends ServiceError {
+  constructor() {
+    super(externalCodexWriter, 409);
+  }
+}
+
+function responseError(
+  method: string,
+  message: RpcObject,
+): ServiceError | undefined {
+  if (!message.error)
+    return message.result && typeof message.result === "object"
+      ? undefined
+      : codexUnavailable();
+  const error = object(message.error);
+  const detail = string(error.message);
+  if (/active writer/.test(detail)) return new CodexWriterConflict();
+  if (
+    method === "thread/read" &&
+    error.code === -32600 &&
+    /^thread (?:not loaded|not found): /.test(detail)
+  )
+    return new ServiceError("Thread not found.", 404);
+  return new ServiceError(
+    "Codex rejected the request. Check the session settings on the Mac.",
+    422,
+  );
+}
+
+export class CodexResponseTooLarge extends ServiceError {
+  constructor() {
+    super("Codex returned too much data. Try a smaller page.", 503);
+  }
+}
+
 export class CodexConnection {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly pending = new Map<
     number,
-    { finish: (error?: Error, response?: RpcObject) => void }
+    { method: string; finish: (error?: Error, response?: RpcObject) => void }
   >();
   private nextID = 1;
   private closed = false;
@@ -39,6 +77,7 @@ export class CodexConnection {
     private readonly onEvent: (message: RpcObject) => void = () => {},
     private readonly onClose: () => void = () => {},
     appServerArguments: string[] = [],
+    experimentalApi = false,
   ) {
     this.child = spawn(
       environment.SHELL ?? os.userInfo().shell ?? "/bin/zsh",
@@ -65,7 +104,7 @@ export class CodexConnection {
       let end: number;
       while (!this.closed && (end = buffer.indexOf("\n")) >= 0) {
         if (Buffer.byteLength(buffer.slice(0, end)) > 4 * 1024 * 1024)
-          return this.stop();
+          return this.stop(new CodexResponseTooLarge());
         const line = buffer.slice(0, end);
         buffer = buffer.slice(end + 1);
         let message: RpcObject;
@@ -79,31 +118,19 @@ export class CodexConnection {
             ? this.pending.get(message.id)
             : undefined;
         if (pending) {
-          const result = message.result;
-          const error = object(message.error);
           pending.finish(
-            result && typeof result === "object" && !message.error
-              ? undefined
-              : /active writer/.test(string(error.message))
-                ? new ServiceError(
-                    "This thread is open in another Codex app.",
-                    409,
-                  )
-                : message.error
-                  ? new ServiceError(
-                      "Codex rejected the request. Check the session settings on the Mac.",
-                      422,
-                    )
-                  : codexUnavailable(),
-            object(result),
+            responseError(pending.method, message),
+            object(message.result),
           );
         } else if (typeof message.method === "string") {
           this.onEvent(message);
         }
       }
-      if (Buffer.byteLength(buffer) > 4 * 1024 * 1024) this.stop();
+      if (Buffer.byteLength(buffer) > 4 * 1024 * 1024)
+        this.stop(new CodexResponseTooLarge());
     });
     this.ready = this.requestRaw("initialize", {
+      ...(experimentalApi ? { capabilities: { experimentalApi: true } } : {}),
       clientInfo: {
         name: "slopzooka",
         title: "SlopZooka",
@@ -133,10 +160,10 @@ export class CodexConnection {
     });
   }
 
-  stop(): void {
+  stop(error = codexUnavailable()): void {
     if (this.closed) return;
     this.closed = true;
-    for (const { finish } of this.pending.values()) finish(codexUnavailable());
+    for (const { finish } of this.pending.values()) finish(error);
     this.child.stdin.end();
     if (this.child.exitCode === null && this.child.signalCode === null) {
       this.child.kill("SIGTERM");
@@ -159,7 +186,7 @@ export class CodexConnection {
         if (error) reject(error);
         else resolve(response!);
       };
-      this.pending.set(id, { finish });
+      this.pending.set(id, { method, finish });
       this.send({ id, method, params });
     });
   }

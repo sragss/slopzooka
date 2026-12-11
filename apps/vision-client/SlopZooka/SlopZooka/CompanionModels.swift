@@ -222,6 +222,7 @@ struct DiscoveredCompanion: Identifiable, Hashable {
 }
 
 enum LaunchTarget: String, CaseIterable, Identifiable, Hashable {
+    case codexThread
     case codex
     case claude
     case opencode
@@ -231,8 +232,10 @@ enum LaunchTarget: String, CaseIterable, Identifiable, Hashable {
 
     var title: String {
         switch self {
-        case .codex:
+        case .codexThread:
             return "Codex"
+        case .codex:
+            return "Codex CLI"
         case .claude:
             return "Claude Code"
         case .opencode:
@@ -242,7 +245,13 @@ enum LaunchTarget: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    var queryValue: String? { self == .terminal ? nil : rawValue }
+    var workspaceProfile: String? {
+        switch self {
+        case .codexThread: LaunchTarget.codex.rawValue
+        case .terminal: nil
+        default: rawValue
+        }
+    }
 }
 
 enum CatalogState<Value> {
@@ -270,10 +279,15 @@ struct HostSession: Decodable, Identifiable {
     var projectName: String? = nil
     var workspaceName: String? = nil
     var codexThreadId: String? = nil
+    var status: String? = nil
+    var ending: Bool? = nil
+
+    var isRunning: Bool { (status ?? "running") == "running" && ending != true }
 }
 struct HostSessionsResponse: Decodable {
     let sessions: [HostSession]
     var companionInstanceId: String? = nil
+    var codexWriters: [ThreadSummary]? = nil
 }
 struct CreatedSessionResponse: Decodable { let session: HostSession }
 struct APIAcknowledgement: Decodable { let ok: Bool }
@@ -372,7 +386,7 @@ enum ThreadProvider: String, Codable, CaseIterable {
     var title: String { self == .codex ? "Codex" : "Claude Code" }
 }
 
-struct ThreadSummary: Codable, Identifiable {
+struct ThreadSummary: Codable, Identifiable, Equatable {
     let provider: ThreadProvider
     let id: String
     let title: String
@@ -414,6 +428,31 @@ struct ThreadCreated: Decodable {
     let thread: ThreadSummary
 }
 
+struct ThreadQuestion: Codable {
+    struct Option: Codable { let label: String; let description: String? }
+    let id: String
+    let title: String
+    let header: String?
+    let options: [Option]
+    let allowOther: Bool
+    let secret: Bool?
+}
+
+struct ThreadQuestionRequest: Codable {
+    let id: String
+    let questions: [ThreadQuestion]
+}
+
+struct ThreadQuestionAnswer: Codable {
+    let id: String
+    let answer: String
+}
+
+struct ThreadHistoryPage: Codable {
+    let turns: [ThreadUpdate.Snapshot.Turn]
+    let nextCursor: String?
+}
+
 struct ThreadUpdate: Codable {
     struct Snapshot: Codable {
         struct Turn: Codable {
@@ -421,6 +460,11 @@ struct ThreadUpdate: Codable {
                 let id: String
                 let kind: String
                 let text: String
+                var recordedAt: Double? = nil
+                struct Delegation: Codable { let sentAt: Double? }
+                let delegation: Delegation?
+                var questions: [ThreadQuestion]? = nil
+                var answeredQuestionIds: [String]? = nil
                 let completedLabel: String?
                 let label: String?
                 let activeLabel: String?
@@ -434,6 +478,7 @@ struct ThreadUpdate: Codable {
             let id: String
             let state: String
             let items: [Item]
+            var partial: Bool? = nil
             let startedAt: Double?
             let durationMs: Double?
         }
@@ -445,7 +490,9 @@ struct ThreadUpdate: Codable {
         let thread: ThreadSummary
         let revision: String
         let turns: [Turn]
+        var hasOlderTurns: Bool? = nil
         let approvals: [Approval]
+        var questions: [ThreadQuestionRequest]? = nil
         let canSend: Bool
         var canAttachImages: Bool? = nil
         var canEnableWriting: Bool? = nil

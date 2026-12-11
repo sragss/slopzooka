@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs/promises";
@@ -10,6 +11,7 @@ import express from "express";
 import type {
   ThreadCatalog,
   ThreadSummary,
+  ThreadTurn,
   ThreadUpdate,
 } from "../../../packages/protocol/src/threads.js";
 import { Pairing } from "../src/auth.js";
@@ -18,7 +20,11 @@ import { ServiceError } from "../src/errors.js";
 import { createDiagnostics } from "../src/logger.js";
 import { SessionServiceClient } from "../src/session-service-client.js";
 import { installThreadRoutes } from "../src/thread-http.js";
-import { codexItem } from "../src/thread-projection.js";
+import { boundedTurns, codexItem } from "../src/thread-projection.js";
+import {
+  prependThreadHistory,
+  visibleThreadTimeline,
+} from "../src/thread-timeline.js";
 
 const fixture = path.resolve(import.meta.dirname, "fixtures/codex.mjs");
 const claudeID = "11330000-0000-4000-8000-000000000001";
@@ -36,6 +42,82 @@ async function close(server: Server) {
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
 }
+
+test("paged history fills gaps in partial turns and complete snapshots replace them", () => {
+  const prompt = {
+    id: "prompt",
+    kind: "prompt",
+    text: "Question",
+    recordedAt: 1,
+  } as const;
+  const activity = {
+    id: "activity",
+    kind: "activity",
+    text: "Working",
+    recordedAt: 2,
+  } as const;
+  const answer = {
+    id: "answer",
+    kind: "answer",
+    text: "Done",
+    recordedAt: 3,
+  } as const;
+  const turn: ThreadTurn = {
+    id: "turn",
+    state: "completed",
+    items: [prompt, answer],
+    partial: true,
+  };
+  const page = { ...turn, partial: undefined, items: [activity] };
+  assert.deepEqual(visibleThreadTimeline([page], [turn])[0]?.items, [
+    prompt,
+    activity,
+    answer,
+  ]);
+  const archive = prependThreadHistory([{ ...page, items: [prompt] }], [page]);
+  assert.deepEqual(archive[0]?.items, [prompt, activity]);
+  const replacement = { ...turn, partial: undefined, items: [prompt] };
+  assert.deepEqual(visibleThreadTimeline(archive, [replacement]), [
+    replacement,
+  ]);
+});
+
+test("project ChatGPT cross-chat deliveries from the Codex App Server envelope", () => {
+  const text = "Please review this change.\n\nKeep <code> literal.";
+  const output = `<codex_delegation>
+  <source_thread_id>12345678-1234-4234-9234-123456789abc</source_thread_id>
+  <input>${text}</input>
+</codex_delegation>`;
+  const result = {
+    id: "delivery",
+    type: "functionCallOutput",
+    namespace: "codex_app",
+    name: "send_message_to_thread",
+    output,
+  };
+  const sentAt = 1_796_347_271_687;
+  const expected = {
+    id: "delivery",
+    kind: "prompt",
+    text,
+    delegation: { sentAt },
+    recordedAt: sentAt,
+  };
+  assert.deepEqual(codexItem({ ...result, startedAtMs: sentAt }), expected);
+  assert.deepEqual(codexItem(result, true, sentAt), expected);
+  assert.equal(codexItem({ ...result, namespace: "custom_mcp" }), undefined);
+  assert.equal(
+    codexItem({ ...result, output: output + " trailing content" }),
+    undefined,
+  );
+  const user = codexItem({
+    type: "userMessage",
+    id: "typed",
+    content: [{ type: "text", text: output }],
+  });
+  assert.equal(user?.delegation, undefined);
+  assert.equal(user?.text, output);
+});
 
 test("only unwrap a generated image list backed by typed prompt images", () => {
   const text = [
@@ -68,6 +150,37 @@ test("only unwrap a generated image list backed by typed prompt images", () => {
   );
   assert.equal(prompt("/tmp/other.png", "\n" + text)?.text, "\n" + text);
   assert.equal(prompt("/tmp/other.png")?.text, text);
+});
+
+test("activity cannot displace prompts and final answers in the recent page", () => {
+  const result = boundedTurns([
+    {
+      id: "a",
+      state: "completed",
+      items: [
+        { kind: "prompt", id: "prompt", text: "Earlier prompt" },
+        ...Array.from({ length: 105 }, (_, i) => ({
+          kind: "activity" as const,
+          id: `activity-${i}`,
+          text: "Activity",
+        })),
+        { kind: "answer", id: "answer", text: "Earlier answer" },
+      ],
+    },
+    {
+      id: "b",
+      state: "completed",
+      items: Array.from({ length: 100 }, (_, i) => ({
+        kind: "activity" as const,
+        id: `new-${i}`,
+        text: "More activity",
+      })),
+    },
+  ]);
+  assert.deepEqual(
+    result[0]?.items.map((item) => item.id),
+    ["prompt", "answer"],
+  );
 });
 
 test(
@@ -108,10 +221,25 @@ test(
         fs.mkdir(path.join(home, "workspaces")),
       ]);
       const output = path.join(cwd, "output");
-      await fs.mkdir(output);
+      const work = path.join(cwd, "work");
+      execFileSync("git", ["init", "-q", cwd]);
+      execFileSync("git", [
+        "-C",
+        cwd,
+        "remote",
+        "add",
+        "origin",
+        "git@github.com:checkout-org/checkout-repo.git",
+      ]);
+      await Promise.all([fs.mkdir(output), fs.mkdir(work)]);
       const sampler = path.join(output, "sampler.html");
       await Promise.all([
         fs.writeFile(sampler, "<button>Sampler</button>"),
+        fs.writeFile(
+          path.join(work, "header-options.html"),
+          "<button>Header options</button>",
+        ),
+        fs.writeFile(path.join(work, "unlisted.html"), "<p>Unlisted</p>"),
         fs.writeFile(path.join(output, "unlisted.html"), "<p>Unlisted</p>"),
         fs.symlink(sampler, path.join(output, "alias.html")),
       ]);
@@ -362,6 +490,10 @@ test(
       );
       const pinned = catalog.threads.find((row) => row.pinned === true);
       assert.ok(pinned);
+      assert.equal(
+        catalog.threads.find((thread) => thread.id === claudeID)?.repository,
+        "checkout-org/checkout-repo",
+      );
       const saved = await first.request(`/api/threads/codex/${pinned.id}`);
       assert.equal(saved.status, 200);
       const savedHistory = (await saved.json()) as ThreadUpdate;
@@ -371,6 +503,7 @@ test(
         /^Saved pinned transcript\n\n\uE200visualize\uE202/,
       );
       assert.equal(savedHistory.snapshot?.canSend, false);
+      assert.equal(savedHistory.snapshot?.hasOlderTurns, true);
       assert.equal(savedHistory.snapshot?.canEnableWriting, true);
       const locked = catalog.threads.find(
         (row) => row.pinned && row.id !== pinned.id,
@@ -383,13 +516,114 @@ test(
         (await lockedReply.json()).error,
         /open in another Codex app/i,
       );
+      if (process.platform === "darwin") {
+        const locks = path.join(home, "thread-writer-locks");
+        const lock = path.join(locks, `${locked.id}.lock`);
+        await fs.mkdir(locks);
+        // A fresh CLI in a managed PTY has no thread ID in its launch record.
+        await sessions.request("/sessions", "POST", {
+          id: "fresh-writer-terminal",
+          workspaceId: "project",
+          cwd,
+          profile: "codex",
+          environment: {
+            ...variables,
+            SLOPZOOKA_CODEX_COMMAND: `/usr/bin/lockf -k "${lock}" /bin/sleep 60`,
+          },
+        });
+        await eventually(async () =>
+          (await fs.stat(lock).catch(() => null)) ? true : undefined,
+        );
+        const reply = await first.request(lockedRoute + "/attach", {});
+        assert.equal(reply.status, 409);
+        assert.deepEqual(await reply.json(), {
+          error: "Open in a SlopZooka terminal",
+        });
+        await sessions.request("/sessions/fresh-writer-terminal", "DELETE");
+        // lockf leaves the file behind. A file on disk alone identifies no owner.
+        await eventually(async () => {
+          const reply = await first.request(lockedRoute + "/attach", {});
+          assert.equal(reply.status, 409);
+          return (await reply.json()).error === "Open in a SlopZooka terminal"
+            ? undefined
+            : true;
+        });
+        await fs.stat(lock);
+      }
       const afterConflict = (await (
         await first.request(lockedRoute)
       ).json()) as ThreadUpdate;
       assert.equal(afterConflict.snapshot?.canSend, false);
       assert.equal(afterConflict.snapshot?.canEnableWriting, true);
+      assert.deepEqual((await sessions.info()).codexWriters, []);
+      const lockedSend = await first.request(lockedRoute + "/turns", {
+        requestId: randomUUID(),
+        text: "Keep this draft",
+      });
+      assert.equal(lockedSend.status, 409);
+      assert.match(
+        (await lockedSend.json()).error,
+        /open in another Codex app/i,
+      );
+      assert.doesNotMatch(
+        await fs.readFile(path.join(home, "calls.jsonl"), "utf8"),
+        /thread\/queue\/add/,
+      );
+
+      const branchRequest = { requestId: randomUUID() };
+      const [branch, retryBranch] = await Promise.all([
+        first.request(lockedRoute + "/branch", branchRequest),
+        first.request(lockedRoute + "/branch", branchRequest),
+      ]);
+      assert.equal(branch.status, 201);
+      assert.equal(retryBranch.status, 201);
+      const branched = await branch.json();
+      assert.deepEqual(await retryBranch.json(), branched);
+      assert.notEqual(branched.thread.id, locked.id);
+      const branchSnapshot = (await (
+        await first.request(`/api/threads/codex/${branched.thread.id}`)
+      ).json()) as ThreadUpdate;
+      assert.equal(branchSnapshot.snapshot?.canSend, true);
+      assert.equal(
+        ((await (await first.request(lockedRoute)).json()) as ThreadUpdate)
+          .snapshot?.canSend,
+        false,
+      );
 
       const pinnedRoute = `/api/threads/codex/${pinned.id}`;
+      for (const [suffix, status] of [
+        ["1", 404],
+        ["2", 422],
+      ] as const) {
+        const response = await first.request(
+          `/api/threads/codex/99999999-0000-4000-8000-00000000000${suffix}`,
+        );
+        assert.equal(response.status, status);
+        assert.doesNotMatch(
+          (await response.json()).error,
+          /private error|99999999/,
+        );
+      }
+      const after = new URLSearchParams({
+        after: savedHistory.snapshot!.revision,
+      });
+      assert.deepEqual(
+        await (await first.request(pinnedRoute + "?" + after)).json(),
+        {},
+      );
+      const page = await (
+        await first.request(pinnedRoute + "/history?cursor=")
+      ).json();
+      assert.equal(page.turns[0]?.items[0]?.text, "Saved pinned transcript");
+      const olderPage = await (
+        await first.request(
+          pinnedRoute +
+            "/history?cursor=" +
+            encodeURIComponent(page.nextCursor),
+        )
+      ).json();
+      assert.equal(olderPage.turns[0]?.items[0]?.text, "An older prompt");
+      assert.equal(olderPage.nextCursor, undefined);
       const artifactRoute = pinnedRoute + "/artifact";
       const reference = "workspace-visualization/output/sampler.html";
       const browserPreview = await first.request(artifactRoute, { reference });
@@ -402,20 +636,35 @@ test(
         /sandbox allow-scripts; default-src 'none'/,
       );
       assert.match(await frame.text(), /<button>Sampler<\/button>/);
+      const workReference = "workspace-visualization/work/header-options.html";
+      const workPreview = await first.request(artifactRoute, {
+        reference: workReference,
+      });
+      assert.equal(workPreview.status, 200);
+      const workFrame = await first.request(
+        (await workPreview.json()).previewURL,
+      );
+      assert.equal(workFrame.status, 200);
+      assert.match(await workFrame.text(), /<button>Header options<\/button>/);
       const nativePreview = await first.request(artifactRoute, {
-        reference,
+        reference: workReference,
         native: true,
       });
       assert.equal(nativePreview.status, 200);
       assert.match(
         (await nativePreview.json()).text,
-        /<button>Sampler<\/button>/,
+        /<button>Header options<\/button>/,
       );
-      for (const file of ["unlisted.html", "alias.html", "../sampler.html"]) {
+      for (const file of [
+        "output/unlisted.html",
+        "output/alias.html",
+        "output/../sampler.html",
+        "work/unlisted.html",
+      ]) {
         assert.equal(
           (
             await first.request(artifactRoute, {
-              reference: "workspace-visualization/output/" + file,
+              reference: "workspace-visualization/" + file,
             })
           ).status,
           404,
@@ -435,6 +684,11 @@ test(
       ).json()) as ThreadUpdate;
       assert.equal(writable.snapshot?.canSend, true);
       assert.equal(writable.snapshot?.busy, false);
+      assert.ok(
+        (await sessions.info()).codexWriters?.some(
+          (thread) => thread.id === pinned.id && thread.live === false,
+        ),
+      );
       assert.deepEqual(writable.snapshot?.turns, savedHistory.snapshot?.turns);
       assert.equal(
         (await first.request(artifactRoute, { reference })).status,
@@ -489,8 +743,16 @@ test(
         (await first.request(uploadPath, new Blob(["not an image"]))).status,
         400,
       );
+      const lockedUpload = await first.request(lockedRoute + "/images", file);
+      assert.equal(lockedUpload.status, 201);
       assert.equal(
-        (await first.request(lockedRoute + "/images", file)).status,
+        (
+          await first.request(lockedRoute + "/turns", {
+            requestId: randomUUID(),
+            text: "Follow up with an image",
+            images: [(await lockedUpload.json()).id],
+          })
+        ).status,
         409,
       );
       assert.equal(
@@ -534,8 +796,108 @@ test(
           : undefined;
       });
       assert.ok(checking.busy);
+      assert.equal(checking.hasOlderTurns, false);
       assert.equal(checking.thread.model, "fixture-model");
       assert.equal(checking.thread.effort, "high");
+      const spoken = {
+        requestId: randomUUID(),
+        text: "Check the failing tests first",
+        allowSteering: true,
+      };
+      assert.equal(
+        (
+          await first.request(route + "/turns", {
+            requestId: randomUUID(),
+            text: spoken.text,
+          })
+        ).status,
+        409,
+      );
+      const steers = await Promise.all([
+        first.request(route + "/turns", spoken),
+        first.request(route + "/turns", spoken),
+      ]);
+      assert.ok(steers.every((reply) => reply.status === 200));
+      const steerCalls = (
+        await fs.readFile(path.join(home, "calls.jsonl"), "utf8")
+      )
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+        .filter(
+          (call) =>
+            call.method === "turn/steer" &&
+            call.params.clientUserMessageId === spoken.requestId,
+        );
+      assert.deepEqual(
+        steerCalls.map((call) => call.params),
+        [
+          {
+            threadId: thread.id,
+            expectedTurnId: checking.turns[0]?.id,
+            clientUserMessageId: spoken.requestId,
+            input: [{ type: "text", text: spoken.text, text_elements: [] }],
+          },
+        ],
+      );
+      const questions = await eventually(async () => {
+        const snapshotWithQuestions = await snapshot(first);
+        return snapshotWithQuestions?.questions?.length === 2
+          ? snapshotWithQuestions.questions
+          : undefined;
+      });
+      const blocking = questions.find(
+        ({ questions }) => questions[0]?.id === "style",
+      )!;
+      const asyncQuestion = questions.find(({ id }) => id === "async-fixture")!;
+      const choice = {
+        questionId: blocking.id,
+        requestId: "answer-blocking",
+        answers: [{ id: "style", answer: "Concise" }],
+      };
+      assert.equal(
+        (
+          await first.request(route + "/questions", {
+            ...choice,
+            answers: [{ id: "style", answer: "Invalid" }],
+          })
+        ).status,
+        400,
+      );
+      assert.deepEqual(
+        (
+          await Promise.all([
+            first.request(route + "/questions", choice),
+            first.request(route + "/questions", choice),
+          ])
+        )
+          .map((response) => response.status)
+          .sort(),
+        [200, 200],
+      );
+      assert.equal(
+        (
+          await first.request(route + "/questions", {
+            ...choice,
+            requestId: "another-viewer",
+          })
+        ).status,
+        409,
+      );
+      const asyncReply = {
+        questionId: asyncQuestion.id,
+        requestId: "answer-async",
+        answers: [{ id: asyncQuestion.questions[0]!.id, answer: "Examples" }],
+      };
+      assert.equal(
+        (await first.request(route + "/questions", asyncReply)).status,
+        200,
+      );
+      assert.equal(
+        (await first.request(route + "/questions", asyncReply)).status,
+        200,
+      );
+      assert.deepEqual((await snapshot(first))?.questions, []);
       assert.equal(
         (await first.request(route + "/turns", { ...payload, effort: "low" }))
           .status,
@@ -738,6 +1100,11 @@ test(
           `/live-codex/${thread.id}`,
         );
       assert.equal((await retained()).update?.snapshot?.busy, true);
+      assert.ok(
+        (await sessions.info()).codexWriters?.some(
+          (writer) => writer.id === thread.id && writer.live === true,
+        ),
+      );
       assert.equal(
         (
           await viewerA.request(route + "/interrupt", {
@@ -753,6 +1120,12 @@ test(
       );
       await eventually(async () =>
         (await retained()).update === null ? true : undefined,
+      );
+      assert.equal(
+        (await sessions.info()).codexWriters?.some(
+          (writer) => writer.id === thread.id,
+        ),
+        false,
       );
       dashboardViewer = randomUUID();
       assert.equal((await snapshot(viewerA))?.canSend, false);
@@ -826,7 +1199,12 @@ test(
           .trim()
           .split("\n")
           .map(
-            (line) => JSON.parse(line) as { method?: string; args?: string[] },
+            (line) =>
+              JSON.parse(line) as {
+                method?: string;
+                args?: string[];
+                params?: { clientUserMessageId?: string };
+              },
           );
         return rows.some((row) => row.args?.[0] === "--resume")
           ? rows
@@ -835,6 +1213,19 @@ test(
       assert.equal(
         calls.filter((row) => row.method === "turn/start").length,
         2,
+      );
+      assert.equal(
+        calls.filter((row) => row.method === "fixture/user-input-answer")
+          .length,
+        1,
+      );
+      assert.equal(
+        calls.filter(
+          (row) =>
+            row.method === "turn/steer" &&
+            row.params?.clientUserMessageId === asyncReply.requestId,
+        ).length,
+        1,
       );
       assert.equal(
         calls.filter((row) => row.method === "turn/interrupt").length,
@@ -849,6 +1240,79 @@ test(
           .filter((row) => row.args?.[0] === "--resume")
           .map((row) => row.args),
         [["--resume", claudeID]],
+      );
+
+      assert.equal(
+        (
+          await viewerA.request(lockedRoute + "/turns", {
+            requestId: randomUUID(),
+            text: "Start a turn to end",
+            allowSteering: true,
+          })
+        ).status,
+        200,
+      );
+      await eventually(async () => {
+        const update = (await (
+          await viewerA.request(lockedRoute)
+        ).json()) as ThreadUpdate;
+        return update.snapshot?.turns.at(-1)?.state === "running"
+          ? true
+          : undefined;
+      });
+      const beforeEnd = await fs.readFile(
+        path.join(home, "calls.jsonl"),
+        "utf8",
+      );
+      const ending = await Promise.all([
+        viewerA.request(lockedRoute + "/end", {}),
+        viewerA.request(lockedRoute + "/end", {}),
+      ]);
+      assert.ok(ending.every((reply) => reply.status === 200));
+      const endCalls = (
+        await fs.readFile(path.join(home, "calls.jsonl"), "utf8")
+      ).slice(beforeEnd.length);
+      assert.equal(endCalls.match(/"method":"turn\/interrupt"/g)?.length, 1);
+      assert.equal(
+        endCalls.match(/"method":"thread\/unsubscribe"/g)?.length,
+        1,
+      );
+      const afterEnd = (await (
+        await viewerA.request(lockedRoute)
+      ).json()) as ThreadUpdate;
+      assert.equal(afterEnd.snapshot?.canSend, false);
+      assert.equal(
+        afterEnd.snapshot?.turns[0]?.items[0]?.text,
+        "Saved while another app held the writer",
+      );
+      await fs.writeFile(path.join(home, "reject-fork-history"), "");
+      await fs.writeFile(path.join(home, "reject-next-unsubscribe"), "");
+      const fork = await viewerA.request(lockedRoute + "/branch", {
+        requestId: randomUUID(),
+      });
+      assert.equal(fork.status, 201);
+      const { thread: forked } = await fork.json();
+      const retainsForkWriter = async () =>
+        (await sessions.info()).codexWriters?.some(
+          (thread) => thread.id === forked.id,
+        );
+      assert.equal(await retainsForkWriter(), true);
+      await eventually(async () =>
+        (await retainsForkWriter()) ? undefined : true,
+      );
+      const forkCalls = (
+        await fs.readFile(path.join(home, "calls.jsonl"), "utf8")
+      )
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.equal(
+        forkCalls.filter(
+          (call) =>
+            call.method === "thread/unsubscribe" &&
+            call.params.threadId === forked.id,
+        ).length,
+        2,
       );
     } finally {
       for (const server of servers) await close(server);

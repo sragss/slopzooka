@@ -158,7 +158,7 @@ export class CodexWorkers {
       ...nativeArgs,
       ...codexPreviewOverrides({
         command: launch.previewCommand,
-        args: [...launch.previewArgs, launch.previewConfig],
+        args: [...launch.previewArgs, launch.previewConfig, launch.session.id],
       }),
       "app-server",
       "--listen",

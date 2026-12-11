@@ -47,6 +47,9 @@ import {
   CODEX_VIEWER_CLOSE_CAPABILITY,
   CODEX_MODEL_CAPABILITY,
   CODEX_IMAGE_CAPABILITY,
+  CODEX_BRANCH_CAPABILITY,
+  CODEX_END_CAPABILITY,
+  CODEX_STEER_CAPABILITY,
   LIVE_CODEX_CAPABILITY,
 } from "./codex-live.js";
 import {
@@ -232,6 +235,12 @@ installThreadRoutes(
       sessionStatus?.capabilities?.includes(CODEX_MODEL_CAPABILITY) === true,
     supportsImages: () =>
       sessionStatus?.capabilities?.includes(CODEX_IMAGE_CAPABILITY) === true,
+    supportsBranch: () =>
+      sessionStatus?.capabilities?.includes(CODEX_BRANCH_CAPABILITY) === true,
+    supportsEnd: () =>
+      sessionStatus?.capabilities?.includes(CODEX_END_CAPABILITY) === true,
+    supportsSteering: () =>
+      sessionStatus?.capabilities?.includes(CODEX_STEER_CAPABILITY) === true,
   },
 );
 installBugReportRoutes(app, diagnostics.store.directory, gitHubClient);
@@ -247,6 +256,10 @@ const windowLayouts = new WindowLayoutStore(
         .map((s) => s.id),
     ),
 );
+app.get("/api/window-layout", (req, _res, next) => {
+  bindPreview.register(req);
+  next();
+});
 installWindowLayoutRoutes(app, windowLayouts);
 const publicRoot = path.join(import.meta.dirname, "..", "public");
 app.use(express.static(publicRoot));
@@ -297,6 +310,7 @@ app.get("/api/sessions", async (_req, res) => {
     const info = await sessionService.info();
     res.json({
       sessions: await workspaceService.describeSessions(info.sessions),
+      codexWriters: info.codexWriters,
       companionInstanceId,
       serviceInstanceId: info.instanceId,
     });
@@ -440,8 +454,17 @@ app.get("/api/owners", async (_req, res) => {
 
 app.get("/api/repo-avatar", async (req, res, next) => {
   try {
-    const image = await gitHubClient.ownerAvatar(req.query.owner);
-    res.json({ image: image.toString("base64") });
+    const { image, contentType } = await gitHubClient.ownerAvatar(
+      req.query.owner,
+    );
+    if (req.query.format === "image") {
+      res
+        .type(contentType)
+        .set("Cache-Control", "private, max-age=3600")
+        .send(image);
+    } else {
+      res.json({ image: image.toString("base64") });
+    }
   } catch (error) {
     next(error);
   }

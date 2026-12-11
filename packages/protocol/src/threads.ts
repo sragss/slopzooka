@@ -84,6 +84,11 @@ export type ThreadItem = {
   id: string;
   kind: "prompt" | "answer" | "commentary" | "activity" | "summary";
   text: string;
+  recordedAt?: number;
+  /** A ChatGPT message delivered from a different chat. */
+  delegation?: { sentAt?: number };
+  questions?: ThreadQuestion[];
+  answeredQuestionIds?: string[];
   completedLabel?: string;
   label?: string;
   activeLabel?: string;
@@ -98,6 +103,8 @@ export type ThreadTurn = {
   id: string;
   state: "running" | "completed" | "interrupted" | "failed";
   items: ThreadItem[];
+  /** The recent snapshot omitted some of this turn's items. */
+  partial?: boolean;
   startedAt?: number;
   durationMs?: number;
 };
@@ -106,6 +113,21 @@ export type ThreadApproval = {
   title: string;
   detail: string;
 };
+export type ThreadQuestion = {
+  id: string;
+  title: string;
+  header?: string;
+  options: { label: string; description?: string }[];
+  allowOther: boolean;
+  secret?: boolean;
+};
+export type ThreadQuestionRequest = {
+  id: string;
+  questions: ThreadQuestion[];
+};
+export type ThreadQuestionAnswer = { id: string; answer: string };
+export type ThreadHistoryPage = { turns: ThreadTurn[]; nextCursor?: string };
+export const codexRecentHistoryLimit = 6;
 export const maxThreadImages = 4;
 export const maxThreadImageBytes = 5 * 1024 * 1024;
 export const validThreadImageId = (value: unknown): value is string =>
@@ -115,7 +137,9 @@ export type ThreadSnapshot = {
   thread: ThreadSummary;
   revision: string;
   turns: ThreadTurn[];
+  hasOlderTurns?: boolean;
   approvals: ThreadApproval[];
+  questions?: ThreadQuestionRequest[];
   canSend: boolean;
   canAttachImages?: boolean;
   canEnableWriting?: boolean;

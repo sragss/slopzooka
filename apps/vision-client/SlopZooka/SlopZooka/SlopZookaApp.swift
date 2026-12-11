@@ -16,9 +16,9 @@ struct SlopZookaApp: App {
             WindowScene(windows: appDelegate.windows) { ContentView() }
                 .environmentObject(appDelegate.voice)
         }
-        .defaultSize(width: 460, height: 680)
+        .defaultSize(width: 910, height: 580)
         .windowStyle(.plain)
-        .windowResizability(.contentSize)
+        .windowResizability(.contentMinSize)
         .defaultLaunchBehavior(.presented)
         .handlesExternalEvents(matching: [LauncherWidgetProject.sceneMatch])
 

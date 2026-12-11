@@ -75,7 +75,7 @@ private struct ProjectWidgetView: View {
 
     @ViewBuilder
     private var layout: some View {
-        if #available(visionOS 27, *), family == .accessoryRectangular {
+        if isRectangular {
             HStack(spacing: 8) {
                 folder.font(.title3)
                 caption
@@ -92,6 +92,14 @@ private struct ProjectWidgetView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+    }
+
+    private var isRectangular: Bool {
+        // The visionOS 26 SDK does not define WidgetFamily.accessoryRectangular.
+        #if compiler(>=6.4)
+        if #available(visionOS 27, *) { return family == .accessoryRectangular }
+        #endif
+        return false
     }
 
     private var folder: some View {
@@ -114,7 +122,9 @@ private struct ProjectWidgetView: View {
 @main
 struct LauncherProjectWidget: Widget {
     private var families: [WidgetFamily] {
+        #if compiler(>=6.4)
         if #available(visionOS 27, *) { return [.accessoryRectangular, .systemSmall] }
+        #endif
         return [.systemSmall]
     }
 

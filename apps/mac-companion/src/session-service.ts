@@ -8,6 +8,9 @@ import {
   LiveCodex,
   installLiveCodexRoutes,
   LIVE_CODEX_CAPABILITY,
+  CODEX_BRANCH_CAPABILITY,
+  CODEX_END_CAPABILITY,
+  CODEX_STEER_CAPABILITY,
   CODEX_WRITE_ATTACH_CAPABILITY,
   CODEX_VIEWER_CLOSE_CAPABILITY,
   CODEX_MODEL_CAPABILITY,
@@ -90,14 +93,7 @@ async function main() {
     manager,
     diagnostics.logger("codex-workers"),
   );
-  const liveCodex = new LiveCodex(diagnostics.logger("codex-live"), (id) =>
-    manager
-      .summaries()
-      .some(
-        (session) =>
-          session.codexThreadId === id && session.status === "running",
-      ),
-  );
+  const liveCodex = new LiveCodex(diagnostics.logger("codex-live"), manager);
   const eventLoop = monitorEventLoopDelay({ resolution: 20 });
   eventLoop.enable();
   const diagnosticsTimer = setInterval(() => {
@@ -131,6 +127,7 @@ async function main() {
       runtimeId,
       pid: process.pid,
       sessions: manager.summaries(),
+      codexWriters: liveCodex.catalog({ writersOnly: true }),
       capabilities: [
         "rename-session",
         "diagnostics-v1",
@@ -139,6 +136,9 @@ async function main() {
         WORKER_CAPABILITY,
         CLAUDE_RESUME_CAPABILITY,
         LIVE_CODEX_CAPABILITY,
+        CODEX_BRANCH_CAPABILITY,
+        CODEX_END_CAPABILITY,
+        CODEX_STEER_CAPABILITY,
         CODEX_WRITE_ATTACH_CAPABILITY,
         CODEX_VIEWER_CLOSE_CAPABILITY,
         CODEX_MODEL_CAPABILITY,

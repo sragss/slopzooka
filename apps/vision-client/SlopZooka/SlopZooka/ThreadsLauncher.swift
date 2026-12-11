@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct ThreadsLauncher: View {
+    private static let pageSize = 5
+
     let hostID: String
     @EnvironmentObject private var windows: WindowGateway
     @EnvironmentObject private var client: CompanionClient
@@ -9,6 +11,8 @@ struct ThreadsLauncher: View {
     @State private var message: String?
     @State private var opening = false
     @State private var pendingLaunch: (workspace: String, request: String)?
+    @State private var pinnedLimit = Self.pageSize
+    @State private var recentLimit = Self.pageSize
 
     private var catalog: ThreadCatalog? { launcher.threadState.value }
 
@@ -48,9 +52,9 @@ struct ThreadsLauncher: View {
                 }
                 if matching.isEmpty { Text("No matching threads").foregroundStyle(.secondary) }
                 rows("Active", matching.filter { $0.live == true })
-                rows("Pinned", matching.filter { $0.live != true && $0.pinned == true })
+                rows("Pinned", matching.filter { $0.live != true && $0.pinned == true }, limit: $pinnedLimit)
                 rows("Recent", matching.filter { $0.live != true && $0.pinned != true }
-                    .sorted { $0.updatedAt > $1.updatedAt })
+                    .sorted { $0.updatedAt > $1.updatedAt }, limit: $recentLimit)
             } else if case .failure(let error) = launcher.threadState {
                 Text(error).font(.footnote).foregroundStyle(.secondary)
             } else if message == nil {
@@ -61,11 +65,13 @@ struct ThreadsLauncher: View {
     }
 
     @ViewBuilder
-    private func rows(_ title: String, _ threads: [ThreadSummary]) -> some View {
+    private func rows(_ title: String, _ threads: [ThreadSummary], limit: Binding<Int>? = nil) -> some View {
+        let searching = !launcher.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let visibleCount = searching ? threads.count : (limit?.wrappedValue ?? threads.count)
         if !threads.isEmpty {
             Text(title).font(.headline)
             LazyVStack(spacing: 8) {
-                ForEach(threads, id: \.key) { thread in
+                ForEach(threads.prefix(visibleCount), id: \.key) { thread in
                     HStack(spacing: 0) {
                         Button {
                             do { try windows.openThread(thread, hostID: hostID) }
@@ -76,7 +82,7 @@ struct ThreadsLauncher: View {
                                 ?? URL(fileURLWithPath: thread.cwd).lastPathComponent
                             HStack(spacing: 12) {
                                 RepositoryAvatar(owner: repository.flatMap(launcher.threadAvatarOwner),
-                                                 hostID: hostID, fallbackIcon: "text.bubble")
+                                                 hostID: hostID, fallbackIcon: repository == nil ? "text.bubble" : "folder")
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(thread.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                                     Text("\(thread.provider.title) · \(project)")
@@ -98,7 +104,19 @@ struct ThreadsLauncher: View {
                             .hoverEffect(.highlight)
                         }
                         .buttonStyle(.plain)
-                        Menu {
+                        LauncherRowMenu(title: "Thread actions") {
+                            if thread.provider == .codex {
+                                Button("Branch Chat", systemImage: "arrow.branch") {
+                                    Task {
+                                        do {
+                                            try await windows.branchThread(ThreadWindowTarget(
+                                                hostID: hostID, provider: thread.provider, threadID: thread.id))
+                                            await load()
+                                        } catch { message = error.localizedDescription }
+                                    }
+                                }
+                                .disabled(!thread.canResumeTerminal)
+                            }
                             Button("Resume in Terminal", systemImage: "terminal") {
                                 Task {
                                     do { try await windows.resumeThreadTerminal(thread, hostID: hostID) }
@@ -106,25 +124,27 @@ struct ThreadsLauncher: View {
                                 }
                             }
                             .disabled(!thread.canResumeTerminal || thread.live == true)
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .accessibilityHidden(true)
-                                .frame(width: 44, height: 44)
-                                .background {
-                                    Circle().fill(.white.opacity(0.14))
-                                        .hoverEffect { effect, isActive, _ in effect.opacity(isActive ? 1 : 0) }
-                                        .allowsHitTesting(false)
-                                }
-                                .contentShape([.interaction, .hoverEffect], Circle())
-                                .hoverEffectGroup()
                         }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .menuIndicator(.hidden)
-                        .accessibilityLabel("Thread actions")
-                        .padding(.trailing, 8)
                     }
                     .modifier(LauncherRowSurface(interactive: false))
+                }
+                if let limit, visibleCount < threads.count {
+                    Button {
+                        limit.wrappedValue += Self.pageSize
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "chevron.down")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 40, height: 40)
+                                .accessibilityHidden(true)
+                            Text("Show more").font(.subheadline.weight(.semibold))
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+                        .modifier(LauncherRowSurface())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Show more \(title.lowercased()) threads")
                 }
             }
         }
@@ -142,9 +162,7 @@ struct ThreadsLauncher: View {
         Task {
             defer { opening = false }
             do {
-                let response = try await client.createThread(hostID: hostID, workspaceID: workspaceID, requestID: requestID)
-                guard client.current?.id == hostID else { return }
-                try windows.openThread(response.thread, hostID: hostID)
+                try await windows.launchThread(workspaceID: workspaceID, hostID: hostID, requestID: requestID)
                 pendingLaunch = nil
                 await load()
             } catch { message = error.localizedDescription }

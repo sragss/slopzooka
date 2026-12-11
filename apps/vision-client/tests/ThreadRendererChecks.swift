@@ -18,17 +18,22 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
     private var web: WKWebView?
     private var controls: [String: String] = [:]
     private var awaitingInitialSnapshot = true
+    private var hasOlderTurns = false
     private var updated = false
     private var unavailable = false
     private var saved = false
-    private var writeConflict = true
+    private var provider = "codex"
     private var sentOptions: [String: String]?
+    private var questionRequests: [String] = []
     private var seen: [(String, String)] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "thread")
+        config.userContentController.addUserScript(WKUserScript(
+            source: "window.slzThreadMicClearance = 156;",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 820, height: 620), configuration: config)
         let frame = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 820, height: 620),
                              styleMask: [.titled], backing: .buffered, defer: false)
@@ -45,11 +50,30 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
                 try await check("document.querySelector('#title').textContent === '' && document.querySelector('#thread-loading').hidden")
                 awaitingInitialSnapshot = false
                 try await check("document.getElementById('title').textContent === 'Review the release notes' && document.querySelector('.commentary')?.textContent.includes('workspace') && document.querySelector('summary .text-shimmer')?.textContent === 'Running git diff --stat' && Array.from(document.querySelectorAll('.text-shimmer')).some(node => node.textContent === 'Writing notes.md') && document.querySelector('summary[data-kind=Images]')?.textContent === 'Viewed 2 images' && document.querySelectorAll('#turns .turn > .commentary').length === 2 && document.querySelector('#send').getAttribute('aria-label') === 'Stop turn'")
+                guard try await view.evaluateJavaScript("document.querySelector('#load-older').hidden") as? Bool == true else {
+                    throw NSError(domain: "A first turn displayed Load older messages", code: 1)
+                }
+                hasOlderTurns = true
+                try await check("!document.querySelector('#load-older').hidden")
+                try await check("document.querySelector('.question-title')?.textContent === 'How should older messages load?' && document.querySelector('.question-send').disabled")
+                _ = try await view.evaluateJavaScript("document.querySelectorAll('.question-option')[1].click(); document.querySelector('.question-send').click(); document.querySelector('#load-older').click(); 0")
+                try await check("document.querySelector('.thread-question .notice')?.textContent === 'Reply lost' && !document.querySelector('.question-send').disabled")
+                _ = try await view.evaluateJavaScript("document.querySelector('.question-send').click(); 0")
+                try await check("!document.querySelector('.thread-question') && document.querySelector('#turns .turn:first-child').textContent.includes('An older prompt') && document.querySelector('#turns .turn:last-child').textContent.includes('release notes')")
+                try await check("document.querySelector('#load-older').hidden")
+                precondition(seen.contains(where: { $0.0 == "answer-question" && $0.1 == "Button" }))
+                precondition(questionRequests.count == 2 && Set(questionRequests).count == 1)
                 try await check("document.querySelector('#toggle-details').hidden && document.querySelector('#connection').hidden")
                 try await check("document.querySelector('summary[data-kind=Tool] .activity-icon img')?.naturalWidth > 0 && document.querySelector('summary[data-kind=Tool] .text-shimmer')?.textContent === 'Using Gmail' && !!document.querySelector('summary[data-kind=Command] .activity-icon svg')")
                 frame.appearance = NSAppearance(named: .darkAqua)
+                try await check("getComputedStyle(document.querySelector('.delegated-attribution'), '::before').backgroundImage.includes('chatgpt-white.svg')")
                 try await check("document.querySelector('summary[data-kind=Tool] .activity-icon img')?.currentSrc.startsWith('data:image/svg+xml')")
                 frame.appearance = NSAppearance(named: .aqua)
+                try await check("getComputedStyle(document.querySelector('.delegated-attribution'), '::before').backgroundImage.includes('chatgpt-black.svg')")
+                try await check("document.querySelector('.delegated-attribution').textContent === 'Sent by ChatGPT from another chat' && document.querySelector('.delegated-toggle').getAttribute('aria-expanded') === 'false' && document.querySelector('.delegated-actions time').dateTime === '2026-12-04T01:21:11.687Z' && !document.querySelector('.delegated-text b')")
+                _ = try await view.evaluateJavaScript("document.querySelector('.delegated-toggle').click(); document.querySelector('.delegated-copy').click(); 0")
+                try await check("document.querySelector('.delegated-toggle').textContent === 'Show less' && document.querySelector('.delegated-copy').title === 'Copied'")
+                precondition(seen.contains(where: { $0.0 == "copy" && $0.1.hasSuffix("<b>Literal text</b>") }))
                 try await check("document.querySelector('summary[data-kind=Tool] .activity-icon img')?.currentSrc.startsWith('data:image/png')")
                 try await check("document.querySelector('summary[data-kind=Web] .activity-icon img')?.naturalWidth > 0")
                 try await check("document.querySelector('summary[data-kind=MCP] .activity-icon img')?.naturalWidth > 0")
@@ -93,6 +117,7 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
                 try await check("document.querySelector('.delivery a').href === 'https://example.com/report' && document.querySelector('.code-block figcaption').textContent.includes('sh')")
                 try await check("document.querySelector('.table-scroll table')?.rows.length === 2 && getComputedStyle(document.querySelector('td.cell-end')).textAlign === 'end' && getComputedStyle(document.querySelector('td.cell-center')).textAlign === 'center' && !document.querySelector('td[style]')")
                 try await check("!!document.querySelector('.preview-math math')")
+                try await check("document.querySelector('[data-widget]')?.dataset.widget === 'workspace-visualization/work/header-options.html'")
                 _ = try await view.evaluateJavaScript("document.querySelector('.copy-code').click(); 0")
                 try await check("document.querySelector('.copy-code').textContent === 'Copied'")
                 precondition(seen.contains(where: { $0.0 == "copy" && $0.1 == "git diff --stat\n" }))
@@ -105,10 +130,43 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
                 document.querySelector('#effort-select').value = '1';
                 document.querySelector('#effort-select').dispatchEvent(new Event('input'));
                 document.querySelector('#model-options').hidePopover();
-                document.querySelector('#dictate').click();
+                const draft = document.querySelector('#input');
+                draft.value = 'Follow up';
+                draft.dispatchEvent(new Event('input'));
                 0
                 """)
                 try await check("document.querySelector('#model-title').textContent === 'Fixture Model' && document.querySelector('#effort-title').textContent === 'High'")
+                try await check("document.querySelector('#dictate').hidden && document.body.hasAttribute('data-native-voice')")
+                let centered = """
+                (() => {
+                  const main = document.querySelector('#conversation').getBoundingClientRect();
+                  const history = document.querySelector('#history').getBoundingClientRect();
+                  const box = document.querySelector('#composer').getBoundingClientRect();
+                  return main.left === 0 && main.right === innerWidth && history.right === innerWidth
+                    && Math.abs(box.left + box.right - innerWidth) < 1;
+                })()
+                """
+                guard try await view.evaluateJavaScript(centered) as? Bool == true else {
+                    throw NSError(domain: "The native thread does not fill the window with a centered composer", code: 1)
+                }
+                let composerClearsMic = """
+                (() => {
+                  const box = document.querySelector('#composer').getBoundingClientRect();
+                  const bottomGap = innerHeight - box.bottom;
+                  return bottomGap >= 12 && bottomGap <= 15 && box.right <= innerWidth - 156;
+                })()
+                """
+                try await check(composerClearsMic)
+                frame.setContentSize(NSSize(width: 620, height: 620))
+                try await check("innerWidth === 620 && (\(centered)) && (\(composerClearsMic))")
+                frame.setContentSize(NSSize(width: 620, height: 800))
+                try await check("innerWidth === 620 && innerHeight > 620 && (\(centered)) && (\(composerClearsMic))")
+                frame.setContentSize(NSSize(width: 480, height: 800))
+                try await check("innerWidth === 480 && (\(composerClearsMic)) && document.querySelector('#composer').getBoundingClientRect().width >= 300")
+                frame.setContentSize(NSSize(width: 900, height: 620))
+                try await check("innerWidth === 900 && (\(centered)) && (\(composerClearsMic))")
+                frame.setContentSize(NSSize(width: 820, height: 620))
+                try await check("innerWidth === 820")
                 try await check("document.querySelector('textarea').value === 'Follow up'")
                 _ = try await view.evaluateJavaScript("document.querySelector('.prompt-image-strip').scrollIntoView({block: 'center'}); 0")
                 try await check("document.querySelector('.prompt-image-strip img')?.naturalWidth > 0")
@@ -142,20 +200,17 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
                 saved = true
                 try await check("document.querySelector('#connection').textContent === 'Saved history' && !document.querySelector('.text-shimmer, .working')")
                 try await checkControls(status: "saved", details: "false")
-                try await check("!document.querySelector('#enable-writing').hidden && !document.querySelector('#composer').hidden && document.querySelector('#composer-fields').inert")
+                try await check("document.querySelector('#composer-fields').inert && !document.querySelector('#branch-saved-chat').hidden")
                 _ = try await view.evaluateJavaScript("document.querySelector('#enable-writing').click(); 0")
-                try await check("""
-                document.querySelector('#lock-message').textContent === 'In use elsewhere'
-                  && document.querySelector('#composer-fields').inert
-                  && document.querySelector('#enable-writing').getAttribute('aria-label') === 'Retry enabling writing'
-                  && document.querySelector('#enable-writing-label').hidden
-                  && !document.querySelector('#enable-writing-retry').hidden
-                """)
-                writeConflict = false
-                _ = try await view.evaluateJavaScript("document.querySelector('#enable-writing').click(); 0")
-                try await check("document.querySelector('#enable-writing').hidden && !document.querySelector('#composer-fields').inert")
-                precondition(seen.count(where: { $0.0 == "attach" }) == 2)
-                precondition(seen.count(where: { $0.0 == "send" }) == 1, "Enabling writing never sends a turn")
+                try await check("document.querySelector('#lock-message').textContent === 'This thread is open in another Codex app.' && document.querySelector('#enable-writing').textContent === '↻'")
+                _ = try await view.evaluateJavaScript("document.querySelector('#branch-saved-chat').click(); 0")
+                try await check("!document.querySelector('#branch-saved-chat').disabled")
+                precondition(seen.filter { $0.0 == "attach" || $0.0 == "branch" }.map { $0.0 } == ["attach", "branch"])
+                provider = "claude"
+                view.configuration.userContentController.removeAllUserScripts()
+                view.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
+                try await check("document.querySelector('#provider').textContent === 'Claude Code' && !document.body.hasAttribute('data-native-voice')")
+                try await check("document.querySelector('#composer').getBoundingClientRect().right > innerWidth - 156")
                 print("PASS: bundled real WebKit renderer reconnects by revision, renders safe Markdown, keeps activity expanded, and sends, interrupts, and copies through its bridge")
                 exit(0)
             } catch {
@@ -175,8 +230,20 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
             replyHandler(#"{"models":[{"id":"fixture-model","label":"Fixture Model","isDefault":true,"efforts":["low","high"],"defaultEffort":"low"}]}"#, nil)
             return
         }
-        if action == "dictate" {
-            web?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('slz-thread-dictation', { detail: 'Follow up' }))", completionHandler: nil)
+        if action == "history" {
+            let data = Data(#"{"turns":[{"id":"older","state":"completed","items":[{"id":"older-prompt","kind":"prompt","text":"An older prompt"}]}]}"#.utf8)
+            let page = try! JSONDecoder().decode(ThreadHistoryPage.self, from: data)
+            replyHandler(String(decoding: try! JSONEncoder().encode(page), as: UTF8.self), nil)
+            return
+        }
+        if action == "answer-question" {
+            let answers = try! JSONDecoder().decode([ThreadQuestionAnswer].self, from: Data(body["answers"]!.utf8))
+            seen.append((action, answers.first?.answer ?? ""))
+            questionRequests.append(body["requestId"]!)
+            if questionRequests.count == 1 {
+                replyHandler(nil, "Reply lost")
+                return
+            }
             replyHandler("{}", nil)
             return
         }
@@ -184,17 +251,16 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
             replyHandler(#"{"id":"uploaded-image"}"#, nil)
             return
         }
-        if action == "send" { sentOptions = body }
-        if ["send", "interrupt", "copy"].contains(action) { replyHandler("{}", nil); return }
-        if action == "attach" {
-            if writeConflict {
-                replyHandler(#"{"ok":false,"status":409,"error":"POST /api/threads/codex/fixture/attach — HTTP 409: active writer"}"#, nil)
-            } else {
-                saved = false
-                replyHandler(#"{"ok":true}"#, nil)
-            }
+        if action == "send" {
+            sentOptions = body
+            replyHandler(#"{"ok":true}"#, nil)
             return
         }
+        if action == "attach" {
+            replyHandler(nil, "This thread is open in another Codex app.")
+            return
+        }
+        if ["branch", "interrupt", "copy"].contains(action) { replyHandler("{}", nil); return }
         if action == "window-controls" {
             controls = body
             replyHandler("{}", nil)
@@ -231,10 +297,13 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
             replyHandler(nil, "fixture connection dropped")
             return
         }
-        let revision = saved ? "fixture:3" : updated ? "fixture:2" : "fixture:1"
+        let revision = saved ? "history:3" : updated ? "fixture:2" : hasOlderTurns ? "fixture:older" : "fixture:1"
         if body["after"] == revision { replyHandler("{}", nil); return }
         let active: [[String: Any]] = [
             ["id": "prompt", "kind": "prompt", "text": "Check the release notes against the changes and send me the review.", "sources": [["id":"prompt:source:0", "name":"notes.png"]]],
+            ["id": "delegation", "kind": "prompt",
+                "text": String(repeating: "Review the thread changes and write a short summary. ", count: 12) + "<b>Literal text</b>",
+                "delegation": ["sentAt": 1_796_347_271_687]],
             ["id": "progress", "kind": "commentary", "text": "I found the changes in the workspace. I’ll check them against the release notes and flag anything that still needs verification."],
             ["id": "command", "kind": "activity", "label": "Command", "text": "git diff --stat", "activeLabel": "Running git diff --stat"],
             ["id": "file", "kind": "activity", "label": "Files", "text": "notes.md", "activeLabel": "Writing notes.md"],
@@ -258,11 +327,15 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
             ["id": "summary-tracker", "kind": "summary", "text": "Updating the tracker", "completedLabel": "Updated the tracker"],
             ["id": "write-tracker", "kind": "activity", "label": "Files", "text": "tracker.md"],
             ["id": "answer", "kind": "answer",
-            "text": "I checked the release notes against the changes. The reconnect behavior is covered, and the remaining headset check is called out in the review.\n\n## Release review\n\n| Project | State | Checks |\n| --- | :---: | ---: |\n| Companion | Ready | 8 |\n\n$$\n\\sqrt{12}\n$$\n\n```sh\ngit diff --stat\n```\n\n[Open the report](https://example.com/report)\n\nSee [Daily notes](/workspace/slopzooka/outputs/daily.md).\n\n<script>throw 1</script> ![image](https://example.com/image.png)"]] : [])
-        let snapshot: [String: Any] = [
-            "thread": ["provider": "codex", "id": "fixture", "title": "Review the release notes", "cwd": "/workspace/slopzooka", "updatedAt": 1, "canResumeTerminal": true],
+            "text": "I checked the release notes against the changes. The reconnect behavior is covered, and the remaining headset check is called out in the review.\n\n## Release review\n\n| Project | State | Checks |\n| --- | :---: | ---: |\n| Companion | Ready | 8 |\n\n$$\n\\sqrt{12}\n$$\n\n```sh\ngit diff --stat\n```\n\n[Open the report](https://example.com/report)\n\nSee [Daily notes](/workspace/slopzooka/outputs/daily.md).\n\n<script>throw 1</script> ![image](https://example.com/image.png)\n\n" +
+                "\u{E200}visualize\u{E202}{\"path\":\"/workspace/slopzooka/work/header-options.html\"}\u{E201}"]] : [])
+        var snapshot: [String: Any] = [
+            "thread": ["provider": provider, "id": "fixture", "title": "Review the release notes", "cwd": "/workspace/slopzooka", "updatedAt": 1, "canResumeTerminal": true],
             "revision": revision, "turns": [["id": "turn", "state": updated && !saved ? "completed" : "running", "items": items, "startedAt": Date().timeIntervalSince1970 * 1000 - 24_000, "durationMs": 24_000]],
-            "approvals": [], "busy": !updated, "canSend": !saved, "canEnableWriting": saved, "canAttachImages": !saved]
+            "approvals": [], "busy": !updated, "canSend": !saved, "canEnableWriting": saved, "canAttachImages": !saved,
+            "questions": [["id": "question-fixture", "questions": [["id": "choice", "title": "How should older messages load?",
+                "options": [["label": "Automatic"], ["label": "Button"]], "allowOther": true]]]]]
+        if hasOlderTurns { snapshot["hasOlderTurns"] = true }
         let data = try! JSONSerialization.data(withJSONObject: ["snapshot": snapshot])
         let native = try! JSONDecoder().decode(ThreadUpdate.self, from: data)
         replyHandler(String(decoding: try! JSONEncoder().encode(native), as: UTF8.self), nil)

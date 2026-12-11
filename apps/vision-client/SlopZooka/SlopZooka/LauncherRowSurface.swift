@@ -20,3 +20,28 @@ struct LauncherRowSurface: ViewModifier {
         }
     }
 }
+
+struct LauncherRowMenu<Actions: View>: View {
+    let title: String
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        Menu(content: actions) {
+            Image(systemName: "ellipsis")
+                .accessibilityHidden(true)
+                .frame(width: 44, height: 44)
+                .background {
+                    Circle().fill(.white.opacity(0.14))
+                        .hoverEffect { effect, isActive, _ in effect.opacity(isActive ? 1 : 0) }
+                        .allowsHitTesting(false)
+                }
+                .contentShape([.interaction, .hoverEffect], Circle())
+                .hoverEffectGroup()
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .accessibilityLabel(title)
+        .padding(.trailing, 8)
+    }
+}

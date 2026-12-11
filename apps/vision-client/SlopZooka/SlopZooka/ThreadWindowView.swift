@@ -6,13 +6,18 @@ struct ThreadWindowView: View {
     @EnvironmentObject private var windows: WindowGateway
     @EnvironmentObject private var client: CompanionClient
     @State private var controls = ThreadWindowControls()
+    @State private var branching = false
+    @State private var branchError: String?
 
     var body: some View {
         @Bindable var controls = controls
-        if let id, let target = windows.threadTarget(for: id), let viewerID = windows.threadViewerID(for: id),
+        if let id, let target = windows.threadTarget(for: id), client.pairedHostIDs.contains(target.hostID),
+            let viewerID = windows.threadViewerID(for: id),
             let entry = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "thread") {
-            ThreadWebViewer(entry: entry, target: target, viewerID: viewerID, client: client, controls: controls)
+            let transcript = ThreadWebViewer(entry: entry, windowID: id, target: target, viewerID: viewerID,
+                client: client, windows: windows, controls: controls)
                 .id(viewerID)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if controls.status == .connecting {
                         ProgressView()
@@ -24,21 +29,32 @@ struct ThreadWindowView: View {
                         WindowAttentionBorder()
                     }
                 }
+            Group {
+                if target.provider == .codex {
+                    transcript.modifier(TerminalVoiceOverlay(id: id, isAvailable: windows.canDictateThread(id), canRename: false, mode: .thread))
+                } else {
+                    transcript
+                }
+            }
                 .ignoresSafeArea()
                 .sheet(item: $controls.dictation) { draft in
                     ThreadDictationSheet(draft: draft, finish: controls.finishDictation)
                 }
                 .ornament(attachmentAnchor: .scene(.topTrailing), contentAlignment: .bottomTrailing) {
-                    threadControls
+                    threadControls(target)
                         .padding(.bottom, 12)
                         .padding(.trailing, 12)
                 }
+                .alert("Couldn’t branch chat", isPresented: Binding(
+                    get: { branchError != nil }, set: { if !$0 { branchError = nil } })) {
+                    Button("OK", role: .cancel) { branchError = nil }
+                } message: { Text(branchError ?? "") }
         } else {
             WindowRecoveryView(id: id)
         }
     }
 
-    private var threadControls: some View {
+    private func threadControls(_ target: ThreadWindowTarget) -> some View {
         HStack(spacing: 10) {
             Label {
                 Text(controls.needsApproval ? "Needs approval" : controls.status.title)
@@ -67,6 +83,25 @@ struct ThreadWindowView: View {
             .hoverEffect(.lift)
             .disabled(!controls.canShowDetails)
             .accessibilityValue(controls.detailsOpen ? "Shown" : "Hidden")
+            if target.provider == .codex {
+                Button {
+                    branching = true
+                    Task {
+                        defer { branching = false }
+                        do { try await windows.branchThread(target) }
+                        catch { branchError = error.localizedDescription }
+                    }
+                } label: {
+                    Label("Branch Chat", systemImage: "arrow.branch")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 48, height: 48)
+                        .contentShape([.interaction, .hoverEffect], Circle())
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.lift)
+                .accessibilityLabel("Branch Chat")
+                .disabled(branching || !controls.canShowDetails)
+            }
             Button(action: windows.openLauncher) {
                 Label("Open Launcher", systemImage: "square.grid.2x2")
                     .labelStyle(.iconOnly)
@@ -106,6 +141,7 @@ private final class ThreadWindowControls {
     struct Dictation: Identifiable {
         let id = UUID().uuidString
         let text: String
+        var questionID: String? = nil
     }
 
     var dictation: Dictation?
@@ -122,10 +158,11 @@ private final class ThreadWindowControls {
     }
 
     func finishDictation(_ text: String) {
+        let questionID = dictation?.questionID
         dictation = nil
         view?.callAsyncJavaScript(
-            "window.dispatchEvent(new CustomEvent('slz-thread-dictation', { detail: text }))",
-            arguments: ["text": text], in: nil, in: .page, completionHandler: nil
+            "window.dispatchEvent(new CustomEvent('slz-thread-dictation', { detail: questionId ? { questionId, text } : text }))",
+            arguments: ["text": text, "questionId": questionID ?? ""], in: nil, in: .page, completionHandler: nil
         )
     }
 
@@ -177,13 +214,16 @@ private struct ThreadDictationSheet: View {
 /// The browser never receives credentials or an arbitrary request capability.
 private struct ThreadWebViewer: UIViewRepresentable {
     let entry: URL
+    let windowID: String
     let target: ThreadWindowTarget
     let viewerID: UUID
     let client: CompanionClient
+    let windows: WindowGateway
     let controls: ThreadWindowControls
 
     func makeCoordinator() -> Controller {
-        Controller(entry: entry, target: target, viewerID: viewerID, client: client, controls: controls)
+        Controller(entry: entry, windowID: windowID, target: target, viewerID: viewerID,
+            client: client, windows: windows, controls: controls)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -191,6 +231,12 @@ private struct ThreadWebViewer: UIViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "thread")
         configuration.setURLSchemeHandler(context.coordinator, forURLScheme: "slz-thread-preview")
+        if target.provider == .codex {
+            let clearance = Int(WindowVoiceControlLayout.hitSize + WindowVoiceControlLayout.edgeInset) + 4
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: "window.slzThreadMicClearance = \(clearance);",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = context.coordinator
         web.isOpaque = false
@@ -212,21 +258,27 @@ private struct ThreadWebViewer: UIViewRepresentable {
     @MainActor
     final class Controller: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply, WKURLSchemeHandler {
         private let entry: URL
+        private let windowID: String
         private let target: ThreadWindowTarget
         private let viewerID: UUID
         private let client: CompanionClient
+        private let windows: WindowGateway
         private let controls: ThreadWindowControls
         private weak var view: WKWebView?
         private var previewDocuments: [String: Data] = [:]
         private var approvalObservation = ThreadApprovalObservation()
         private var snapshotRequest = 0
+        private var voiceAvailable = false
         private let approvalSound = WindowNotificationSound(log: AppLog("thread-approval-sound"))
 
-        init(entry: URL, target: ThreadWindowTarget, viewerID: UUID, client: CompanionClient, controls: ThreadWindowControls) {
+        init(entry: URL, windowID: String, target: ThreadWindowTarget, viewerID: UUID,
+             client: CompanionClient, windows: WindowGateway, controls: ThreadWindowControls) {
             self.entry = entry
+            self.windowID = windowID
             self.target = target
             self.viewerID = viewerID
             self.client = client
+            self.windows = windows
             self.controls = controls
         }
 
@@ -238,7 +290,10 @@ private struct ThreadWebViewer: UIViewRepresentable {
         func detach(_ view: WKWebView) {
             snapshotRequest += 1
             self.view = nil
-            if controls.view === view { controls.view = nil }
+            if controls.view === view {
+                controls.view = nil
+                windows.updateThreadVoice(windowID, viewerID: viewerID, available: false)
+            }
         }
 
         func userContentController(
@@ -268,6 +323,8 @@ private struct ThreadWebViewer: UIViewRepresentable {
                 do {
                     let result = try await self.handle(action, body: body)
                     replyHandler(result, nil)
+                } catch is URLError where action == "snapshot" {
+                    replyHandler(nil, "Reconnecting to your Mac…")
                 } catch {
                     replyHandler(nil, error.localizedDescription)
                 }
@@ -276,29 +333,57 @@ private struct ThreadWebViewer: UIViewRepresentable {
 
         private func handle(_ action: String, body: [String: String]) async throws -> String {
             switch action {
+            case "attach":
+                try await client.attachThreadWriter(target, viewerID: viewerID)
+                return "{}"
+            case "branch":
+                guard target.provider == .codex else { break }
+                try await windows.branchThread(target)
+                return "{}"
             case "snapshot":
                 let revision = body["after"] ?? ""
                 guard revision.count <= 100 else { break }
                 snapshotRequest += 1
                 let request = snapshotRequest
-                let result = try await client.threadUpdate(target, after: revision, viewerID: viewerID)
-                if view != nil, request == snapshotRequest, let snapshot = result.snapshot {
-                    observeApprovals(snapshot.approvals)
-                }
-                return String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
-            case "attach":
                 do {
-                    try await client.enableThreadWriting(target, viewerID: viewerID)
-                    return #"{"ok":true}"#
-                } catch let error as CompanionError {
-                    return #"{"ok":false,"status":\#(error.statusCode ?? 0)}"#
+                    let result = try await client.threadUpdate(target, after: revision, viewerID: viewerID)
+                    if view != nil, request == snapshotRequest {
+                        if let snapshot = result.snapshot {
+                            observeApprovals(snapshot.approvals)
+                            voiceAvailable = snapshot.canSend
+                        }
+                        windows.updateThreadVoice(windowID, viewerID: viewerID, available: voiceAvailable)
+                    }
+                    return String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
+                } catch {
+                    if view != nil, request == snapshotRequest {
+                        voiceAvailable = false
+                        windows.updateThreadVoice(windowID, viewerID: viewerID, available: false)
+                    }
+                    throw error
                 }
+            case "history":
+                let cursor = body["cursor"] ?? ""
+                guard cursor.count <= 2048 else { break }
+                let result = try await client.threadHistory(target, cursor: cursor)
+                return String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
+            case "answer-question":
+                guard let questionID = body["questionId"], !questionID.isEmpty, questionID.count <= 160,
+                    let requestID = body["requestId"], UUID(uuidString: requestID) != nil,
+                    let encoded = body["answers"], encoded.utf8.count <= 52_000,
+                    let answers = try? JSONDecoder().decode([ThreadQuestionAnswer].self, from: Data(encoded.utf8)),
+                    answers.count <= 8 else { break }
+                try await client.answerThreadQuestion(target, viewerID: viewerID, questionID: questionID,
+                    requestID: requestID, answers: answers)
+                return "{}"
             case "models":
                 let models = try await client.threadModels(hostID: target.hostID)
                 return String(decoding: try JSONEncoder().encode(models), as: UTF8.self)
             case "dictate":
-                if let draft = body["draft"], draft.utf16.count <= 16_000, controls.dictation == nil {
-                    controls.dictation = .init(text: draft)
+                if let draft = body["draft"], draft.utf16.count <= 16_000,
+                    let questionID = body["questionId"], !questionID.isEmpty,
+                    questionID.count <= 512, controls.dictation == nil {
+                    controls.dictation = .init(text: draft, questionID: questionID)
                     return "{}"
                 }
             case "upload-image":
@@ -317,9 +402,9 @@ private struct ThreadWebViewer: UIViewRepresentable {
                         images = try JSONDecoder().decode([String].self, from: Data(encoded.utf8))
                         guard images.count <= 4 else { break }
                     }
-                    try await client.sendThreadMessage(target, requestID: requestID, text: text,
+                    let reply = try await client.sendThreadMessage(target, requestID: requestID, text: text,
                         model: body["model"], effort: body["effort"], images: images, viewerID: viewerID)
-                    return "{}"
+                    return String(decoding: try JSONEncoder().encode(reply), as: UTF8.self)
                 }
             case "context":
                 let result = try await client.threadContext(target)
@@ -334,7 +419,9 @@ private struct ThreadWebViewer: UIViewRepresentable {
                 if let reference = body["reference"], reference.utf16.count <= 400,
                     let edits = body["edits"], edits.utf8.count <= 80_000,
                     let changes = try JSONSerialization.jsonObject(with: Data(edits.utf8)) as? [String: Any] {
-                    let payload = try JSONSerialization.data(withJSONObject: ["reference": reference, "edits": changes, "native": true])
+                    var fields: [String: Any] = ["reference": reference, "edits": changes, "native": true]
+                    if let turnID = body["turnId"], turnID.count <= 120 { fields["turnId"] = turnID }
+                    let payload = try JSONSerialization.data(withJSONObject: fields)
                     let result = try await client.threadArtifact(target, payload: payload)
                     if result.type == "text/html", let html = result.text {
                         if previewDocuments.count >= 24, let oldest = previewDocuments.keys.first {

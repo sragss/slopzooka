@@ -15,7 +15,10 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { ServiceError } from "./errors.js";
-import { workspaceVisualizationPrefix } from "./thread-visualization.js";
+import {
+  isWorkspaceVisualizationPath,
+  workspaceVisualizationPrefix,
+} from "./thread-visualization.js";
 import {
   validThreadImageId,
   type ThreadArtifact,
@@ -78,10 +81,9 @@ async function resolveArtifact(
   } else if (
     allowWorkspacePreview &&
     reference.startsWith(workspaceVisualizationPrefix) &&
-    (parts[1] === "output" || parts[1] === "outputs") &&
-    parts.length >= 3 &&
-    parts.length <= 6 &&
-    path.extname(parts.at(-1)!).toLowerCase() === ".html" &&
+    isWorkspaceVisualizationPath(
+      reference.slice(workspaceVisualizationPrefix.length),
+    ) &&
     path.isAbsolute(thread.cwd)
   ) {
     base = path.resolve(thread.cwd);

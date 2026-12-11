@@ -7,19 +7,20 @@ import { promisify } from "node:util";
 const execute = promisify(execFile);
 const threadAssets = "src/thread-view";
 const threadOutput = "public/thread";
+const threadStaticFiles = ["index.html", "chatgpt-black.svg", "chatgpt-white.svg"];
 const threadView = {
   name: "thread-assets",
   setup(builder) {
     builder.onLoad({ filter: /thread-view\.ts$/ }, async ({ path }) => ({
       contents: await fs.readFile(path, "utf8"),
       loader: "ts",
-      watchFiles: [`${threadAssets}/index.html`, `${threadAssets}/ui.css`],
+      watchFiles: [...threadStaticFiles, "ui.css"].map((file) => `${threadAssets}/${file}`),
     }));
     builder.onEnd(async ({ errors }) => {
       if (errors.length) return;
       await fs.mkdir(threadOutput, { recursive: true });
       await Promise.all([
-        fs.copyFile(`${threadAssets}/index.html`, `${threadOutput}/index.html`),
+        ...threadStaticFiles.map((file) => fs.copyFile(`${threadAssets}/${file}`, `${threadOutput}/${file}`)),
         execute("./node_modules/.bin/tailwindcss", ["-i", `${threadAssets}/ui.css`, "-o", `${threadOutput}/ui.css`, "--minify"]),
       ]);
     });

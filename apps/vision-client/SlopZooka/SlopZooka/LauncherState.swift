@@ -59,7 +59,7 @@ final class LauncherState: ObservableObject {
     var isCreatingRepo: Bool { if case .createRepo = operation { return true }; return false }
     var isPruningMissingWorkspaces: Bool { operation == .pruneWorkspaces }
     @Published var feedback: LaunchFeedback?
-    var launchTerminal: ((String, String, String?) async throws -> Void)?
+    var launchWindow: ((String, String, LaunchTarget) async throws -> Void)?
     var isMutatingWorkspace: Bool { operation != nil }
     var filteredRepos: [RecentRepoSummary] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -143,16 +143,16 @@ final class LauncherState: ObservableObject {
     }
 
     func launch(_ repo: RecentRepoSummary) async {
-        let profile = selectedTool.queryValue
+        let target = selectedTool
         await mutateWorkspace(.launchRepo(repo.id)) { hostID in
-            let workspace = try await client.launchWorkspace(hostID: hostID, nameWithOwner: repo.nameWithOwner, profile: profile)
-            try await startSession(workspace: workspace, hostID: hostID, profile: profile)
+            let workspace = try await client.launchWorkspace(hostID: hostID, nameWithOwner: repo.nameWithOwner, profile: target.workspaceProfile)
+            try await openWorkspace(workspace, hostID: hostID, target: target)
         }
     }
 
     func createRepoAndLaunch(owner: String?, repoName: String, isPrivate: Bool) async -> Bool {
         guard !isMutatingWorkspace, client.isReady, let hostID = client.current?.id else { return false }
-        let profile = selectedTool.queryValue
+        let target = selectedTool
         let creation = Operation.createRepo(UUID())
         operation = creation
         repoCreationError = nil
@@ -160,11 +160,11 @@ final class LauncherState: ObservableObject {
             if operation == creation { operation = nil }
         }
         do {
-            let workspace = try await client.createRepository(hostID: hostID, owner: owner, name: repoName, isPrivate: isPrivate, profile: profile)
+            let workspace = try await client.createRepository(hostID: hostID, owner: owner, name: repoName, isPrivate: isPrivate, profile: target.workspaceProfile)
             try Task.checkCancellation()
             guard operation == creation else { return false }
             if let owner { UserDefaults.standard.set(owner, forKey: "newRepoOwnerLogin") }
-            try await startSession(workspace: workspace, hostID: hostID, profile: profile)
+            try await openWorkspace(workspace, hostID: hostID, target: target)
             await loadWorkspaces(hostID: hostID)
             await loadRepositories(hostID: hostID)
             return true
@@ -181,17 +181,18 @@ final class LauncherState: ObservableObject {
     }
 
     func reopen(_ workspace: WorkspaceSummary) async {
-        let profile = selectedTool.queryValue
+        let target = selectedTool
         await mutateWorkspace(.reopenWorkspace(workspace.id)) { hostID in
-            let result = try await client.reopenWorkspace(hostID: hostID, id: workspace.id, profile: profile)
-            try await startSession(workspace: result, hostID: hostID, profile: profile)
+            let result = try await client.reopenWorkspace(hostID: hostID, id: workspace.id, profile: target.workspaceProfile)
+            try await openWorkspace(result, hostID: hostID, target: target)
         }
     }
 
-    private func startSession(workspace: LaunchWorkspaceResponse, hostID: String, profile: String?) async throws {
+    private func openWorkspace(_ workspace: LaunchWorkspaceResponse, hostID: String, target: LaunchTarget) async throws {
         try Task.checkCancellation()
-        guard let launchTerminal else { throw CompanionError(message: "Window gateway is unavailable") }
-        try await launchTerminal(workspace.workspaceId, hostID, profile)
+        guard client.current?.id == hostID else { throw CancellationError() }
+        guard let launchWindow else { throw CompanionError(message: "Window gateway is unavailable") }
+        try await launchWindow(workspace.workspaceId, hostID, target)
         feedback = LaunchFeedback(message: "\(workspace.repo.nameWithOwner) • \(workspace.branchName)", style: .success)
     }
 

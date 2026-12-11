@@ -142,6 +142,22 @@ background-process inventory and source editing are outside this panel.
 
 [Dark capture](evidence/live-threads/thread-details-dark.png) · [Light capture](evidence/live-threads/thread-details-light.png)
 
+## Feature follow-ups
+
+- [ ] **Consider ending sessions on close.** An alternative to background
+  terminals is to end the process on explicit window close or headset app
+  restart and resume Codex from its saved thread next time. Evaluate the loss
+  of live commands, shell state, and reconnect recovery before changing the
+  lifecycle. Today the launcher’s **Running** tab reopens the retained session.
+
+- [ ] **Open Codex MCP previews beside their originating terminal.** Use the
+  originating session ID already sent by the preview MCP to find its terminal
+  scene on the paired headset. Request nearby initial placement through the
+  existing window gateway and scene adapter. If the terminal scene is absent,
+  use normal visionOS placement. Leave user-moved and restored windows where
+  visionOS placed them. Verify on a physical headset with two terminals in
+  different spots, each opening its own preview.
+
 ## Release checks
 
 The launcher has a Project Shortcut widget for room placement. The catalog

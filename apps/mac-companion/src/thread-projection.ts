@@ -1,18 +1,27 @@
 import path from "node:path";
 import type {
   ThreadImage,
+  ThreadHistoryPage,
   ThreadItem,
   ThreadSummary,
   ThreadTurn,
 } from "../../../packages/protocol/src/threads.js";
 import {
+  codexRecentHistoryLimit,
   threadSiteIcon,
   validThreadIcon,
   validThreadId,
   validThreadImageId,
 } from "../../../packages/protocol/src/threads.js";
-import { entries, object, string, type RpcObject } from "./codex-connection.js";
+import {
+  CodexResponseTooLarge,
+  entries,
+  object,
+  string,
+  type RpcObject,
+} from "./codex-connection.js";
 import { codexRepository, type CodexThreads } from "./codex-threads.js";
+import { asyncQuestions, questionReply } from "./thread-questions.js";
 
 export const threadTextLimit = 24_000;
 export const threadItemLimit = 100;
@@ -134,9 +143,14 @@ export function unwrapImagePrompt(
 export function codexItem(
   row: RpcObject,
   completed = false,
+  completedAt?: unknown,
+  startedAt?: unknown,
 ): ThreadItem | undefined {
   const id = string(row.id);
   if (!id) return;
+  const time = row.startedAtMs ?? startedAt ?? row.completedAtMs ?? completedAt;
+  const recordedAt =
+    typeof time === "number" && Number.isFinite(time) ? time : undefined;
   const block = (
     kind: ThreadItem["kind"],
     text: string,
@@ -146,14 +160,52 @@ export function codexItem(
     id,
     kind,
     text: text.slice(0, threadTextLimit),
+    ...(recordedAt !== undefined ? { recordedAt } : {}),
     ...(label ? { label } : {}),
     ...(!completed && row.status === "inProgress" && activeLabel
       ? { activeLabel }
       : {}),
   });
   switch (row.type) {
+    case "functionCallOutput": {
+      if (
+        row.namespace !== "codex_app" ||
+        row.name !== "send_message_to_thread" ||
+        typeof row.output !== "string" ||
+        row.output.length > threadTextLimit * 4
+      )
+        return;
+      // Full App Server history carries the delivery envelope as a tool result.
+      const delivery =
+        /^\s*<codex_delegation>\s*<source_thread_id>([^<]+)<\/source_thread_id>\s*<input>([\s\S]*)<\/input>\s*<\/codex_delegation>\s*$/.exec(
+          row.output,
+        );
+      if (!delivery || !validThreadId(delivery[1]?.trim())) return;
+      const text = delivery[2]?.trim();
+      if (!text) return;
+      const sentAt = recordedAt;
+      return {
+        ...block("prompt", text),
+        delegation:
+          typeof sentAt === "number" &&
+          Number.isFinite(sentAt) &&
+          sentAt > 0 &&
+          sentAt <= 8.64e15
+            ? { sentAt }
+            : {},
+      };
+    }
     case "userMessage": {
       const content = entries(row.content);
+      const reply =
+        content.length === 1 && content[0]?.type === "text"
+          ? questionReply(string(content[0].text))
+          : undefined;
+      if (reply)
+        return {
+          ...block("prompt", reply.text),
+          answeredQuestionIds: reply.ids,
+        };
       const sources = content
         .slice(0, 16)
         .flatMap((part, index): ThreadImage[] => {
@@ -188,10 +240,14 @@ export function codexItem(
         ...(sources.length ? { sources } : {}),
       };
     }
-    case "agentMessage":
-      return row.phase === "commentary"
-        ? block("commentary", string(row.text))
-        : block("answer", string(row.text));
+    case "agentMessage": {
+      const message =
+        row.phase === "commentary"
+          ? block("commentary", string(row.text))
+          : block("answer", string(row.text));
+      const questions = asyncQuestions(id, row.questions);
+      return questions.length ? { ...message, questions } : message;
+    }
     case "plan":
       return block("activity", string(row.text), "Plan");
     case "reasoning":
@@ -320,54 +376,102 @@ export function codexTurn(row: RpcObject): ThreadTurn | undefined {
       ? { durationMs: row.durationMs }
       : {}),
     items: entries(row.items).flatMap((item) => codexItem(object(item)) ?? []),
+    ...(row.itemsView === "summary" ? { partial: true } : {}),
   };
 }
 
 export async function readCodexTurns(
   codex: CodexThreads,
   threadId: string,
-): Promise<ThreadTurn[]> {
+): Promise<{ turns: ThreadTurn[]; hasOlderTurns: boolean }> {
   const read = (itemsView: "full" | "summary") =>
     codex.withReader(async (rpc) => {
       const result = await rpc.request("thread/turns/list", {
         threadId,
-        limit: 6,
+        limit: codexRecentHistoryLimit,
         itemsView,
         sortDirection: "desc",
       });
-      return entries(result.data)
+      const turns = entries(result.data)
         .reverse()
-        .flatMap((row) => codexTurn(row) ?? []);
+        .flatMap(
+          (row) =>
+            codexTurn({ ...row, itemsView: row.itemsView ?? itemsView }) ?? [],
+        );
+      return { turns, hasOlderTurns: !!string(result.nextCursor) };
     });
   return read("full").catch(() => read("summary"));
 }
 
+export async function readCodexHistoryPage(
+  codex: CodexThreads,
+  threadId: string,
+  cursor?: string,
+): Promise<ThreadHistoryPage> {
+  const read = (limit: number) =>
+    codex.withReader((rpc) =>
+      rpc.request("thread/items/list", {
+        threadId,
+        cursor,
+        limit,
+        sortDirection: "desc",
+      }),
+    );
+  // Tool outputs can make an otherwise small item page exceed the RPC frame limit.
+  const smaller = (limit: number) => (error: unknown) => {
+    if (!(error instanceof CodexResponseTooLarge)) throw error;
+    return read(limit);
+  };
+  const result = await read(20).catch(smaller(5)).catch(smaller(1));
+  const turns = new Map<string, ThreadTurn>();
+  for (const entry of entries(result.data).reverse()) {
+    const id = string(entry.turnId);
+    const item = codexItem(
+      object(entry.item),
+      true,
+      entry.completedAtMs,
+      entry.startedAtMs,
+    );
+    if (!id || !item) continue;
+    const turn = turns.get(id) ?? { id, state: "completed", items: [] };
+    turn.items.push(item);
+    turns.set(id, turn);
+  }
+  const nextCursor = string(result.nextCursor);
+  return { turns: [...turns.values()], ...(nextCursor ? { nextCursor } : {}) };
+}
+
 // Bound transport size even when an upstream item has unusually large text.
-// Always keep recent answer/prompt text before filling the activity budget.
+// Reserve space for messages across the page before filling it with activity.
 export function boundedTurns(turns: ThreadTurn[]): ThreadTurn[] {
   let bytes = 140_000;
   let count = threadItemLimit;
-  const result: ThreadTurn[] = [];
-  for (const turn of turns.slice(-8).reverse()) {
-    const included = new Set<string>();
-    const items = turn.items.slice(-threadItemLimit);
-    const newest = [...items].reverse();
-    const delivery = newest.filter(
-      (item) => item.kind === "answer" || item.kind === "prompt",
-    );
-    const summaries = newest.filter((item) => item.kind === "summary");
-    const work = newest.filter(
-      (item) => item.kind === "activity" || item.kind === "commentary",
-    );
-    for (const item of [...delivery, ...summaries, ...work]) {
+  const recent = turns.slice(-8);
+  const newest = recent.flatMap((turn) => turn.items).reverse();
+  const included = new Set<ThreadItem>();
+  for (const matches of [
+    (item: ThreadItem) =>
+      item.kind === "answer" || item.kind === "prompt" || !!item.questions,
+    (item: ThreadItem) => item.kind === "summary",
+    (item: ThreadItem) =>
+      item.kind === "activity" || item.kind === "commentary",
+  ]) {
+    for (const item of newest) {
+      if (included.has(item) || !matches(item)) continue;
       const cost = Buffer.byteLength(JSON.stringify(item));
       if (cost <= bytes && count > 0) {
         bytes -= cost;
         count--;
-        included.add(item.id);
+        included.add(item);
       }
     }
-    result.push({ ...turn, items: items.filter((i) => included.has(i.id)) });
   }
-  return result.reverse();
+  return recent.map((turn) => {
+    const items = turn.items.filter((item) => included.has(item));
+    return {
+      ...turn,
+      items,
+      ...(items.length < turn.items.length ? { partial: true } : {}),
+    };
+  });
 }

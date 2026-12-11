@@ -6,6 +6,8 @@ import type {
 const toolGlyphs: Record<string, string> = {
   Command: "M3 5h18v14H3z M7 9l3 3-3 3 M13 15h4",
   Files: "M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6",
+  Folder: "M3 7V5h7l2 2h9v13H3z",
+  Thread: "M4 4h16v12H9l-5 4z M8 9h8 M8 12h5",
   Images: "M6 6h15v14H6z M3 16V3h14 M7 17l4-4 3 3 3-4 4 5",
   Plan: "M9 5h11 M9 12h11 M9 19h11 M4 5h.01 M4 12h.01 M4 19h.01",
   Search: "M19 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z M15 15l5 5",

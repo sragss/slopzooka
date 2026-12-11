@@ -120,6 +120,23 @@ final class CompanionClient: NSObject, ObservableObject {
     var health: CompanionHealthResponse? { currentRoute?.health }
     var knownHostIDs: Set<String> { Set(routes.keys) }
     var pairedHostIDs: Set<String> { Set(routes.filter { $0.value.paired }.keys) }
+
+    func recoveryAddress(for hostID: String) -> String? {
+        recoveryAddresses(for: hostID).first
+    }
+
+    private func recoveryAddresses(for hostID: String) -> [String] {
+        let saved = defaults.string(forKey: "companionAddress:\(hostID)")
+        let candidates = [saved].compactMap { $0 } + companions.flatMap(\.candidateHosts)
+        return candidates.filter { address in
+            Self.baseURL(host: address).flatMap { credentials.hostID(for: $0) } == hostID
+        }
+    }
+
+    func reconnectWindowHost(_ hostID: String) async {
+        await select(addresses: recoveryAddresses(for: hostID), expectedHostID: hostID)
+    }
+
     // URL access is limited to content adapters; control callers address the host.
     func endpoint(for hostID: String) throws -> URL { try route(for: hostID).endpoint }
     func destinationName(for hostID: String) -> String {
@@ -202,7 +219,10 @@ final class CompanionClient: NSObject, ObservableObject {
         routes[health.hostId] = route
         let target = ConnectedHost(id: health.hostId, revision: route.revision)
         current = target
-        if authenticated { establishedHostID = health.hostId }
+        if authenticated {
+            establishedHostID = health.hostId
+            defaults.set(route.remoteEndpoint.absoluteString, forKey: "companionAddress:\(health.hostId)")
+        }
         selectedIdentity = health.hostId
         needsPairing = !authenticated
         healthState = .success
@@ -256,7 +276,7 @@ final class CompanionClient: NSObject, ObservableObject {
         await select(addresses: companion.candidateHosts)
     }
 
-    private func select(addresses: [String]) async {
+    private func select(addresses: [String], expectedHostID: String? = nil) async {
         guard !addresses.isEmpty else { return }
         rememberConnection()
         let initial = connectionSnapshot
@@ -273,7 +293,7 @@ final class CompanionClient: NSObject, ObservableObject {
             pairingCode = ""
             pairingError = nil
             let attempt = UUID()
-            let accepted = await checkConnection(expectedHostID: nil, attempt: attempt)
+            let accepted = await checkConnection(expectedHostID: expectedHostID, attempt: attempt)
             if accepted || selection != attempt || Task.isCancelled || connectionMethod == .direct { return }
         }
     }
@@ -677,6 +697,17 @@ final class CompanionClient: NSObject, ObservableObject {
         try await request(hostID: hostID, path: "/api/threads/codex", method: "POST",
             body: Self.json(["workspaceId": workspaceID, "requestId": requestID]))
     }
+    func branchThread(_ source: ThreadWindowTarget, requestID: String) async throws -> ThreadCreated {
+        try await request(hostID: source.hostID, path: source.apiPath + "/branch", method: "POST",
+            body: Self.json(["requestId": requestID]), timeout: 40)
+    }
+    func attachThreadWriter(_ target: ThreadWindowTarget, viewerID: UUID) async throws {
+        let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/attach", method: "POST",
+            body: Self.json(["viewerId": viewerID.uuidString]), timeout: 35)
+    }
+    func endThreadSession(_ target: ThreadWindowTarget) async throws {
+        let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/end", method: "POST", timeout: 50)
+    }
     func threadUpdate(_ target: ThreadWindowTarget, after: String, viewerID: UUID) async throws -> ThreadUpdate {
         var components = URLComponents()
         components.path = target.apiPath
@@ -686,9 +717,18 @@ final class CompanionClient: NSObject, ObservableObject {
         guard let path = components.string else { throw URLError(.badURL) }
         return try await request(hostID: target.hostID, path: path, timeout: 30)
     }
-    func enableThreadWriting(_ target: ThreadWindowTarget, viewerID: UUID) async throws {
-        let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/attach", method: "POST",
-            body: Self.json(["viewerId": viewerID.uuidString]), timeout: 35)
+    func threadHistory(_ target: ThreadWindowTarget, cursor: String) async throws -> ThreadHistoryPage {
+        var components = URLComponents()
+        components.path = target.apiPath + "/history"
+        if !cursor.isEmpty { components.queryItems = [URLQueryItem(name: "cursor", value: cursor)] }
+        guard let path = components.string else { throw URLError(.badURL) }
+        return try await request(hostID: target.hostID, path: path, timeout: 35)
+    }
+    func answerThreadQuestion(_ target: ThreadWindowTarget, viewerID: UUID, questionID: String,
+                              requestID: String, answers: [ThreadQuestionAnswer]) async throws {
+        let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/questions", method: "POST",
+            body: Self.json(["viewerId": viewerID.uuidString, "questionId": questionID, "requestId": requestID,
+                             "answers": answers.map { ["id": $0.id, "answer": $0.answer] }]), timeout: 40)
     }
     func closeThreadViewer(_ target: ThreadWindowTarget, viewerID: UUID) async throws {
         let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/viewer-close", method: "POST",
@@ -720,10 +760,12 @@ final class CompanionClient: NSObject, ObservableObject {
 
     func sendThreadMessage(
         _ target: ThreadWindowTarget, requestID: String, text: String, model: String? = nil, effort: String? = nil, images: [String] = [],
-        viewerID: UUID
-    ) async throws {
-        let _: ThreadActionReply = try await request(hostID: target.hostID, path: target.apiPath + "/turns", method: "POST",
-            body: Self.json(["requestId": requestID, "text": text, "model": model, "effort": effort, "images": images, "viewerId": viewerID.uuidString]))
+        viewerID: UUID, allowSteering: Bool = false
+    ) async throws -> ThreadActionReply {
+        try await request(hostID: target.hostID, path: target.apiPath + "/turns", method: "POST",
+            body: Self.json(["requestId": requestID, "text": text, "model": model, "effort": effort, "images": images,
+                "viewerId": viewerID.uuidString, "allowSteering": allowSteering ? true : nil]),
+            timeout: 60)
     }
     struct ThreadContext: Codable {
         struct Repository: Codable {
@@ -773,7 +815,9 @@ final class CompanionClient: NSObject, ObservableObject {
         try await request(hostID: target.hostID, path: target.apiPath + "/resume", method: "POST",
             body: Self.json(["sessionId": sessionID]), timeout: 30)
     }
-    private struct ThreadActionReply: Decodable { let ok: Bool }
+    struct ThreadActionReply: Codable {
+        let ok: Bool
+    }
 
     func workspaces(hostID: String) async throws -> RecentWorkspacesResponse {
         try await request(hostID: hostID, path: "/api/workspaces?limit=100")
@@ -953,7 +997,8 @@ final class CompanionClient: NSObject, ObservableObject {
             guard (200..<300).contains(response.statusCode) else {
                 let error = try? JSONDecoder().decode(APIErrorResponse.self, from: data)
                 throw CompanionError(
-                    message: "\(method) \(path) — HTTP \(response.statusCode): \(error?.error ?? HTTPURLResponse.localizedString(forStatusCode: response.statusCode))", statusCode: response.statusCode)
+                    message: "\(method) \(path) — HTTP \(response.statusCode): \(error?.error ?? HTTPURLResponse.localizedString(forStatusCode: response.statusCode))",
+                    statusCode: response.statusCode)
             }
             return try JSONDecoder().decode(T.self, from: data)
         } catch {

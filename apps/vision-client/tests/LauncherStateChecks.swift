@@ -79,7 +79,7 @@ struct LauncherStateChecks {
             precondition(!TerminalNavigation.allows(URL(string: rejected)!, document: terminal))
         }
         let state = LauncherState(client: Fixture.api)
-        state.launchTerminal = { workspaceID, hostID, _ in
+        state.launchWindow = { workspaceID, hostID, _ in
             _ = try await state.client.launchSession(hostID: hostID, workspaceID: workspaceID, sessionID: "fixture-session", profile: nil)
         }
         let fixtureBase = URL(string: "http://fixture.invalid")!

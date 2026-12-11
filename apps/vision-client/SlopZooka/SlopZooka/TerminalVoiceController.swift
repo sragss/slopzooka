@@ -22,7 +22,7 @@ protocol SpeechCapturing: AnyObject {
 }
 
 struct TerminalVoiceCommand: Equatable {
-    enum Destination { case terminal, coordinator }
+    enum Destination { case terminal, thread, coordinator }
     let targetID: String
     let commandID: String
     let text: String
@@ -98,8 +98,17 @@ enum WindowName {
 final class TerminalVoiceController: ObservableObject {
     private let log = AppLog("voice")
     enum Mode {
-        case terminal, coordinator, rename, draft
-        var isHoldToTalk: Bool { self == .terminal || self == .coordinator }
+        case terminal, thread, coordinator, rename, draft
+        var isHoldToTalk: Bool { self == .terminal || self == .thread || self == .coordinator }
+        var usesWindowMicrophone: Bool { self == .terminal || self == .thread }
+
+        var destination: TerminalVoiceCommand.Destination {
+            switch self {
+            case .thread: .thread
+            case .coordinator: .coordinator
+            default: .terminal
+            }
+        }
     }
     var usesHoldToTalk: Bool { mode?.isHoldToTalk == true }
     enum NameTarget: String { case window; case workspace = "worktree" }
@@ -483,7 +492,7 @@ final class TerminalVoiceController: ObservableObject {
             text: transcript.trimmingCharacters(in: .whitespacesAndNewlines)
                 .replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
                 .replacingOccurrences(of: "\u{2028}", with: "\n"),
-            destination: mode == .coordinator ? .coordinator : .terminal)
+            destination: mode?.destination ?? .terminal)
         pendingCommand = command
         stopCaptureKeepingDraft()
         error = nil

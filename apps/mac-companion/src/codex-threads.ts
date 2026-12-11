@@ -1,10 +1,14 @@
+import { execFile } from "node:child_process";
 import path from "node:path";
 import { stat } from "node:fs/promises";
+import { promisify } from "node:util";
 import { ServiceError } from "./errors.js";
 import type { Logger } from "./logger.js";
 import { validCodexThreadId } from "./session-service-protocol.js";
 
 import { CodexConnection, type RpcObject } from "./codex-connection.js";
+
+const execFileAsync = promisify(execFile);
 
 export type CodexThread = {
   id: string;
@@ -21,6 +25,20 @@ export function codexRepository(origin: unknown): string | undefined {
         .exec(origin)?.[1]
         ?.replace(/\.git$/i, "")
     : undefined;
+}
+
+export async function checkoutRepository(
+  directory: string,
+): Promise<string | undefined> {
+  const result = await execFileAsync(
+    "git",
+    ["-C", directory, "config", "--local", "--get", "remote.origin.url"],
+    {
+      timeout: 1500,
+      maxBuffer: 4096,
+    },
+  ).catch(() => undefined);
+  return codexRepository(result?.stdout.trim());
 }
 
 /** Metadata only. Codex owns its history format, indexing, and migrations. */

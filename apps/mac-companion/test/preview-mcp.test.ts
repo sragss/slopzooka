@@ -9,6 +9,7 @@ import express from "express";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Pairing } from "../src/auth.js";
+import { createPeerIngress } from "../src/companion-transport.js";
 import {
   WindowLayoutStore,
   installWindowLayoutRoutes,
@@ -22,7 +23,7 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "slz-preview-mcp-"));
   const app = express();
   const pairing = new Pairing(home);
-  const store = new WindowLayoutStore(home);
+  const store = new WindowLayoutStore(home, async () => new Set(["worker-a"]));
   const terminal = {
     id: "terminal",
     kind: "terminal" as const,
@@ -37,6 +38,15 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
   });
   let state = "ready";
   let headset: "active" | "background" | "offline" = "active";
+  let useDirect = false;
+  const frontends = [
+    {
+      id: "app:fixture",
+      title: "Local app",
+      url: "http://localhost:4321/",
+      status: "ready",
+    },
+  ];
   const respondingClients = new Set([clientId]);
   let disconnectOnProbe: string | undefined;
   let polling = false;
@@ -56,7 +66,20 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
     res.json({ sessions: [{ id: "coordinated-terminal" }] }),
   );
   app.get("/api/frontends", (_req, res) => {
-    res.json({ windows: { state, sources: [source("a"), source("b")] } });
+    res.json({
+      frontends,
+      windows: { state, sources: [source("a"), source("b")] },
+    });
+  });
+  app.post("/api/frontends", (req, res) => {
+    const frontend = {
+      id: "manual:fixture",
+      title: "Explicit page",
+      url: req.body.url as string,
+      status: "registered",
+    };
+    frontends.push(frontend);
+    res.status(201).json({ frontend });
   });
   app.put("/api/window-layout", async (_req, _res, next) => {
     const hook = beforePut;
@@ -68,6 +91,12 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   const origin = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
+  const direct = createPeerIngress(app, (_req, socket) => {
+    socket.destroy();
+  });
+  direct.listen(0, "127.0.0.1");
+  await once(direct, "listening");
+  const directOrigin = `http://127.0.0.1:${(direct.address() as import("node:net").AddressInfo).port}`;
   const clients: Client[] = [];
   try {
     const { token } = (await fetch(origin + "/api/pair", {
@@ -101,14 +130,18 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
             headset !== "offline" &&
             respondingClients.has(id)
           )
-            await fetch(origin + "/api/window-layout/availability", {
-              method: "POST",
-              headers,
-              body: JSON.stringify({
-                probe: layout.presentationProbe,
-                available: headset === "active",
-              }),
-            });
+            await fetch(
+              (useDirect ? directOrigin : origin) +
+                "/api/window-layout/availability",
+              {
+                method: "POST",
+                headers,
+                body: JSON.stringify({
+                  probe: layout.presentationProbe,
+                  available: headset === "active",
+                }),
+              },
+            );
         }),
       )
         .catch(() => {})
@@ -117,6 +150,8 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
         });
     }, 15);
     const file = path.join(home, "config.json");
+    const registry = path.join(home, "preview-destinations");
+    await fs.mkdir(registry, { mode: 0o700 });
     await fs.writeFile(
       file,
       JSON.stringify({ ...config, ownerSessionId: "worker-a" }),
@@ -150,6 +185,7 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
                 configFile,
               ],
           cwd: fileURLToPath(new URL("..", import.meta.url)),
+          env: { SLOPZOOKA_PREVIEW_REGISTRY: registry },
           stderr: "pipe",
         }),
       );
@@ -172,7 +208,13 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
     );
     assert.deepEqual(
       (await first.listTools()).tools.map((t) => t.name).sort(),
-      ["preview_close", "preview_list", "preview_open", "preview_rename"],
+      [
+        "preview_close",
+        "preview_list",
+        "preview_open",
+        "preview_open_web",
+        "preview_rename",
+      ],
     );
     const call = async (
       client: Client,
@@ -185,6 +227,11 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
       const content = result.content as { type: string; text: string }[];
       return JSON.parse(content[0].text);
     };
+    const thread = {
+      id: "thread",
+      kind: "thread" as const,
+      targetID: "codex:thread",
+    };
     await store.put(clientId, 0, [terminal]);
     await store.put(otherClient, 0, [terminal]);
     // Installed MCP remains usable while the headset comes and goes; no restart.
@@ -192,6 +239,7 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
     const beforeOffline = await store.get(clientId);
     const offline = await call(first, "preview_list");
     assert.equal(offline.headset_available, false);
+    assert.equal(offline.destinations[0].reason, "timeout");
     assert.match(offline.message, /not available right now/);
     const unavailableOpen = await first.callTool({
       name: "preview_open",
@@ -204,7 +252,10 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
     );
     assert.deepEqual(await store.get(clientId), beforeOffline);
     headset = "background";
-    assert.equal((await call(first, "preview_list")).headset_available, false);
+    assert.equal(
+      (await call(first, "preview_list")).destinations[0].reason,
+      "no_presenter",
+    );
     headset = "active";
     const catalog = await call(first, "preview_list");
     assert.equal(catalog.sources.length, 2);
@@ -397,8 +448,13 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
       new PreviewControl({ ...config, clientId: otherClient }).close(
         terminal.id,
       ),
-      /only closes native/,
+      /only closes previews/,
     );
+    const beforeThread = await store.get(clientId);
+    await store.put(clientId, beforeThread.revision, [
+      ...beforeThread.windows,
+      thread,
+    ]);
     const retryPreview = await call(first, "preview_open", {
       source_id: prefix + "window:a",
       name: "Keep original",
@@ -430,7 +486,135 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
       afterConflict.windows.some((w) => w.id === terminal.id),
       "Offline conflict retry preserves intervening user intent",
     );
+    assert.deepEqual(
+      afterConflict.windows.find((w) => w.id === thread.id),
+      thread,
+    );
     headset = "active";
+    // A running laptop MCP discovers newly registered pairings at call time.
+    await fs.symlink(
+      file,
+      path.join(registry, `${pairing.hostId}-${clientId}.route`),
+    );
+    respondingClients.delete(otherClient);
+    const onlyReady = await call(other, "preview_list");
+    assert.equal(onlyReady.destination.id, `${pairing.hostId}/${clientId}`);
+    assert.equal(onlyReady.selection, "only_ready");
+    respondingClients.add(otherClient);
+    const ambiguous = await call(other, "preview_list");
+    assert.equal(ambiguous.state, "choose_destination");
+    assert.equal(
+      ambiguous.destinations.filter(
+        (entry: { available: boolean }) => entry.available,
+      ).length,
+      2,
+    );
+    const explicit = await call(other, "preview_list", {
+      destination: `${pairing.hostId}/${otherClient}`,
+    });
+    assert.equal(explicit.selection, "explicit");
+    assert.equal(
+      explicit.sources[0].id,
+      `${pairing.hostId}/${otherClient}/window:a`,
+    );
+    state = "permissionRequired";
+    const webCatalog = await call(first, "preview_list");
+    assert.equal(webCatalog.web_preview_available, true);
+    assert.equal(webCatalog.web_sources[0].id, prefix + "app:fixture");
+    assert.equal(webCatalog.web_sources[0].url, undefined);
+    const web = await call(first, "preview_open_web", {
+      frontend_id: webCatalog.web_sources[0].id,
+      name: "Web app",
+    });
+    assert.equal(
+      (
+        await call(first, "preview_open_web", {
+          url: "http://localhost:4321",
+          destination: webCatalog.destination.id,
+        })
+      ).preview_id,
+      web.preview_id,
+    );
+    assert.equal(
+      requests.filter((request) => request === "POST /api/frontends").length,
+      0,
+    );
+    await call(first, "preview_rename", {
+      preview_id: web.preview_id,
+      name: "Renamed web app",
+    });
+    assert.equal(
+      (await call(first, "preview_list")).previews.find(
+        (row: { id: string }) => row.id === web.preview_id,
+      ).name,
+      "Renamed web app",
+    );
+    await call(first, "preview_close", { preview_id: web.preview_id });
+
+    const registration = {
+      url: "http://localhost:4321/scenario-2",
+      destination: webCatalog.destination.id,
+    };
+    const beforeDirect = await store.get(clientId);
+    useDirect = true;
+    assert.equal(
+      (await call(first, "preview_list")).web_preview_available,
+      false,
+    );
+    const unsupported = await first.callTool({
+      name: "preview_open_web",
+      arguments: registration,
+    });
+    assert.equal(unsupported.isError, true);
+    assert.match(JSON.stringify(unsupported), /require Local Network/);
+    assert.deepEqual(await store.get(clientId), beforeDirect);
+    assert.equal(
+      requests.filter((request) => request === "POST /api/frontends").length,
+      0,
+    );
+    useDirect = false;
+    const manual = await call(first, "preview_open_web", registration);
+    assert.equal(
+      (await call(first, "preview_open_web", registration)).preview_id,
+      manual.preview_id,
+    );
+    assert.equal(
+      requests.filter((request) => request === "POST /api/frontends").length,
+      1,
+    );
+    const record = (await store.get(clientId)).windows.find(
+      (row) => prefix + row.id === manual.preview_id,
+    );
+    assert.equal(record?.targetID, "manual:fixture");
+    assert.doesNotMatch(JSON.stringify(record), /localhost|scenario-2/);
+    await call(first, "preview_close", { preview_id: manual.preview_id });
+    respondingClients.delete(clientId);
+    assert.equal(
+      (await call(first, "preview_list")).state,
+      "not_available",
+      "A bound session stays with its offline pairing",
+    );
+    respondingClients.add(clientId);
+    state = "ready";
+    await new PreviewControl({
+      ...config,
+      ownerSessionId: "worker-a",
+    }).open("window:a");
+    const survivingLayout = await store.get(clientId);
+    assert.deepEqual(
+      survivingLayout.windows.find((record) => record.targetID === "window:a")
+        ?.ownerSessionIds,
+      ["worker-a"],
+    );
+    const endedControl = new PreviewControl({
+      ...config,
+      ownerSessionId: "ended-owner",
+    });
+    await assert.rejects(endedControl.open("window:a"), {
+      statusCode: 410,
+      message: /The owning terminal has ended/,
+    });
+    assert.deepEqual(await store.get(clientId), survivingLayout);
     await fs.chmod(file, 0o644);
     await assert.rejects(readPreviewConfig(file), /owner-only/);
     assert.ok(
@@ -446,6 +630,8 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
     clearInterval(poll);
     await Promise.all(clients.map((client) => client.close()));
     server.closeAllConnections();
+    direct.closeAllConnections();
+    await new Promise<void>((resolve) => direct.close(() => resolve()));
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await fs.rm(home, { recursive: true, force: true });
   }

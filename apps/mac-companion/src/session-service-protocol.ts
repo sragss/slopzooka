@@ -1,4 +1,7 @@
-import { validThreadId } from "../../../packages/protocol/src/threads.js";
+import {
+  validThreadId,
+  type ThreadSummary,
+} from "../../../packages/protocol/src/threads.js";
 import type {
   SessionSummary,
   TuiProfile,
@@ -12,6 +15,7 @@ export type ServiceInfo = {
   runtimeId: string;
   pid: number;
   sessions: SessionSummary[];
+  codexWriters?: ThreadSummary[];
   capabilities?: string[];
   /** The retained process owns its writer, even after companion configuration changes. */
   logFilePath?: string;
