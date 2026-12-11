@@ -42,7 +42,8 @@ async function listen(server: http.Server) {
 
 test(
   "native routes carry authenticated assets, HTTP and PTYs; retirement preserves the process and TLS rejects an impostor",
-  { timeout: 60000 },
+  // Includes two Swift builds and both WebKit routes on the CI runner.
+  { timeout: 120_000 },
   async (t) => {
     const home = await fs.mkdtemp(
       path.join(os.tmpdir(), "slz-transport-check-"),
