@@ -269,7 +269,10 @@ async function threadRequest<T>(
     case "attach":
       return api<T>(path + "/attach", { viewerId: viewer?.id });
     case "branch":
-      return api<T>(path + "/branch", args);
+      return api<T>(
+        path + (args.worktree === "true" ? "/branch-worktree" : "/branch"),
+        args,
+      );
     case "send": {
       const { images, ...fields } = args;
       return api<T>(path + "/turns", {
@@ -894,15 +897,16 @@ let writeError = "";
 let attaching = false;
 const branchRequests = new Map<string, string>();
 
-async function branchChat(): Promise<void> {
+async function branchChat(worktree = false): Promise<void> {
   const source = target;
   if (!source || source.provider !== "codex") return;
   const buttons = [
     $<HTMLButtonElement>("branch-chat"),
+    $<HTMLButtonElement>("branch-worktree"),
     $<HTMLButtonElement>("branch-saved-chat"),
   ];
   if (buttons.some((button) => button.disabled)) return;
-  const sourceKey = key(source);
+  const sourceKey = key(source) + (worktree ? "/worktree" : "");
   const request = branchRequests.get(sourceKey) ?? requestId();
   branchRequests.set(sourceKey, request);
   for (const button of buttons) button.disabled = true;
@@ -911,7 +915,7 @@ async function branchChat(): Promise<void> {
     const result = await threadRequest<{ thread?: ThreadSummary }>(
       source,
       "branch",
-      { requestId: request },
+      { requestId: request, ...(worktree ? { worktree: "true" } : {}) },
     );
     branchRequests.delete(sourceKey);
     if (!native && result.thread && same(target, source)) {
@@ -925,6 +929,9 @@ async function branchChat(): Promise<void> {
   }
 }
 
+$("branch-worktree").onclick = () => {
+  void branchChat(true);
+};
 $("branch-chat").onclick = () => {
   void branchChat();
 };
@@ -1131,7 +1138,8 @@ function render(snapshot: ThreadSnapshot, thread: ThreadIdentity): void {
     ];
   }
   current = snapshot;
-  $("branch-chat").hidden = !!native || snapshot.thread.provider !== "codex";
+  $("branch-worktree").hidden = $("branch-chat").hidden =
+    !!native || snapshot.thread.provider !== "codex";
   detailsToggle.hidden = !!native;
   if (activeTurn()?.id !== interrupting) interrupting = undefined;
   $("title").textContent = snapshot.thread.title;
@@ -1346,6 +1354,7 @@ function closeViewer(): void {
 
 function open(thread: ThreadIdentity): void {
   if (same(target, thread)) return;
+  if (!native) $("thread-empty").hidden = true;
   closeViewer();
   const controller = new AbortController();
   viewer = {
@@ -1354,7 +1363,7 @@ function open(thread: ThreadIdentity): void {
   };
   target = thread;
   current = undefined;
-  $("branch-chat").hidden = true;
+  $("branch-worktree").hidden = $("branch-chat").hidden = true;
   historyTurns = [];
   historyCursor = "";
   loadingHistory = false;
@@ -1637,7 +1646,7 @@ function bindDashboard(): void {
       });
   };
   if (initialThread) open(initialThread);
-  else $("message").textContent = "Select a thread to view its conversation.";
+  else $("thread-empty").hidden = false;
   void loadCatalog();
 }
 

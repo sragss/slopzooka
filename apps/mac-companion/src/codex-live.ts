@@ -1,3 +1,4 @@
+import { forkCodexWorktree } from "./codex-worktrees.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Express } from "express";
 import {
@@ -168,11 +169,20 @@ export class LiveCodex {
       .map((run) => ({ ...run.thread, live: run.busy }));
   }
 
-  start(cwd: string, requestID: string): Promise<ThreadSummary> {
-    return this.create("thread/start", { cwd }, requestID);
+  start(
+    cwd: string,
+    requestID: string,
+    projectId?: string,
+  ): Promise<ThreadSummary> {
+    return this.create("thread/start", { cwd, projectId }, requestID);
   }
 
-  branch(threadId: string, requestID: string): Promise<ThreadSummary> {
+  branch(
+    threadId: string,
+    requestID: string,
+    worktree = false,
+  ): Promise<ThreadSummary> {
+    if (worktree) return this.create("worktree", { threadId }, requestID);
     return this.create(
       "thread/fork",
       { threadId, excludeTurns: true },
@@ -181,7 +191,7 @@ export class LiveCodex {
   }
 
   private create(
-    method: "thread/start" | "thread/fork",
+    method: "thread/start" | "thread/fork" | "worktree",
     params: RpcObject,
     requestID: string,
   ): Promise<ThreadSummary> {
@@ -201,8 +211,15 @@ export class LiveCodex {
       throw new ServiceError("The live thread limit was reached.", 409);
     const connection = this.rpc();
     this.creating++;
-    const result = connection
-      .request(method, { ...params, ephemeral: false })
+    const result = (
+      method === "worktree"
+        ? forkCodexWorktree(
+            connection,
+            string(params.threadId),
+            this.environment,
+          )
+        : connection.request(method, { ...params, ephemeral: false })
+    )
       .then(async (response) => {
         const thread = codexSummary(object(response.thread));
         if (
@@ -210,6 +227,9 @@ export class LiveCodex {
           (method === "thread/fork" && thread.id === params.threadId)
         )
           throw new ServiceError("Codex did not return a thread.", 503);
+        // No live writer was acquired on the app-server connection.
+        if (method === "worktree")
+          return { ...thread, canResumeTerminal: true };
         const run = this.newRun(thread);
         if (method === "thread/fork") {
           try {
@@ -1004,25 +1024,35 @@ export function installLiveCodexRoutes(app: Express, live: LiveCodex): void {
     res.json({ threads: live.catalog() });
   });
   app.post("/live-codex", async (req, res) => {
-    const { cwd, requestId } = req.body ?? {};
+    const { cwd, requestId, projectId } = req.body ?? {};
     if (
+      (projectId !== undefined && typeof projectId !== "string") ||
       typeof cwd !== "string" ||
       !cwd.startsWith("/") ||
       cwd.includes("\0") ||
       !validId(requestId)
     )
       throw new ServiceError("Invalid thread launch.", 400);
-    res.json({ thread: await live.start(cwd, requestId) });
+    res.json({ thread: await live.start(cwd, requestId, projectId) });
   });
   app.get("/live-codex/models", async (_req, res) => {
     res.json({ models: await live.models() });
   });
-  app.post("/live-codex/:id/branch", async (req, res) => {
-    const { requestId } = req.body ?? {};
-    if (!validThreadId(req.params.id) || !validId(requestId))
-      throw new ServiceError("Invalid branch request.", 400);
-    res.json({ thread: await live.branch(req.params.id, requestId) });
-  });
+  app.post(
+    ["/live-codex/:id/branch", "/live-codex/:id/branch-worktree"],
+    async (req, res) => {
+      const { requestId } = req.body ?? {};
+      if (!validThreadId(req.params.id) || !validId(requestId))
+        throw new ServiceError("Invalid branch request.", 400);
+      res.json({
+        thread: await live.branch(
+          req.params.id,
+          requestId,
+          /\/branch-worktree\/?$/i.test(req.path),
+        ),
+      });
+    },
+  );
   app.post("/live-codex/:id/end", async (req, res) => {
     if (!validThreadId(req.params.id))
       throw new ServiceError("Invalid thread.", 400);

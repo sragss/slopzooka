@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { fileOpenInProcessTree, stopProcessTree } from "./process-tree.js";
+import { gitEnvironment } from "./git-worktrees.js";
+import { stopProcessTree } from "./process-tree.js";
 import pty, { type IPty } from "node-pty";
 import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
@@ -15,6 +16,11 @@ import { ServiceError } from "./errors.js";
 import { normalizedName } from "./names.js";
 import type { Logger } from "./logger.js";
 import { observeTerminalNotifications } from "./terminal-notifications.js";
+import {
+  codexWorktreeArgs,
+  codexWriterInProcesses,
+  findCodexWorktree,
+} from "./codex-worktrees.js";
 import { AGENT_EXEC } from "./codex-connection.js";
 import {
   codexPreviewOverrides,
@@ -44,6 +50,7 @@ type Session = {
   summary: SessionSummary;
   launchIds: Set<string>;
   resumeScope?: string;
+  worktreeSource?: { workspaceId: string; cwd: string };
   pty: IPty;
   screen: InstanceType<typeof headless.Terminal>;
   serialize: InstanceType<typeof serialize.SerializeAddon>;
@@ -97,14 +104,7 @@ export class SessionManager {
         .filter(({ summary }) => summary.status === "running")
         .map(({ pty }) => pty.pid),
     );
-    return fileOpenInProcessTree(
-      path.resolve(
-        process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex"),
-        "thread-writer-locks",
-        `${threadId.toLowerCase()}.lock`,
-      ),
-      roots,
-    );
+    return codexWriterInProcesses(process.env, threadId, roots);
   }
   summaries(): SessionSummary[] {
     return [...this.sessions.values()].map((s) => ({
@@ -133,6 +133,7 @@ export class SessionManager {
     environment: NodeJS.ProcessEnv = process.env,
     resume?: SessionLaunch["codexResume"],
     previewMcp?: SessionLaunch["previewMcp"],
+    codexWorktree = false,
   ): SessionSummary {
     if (this.stopping)
       throw new ServiceError("Companion is shutting down", 503);
@@ -142,13 +143,15 @@ export class SessionManager {
         !validCodexThreadId(resume.threadId))
     )
       throw new ServiceError("Invalid thread resume launch", 400);
+    if (codexWorktree && (profile !== "codex" || resume))
+      throw new ServiceError("Invalid native Codex launch", 400);
     const commands = {
       codex: environment.SLOPZOOKA_CODEX_COMMAND ?? "codex",
       claude: environment.SLOPZOOKA_CLAUDE_COMMAND ?? "claude",
       opencode: environment.SLOPZOOKA_OPENCODE_COMMAND ?? "opencode",
     };
     const resumeScope =
-      resume && (profile === "codex" || profile === "claude")
+      (resume || codexWorktree) && (profile === "codex" || profile === "claude")
         ? JSON.stringify([
             profile,
             path.resolve(
@@ -166,11 +169,14 @@ export class SessionManager {
       session.launchIds.has(id),
     );
     if (existing) {
+      const launch =
+        existing.summary.id === id ? existing.worktreeSource : undefined;
       if (
-        existing.summary.workspaceId !== workspaceId ||
+        !!launch !== codexWorktree ||
+        (launch ?? existing.summary).workspaceId !== workspaceId ||
         existing.summary.profile !== profile ||
-        existing.summary.cwd !== cwd ||
-        threadId(existing.summary) !== resume?.threadId ||
+        (launch ?? existing.summary).cwd !== cwd ||
+        (!launch && threadId(existing.summary) !== resume?.threadId) ||
         existing.resumeScope !== resumeScope
       )
         throw new ServiceError(
@@ -212,9 +218,11 @@ export class SessionManager {
       );
     const summary: SessionSummary = {
       id,
-      workspaceId,
+      workspaceId: codexWorktree ? "pending-" + id : workspaceId,
       profile,
-      title: resume?.title ?? profile ?? "Terminal",
+      title: codexWorktree
+        ? "Starting Codex worktree"
+        : (resume?.title ?? profile ?? "Terminal"),
       ...(resume
         ? {
             ...(profile === "claude"
@@ -231,7 +239,7 @@ export class SessionManager {
     };
     const shell = environment.SHELL ?? "/bin/zsh";
     const terminalEnvironment: NodeJS.ProcessEnv = {
-      ...environment,
+      ...(codexWorktree ? gitEnvironment(environment) : environment),
       SLOPZOOKA_SESSION_ID: id,
       TERM: "xterm-256color",
       COLORTERM: "truecolor",
@@ -244,6 +252,7 @@ export class SessionManager {
     // That shell owns job control, so it reclaims the foreground PTY when the agent subshell exits.
     // Pass commands as arguments so overrides cannot escape the lifecycle wrapper.
     const agentArgs = previewMcp ? codexPreviewOverrides(previewMcp) : [];
+    if (codexWorktree) agentArgs.push(...codexWorktreeArgs(cwd));
     if (resume)
       agentArgs.push(
         profile === "claude" ? "--resume" : "resume",
@@ -254,7 +263,9 @@ export class SessionManager {
       agentArgs.length
         ? [
             "-lic",
-            resume ? AGENT_EXEC : `(${AGENT_EXEC}); exec "$0" -l`,
+            resume || codexWorktree
+              ? AGENT_EXEC
+              : `(${AGENT_EXEC}); exec "$0" -l`,
             shell,
             commands[profile === "claude" ? "claude" : "codex"],
             ...agentArgs,
@@ -281,6 +292,7 @@ export class SessionManager {
     const s: Session = {
       summary,
       launchIds: new Set([id]),
+      worktreeSource: codexWorktree ? { workspaceId, cwd } : undefined,
       resumeScope,
       pty: term,
       screen,
@@ -307,6 +319,19 @@ export class SessionManager {
       s.notificationSequence += 1;
     });
     this.sessions.set(id, s);
+    if (codexWorktree) {
+      const active = () => !s.ending && s.summary.status === "running";
+      void findCodexWorktree(environment, cwd, term.pid, active)
+        .catch(() => undefined)
+        .then((binding) => {
+          if (!active()) return;
+          if (binding) Object.assign(s.summary, binding, { title: "Codex" });
+          else {
+            s.summary.title = "Codex · worktree unverified";
+            this.logger?.warn("session.worktree.unresolved", { sessionId: id });
+          }
+        });
+    }
     this.logger?.info("session.created", {
       sessionId: id,
       workspaceId,
@@ -345,6 +370,8 @@ export class SessionManager {
     term.onExit(({ exitCode }) => {
       // Retire resume ownership immediately, before the final screen flush.
       s.ending = true;
+      if (s.worktreeSource && !s.summary.codexThreadId)
+        s.summary.title = "Codex · worktree unverified";
       this.logger?.info("session.exited", { sessionId: id, exitCode });
       // Flush the emulator before announcing exit so the final output is not lost.
       screen.write("", () => {

@@ -46,7 +46,39 @@ Paths below are relative to `apps/mac-companion/src`.
 
 The companion connects to the existing session service or launches it under macOS's kernel-backed `lockf` utility. Local sockets live in a private user-owned directory, with no extra LAN listener or OS service registration. A versioned runtime under `SLOPZOOKA_HOME/session-runtimes` retains Node and native PTY helpers across app replacement. Only the service holding the lifetime lock prunes inactive runtimes at startup. Incompatible services are left running, and the Mac menu retains diagnostics and explicit restart controls. Logs share [`SLOPZOOKA_HOME/logs`](mac-companion.md#diagnostics). Each process owns its writer; diagnostics never own terminal lifetime or require another daemon. The session service reports its actual log path; a retained writer is never relocated implicitly. Older services keep their legacy log until explicitly restarted.
 
-Worktree display names and stable default window labels live in the Mac worktree index, using its existing serialized mutations and atomic writes. `workspace.ts` enriches HTTP session summaries with repo/worktree context and defaults, including sessions from an older retained service. Explicit window renames remain with `SessionManager`; `names.ts` shares the normalization and validation. Naming metadata does not own process or window lifetime. Worktree renames keep Git branches and worktree paths unchanged. Native naming uses one voice controller and gateway route for both targets. Metadata naming availability is independent of renderer readiness and terminal input focus; scene inactivity still pauses capture. The header uses the same diagonal geometry for divider lines, hit targets, and full-height hover fills, clipped once to its outer glass shape; a forced session refresh rejects pre-mutation replies and also works for windows tied to another accepted Mac.
+`git-worktrees.ts` reads Git’s worktree inventory once per common Git
+directory and verifies linked registrations in both directions.
+`worktree-registry.ts` combines those results with the managed index and
+external display preferences. Index membership determines where labels
+are saved, even for a shared worktree created from an external checkout.
+Discovery never changes the index. The registry rechecks a checkout on
+launch, resume and retry, even with a warm catalog. It accepts aliases
+in parent directories but rejects a symlink replacing the checkout itself.
+It excludes unavailable rows from frontend matching.
+
+New managed rows save a fingerprint of the checkout path, Git directory,
+common directory and registration. External rows use that same fingerprint
+as their ID. Older rows retain their IDs and use the recorded clone,
+registration links and creation time. The registry remembers the first
+verified identity for the lifetime of the companion. Legacy folder-only
+projects can still open a terminal but cannot create a Git worktree.
+
+`worktree-launch.ts` on the Mac dashboard and `WindowGateway.swift` on
+the headset keep one request ID per source, action and tool until a launch
+succeeds. Shared checkout creation and the subsequent terminal or thread
+launch use the same ID. A lost reply at either step can be retried without
+creating a second checkout or process while the service retains the request.
+
+`codex-worktrees.ts` isolates the Codex CLI, project discovery, versioned
+ownership metadata and writer-lock checks. The companion
+uses the CLI to fork a saved thread or start a native worktree in a PTY. A
+terminal’s new workspace ID is published only after the recorded owner’s
+writer lock matches that PTY’s process tree. A missing or unfamiliar owner
+record leaves an ordinary Git row. No code writes Codex metadata or claims
+an existing writer during discovery. Older retained services reject native
+launches and keep running their existing terminals.
+
+Managed worktree display names and stable default window labels live in the Mac worktree index, using its existing serialized mutations and atomic writes. `workspace.ts` enriches HTTP session summaries with repo/worktree context and defaults, including sessions from an older retained service. Explicit window renames remain with `SessionManager`; `names.ts` shares the normalization and validation. Naming metadata does not own process or window lifetime. Worktree renames keep Git branches and worktree paths unchanged. Native naming uses one voice controller and gateway route for both targets. Metadata naming availability is independent of renderer readiness and terminal input focus; scene inactivity still pauses capture. The header uses the same diagonal geometry for divider lines, hit targets, and full-height hover fills, clipped once to its outer glass shape; a forced session refresh rejects pre-mutation replies and also works for windows tied to another accepted Mac.
 
 ## Terminal transport
 
@@ -130,7 +162,8 @@ Code Agent SDK history into the shared types in
 formats. The older Codex metadata routes retain compatibility with existing
 clients. Terminal resume revalidates the thread and original folder on the Mac,
 then uses the existing session service to reuse a running resume for the same
-provider, thread, and CLI configuration. External folders use a stable
+provider, thread, and CLI configuration. Nested folders keep their original working directory
+and share the enclosing checkout’s ID. Folders outside the catalog use a stable
 directory-derived worktree ID without creating a Git worktree record. Their
 shell requests resolve through the existing service-owned session. Codex
 terminal resumes on the headset keep the pairing-bound preview registration

@@ -138,6 +138,8 @@ test(
           PORTLESS_STATE_DIR: path.join(home, "portless"),
           SHELL: "/bin/sh",
           CODEX_HOME: codexHome,
+          CLAUDE_CONFIG_DIR: path.join(home, "claude"),
+          SLOPZOOKA_REPO_ROOTS: "",
           SLOPZOOKA_CODEX_COMMAND: `"${process.execPath}" "${path.resolve(import.meta.dirname, "fixtures/codex.mjs")}" --yolo`,
         },
         stdio: ["ignore", "pipe", "pipe"],
@@ -826,6 +828,45 @@ test(
         {},
       );
       assert.equal(reopened.body.worktreePath, local.worktreePath);
+      const source = "/api/workspaces/" + local.workspaceId;
+      const shared = await api(source + "/shared-worktree", {
+        requestId: "4c10abe4-0391-4c91-ab93-a696d8fb825a",
+      });
+      assert.equal(shared.status, 201);
+      assert.notEqual(shared.body.worktreePath, local.worktreePath);
+      const native = source + "/codex-worktree";
+      assert.equal(
+        (await api(native, { profile: "claude", sessionId: "wrong-tool" }))
+          .status,
+        400,
+      );
+      const nativeLaunch = await api(native, {
+        profile: "codex",
+        sessionId: "native-codex",
+        cwd: "/ignored",
+      });
+      assert.equal(nativeLaunch.status, 201);
+      assert.equal(
+        nativeLaunch.body.session.workspaceId,
+        "pending-native-codex",
+      );
+      const nativeArgs = await until(async () => {
+        const calls = await fs.readFile(
+          path.join(codexHome, "calls.jsonl"),
+          "utf8",
+        );
+        return calls
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line))
+          .find((call) => call.args?.includes("--worktree"))?.args;
+      });
+      assert.deepEqual(nativeArgs.slice(-4), [
+        "--worktree",
+        "--no-daemon",
+        "--cd",
+        local.worktreePath,
+      ]);
       assert.equal(
         (
           await api("/api/workspaces/launch", {

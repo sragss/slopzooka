@@ -84,12 +84,16 @@ struct ThreadWindowView: View {
             .disabled(!controls.canShowDetails)
             .accessibilityValue(controls.detailsOpen ? "Shown" : "Hidden")
             if target.provider == .codex {
-                Button {
-                    branching = true
-                    Task {
-                        defer { branching = false }
-                        do { try await windows.branchThread(target) }
-                        catch { branchError = error.localizedDescription }
+                Menu {
+                    ForEach([false, true], id: \.self) { worktree in
+                        Button(worktree ? "Branch in New Worktree" : "Branch Chat") {
+                            branching = true
+                            Task {
+                                defer { branching = false }
+                                do { try await windows.branchThread(target, worktree: worktree) }
+                                catch { branchError = error.localizedDescription }
+                            }
+                        }
                     }
                 } label: {
                     Label("Branch Chat", systemImage: "arrow.branch")

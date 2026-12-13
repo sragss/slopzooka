@@ -20,6 +20,9 @@ enum Fixture {
     static var replyVersion = 1
     static var putReplyVersion = 1
     static var loseReply = false
+    static var worktreeIDs: [String] = []
+    static var toolIDs: [String] = []
+    static var loseToolReply = false
     static var previewPort = 12345
     static var requests: [String] = []
     static var inputBodies: [Data] = []
@@ -51,6 +54,23 @@ enum Fixture {
             precondition(input["workspaceId"] == "codex-directory" && input["requestId"] != nil)
             return try json(["thread": ["provider": "codex", "id": "00000000-0000-4000-8000-000000000003",
                 "title": "New thread", "cwd": "/original/folder", "updatedAt": 2000, "canResumeTerminal": true]], for: request)
+        }
+        if method == "POST", path == "/api/workspaces/codex-directory/shared-worktree" {
+            let input = try JSONSerialization.jsonObject(with: body!) as! [String: String]
+            worktreeIDs.append(input["requestId"]!)
+            return try json(["workspaceId": "shared", "branchName": "shared-test",
+                "repo": ["nameWithOwner": "test/project", "isPrivate": false, "owner": ["avatarUrl": ""]]], for: request)
+        }
+        if method == "POST", path == "/api/workspaces/shared/sessions" {
+            let input = try JSONSerialization.jsonObject(with: body!) as! [String: String]
+            let id = input["sessionId"]!
+            toolIDs.append(id)
+            if loseToolReply {
+                loseToolReply = false
+                throw URLError(.networkConnectionLost)
+            }
+            let session = HostSession(id: id, workspaceId: "shared", title: "Claude Code", cwd: "/shared")
+            return try json(["session": sessionJSON(session)], for: request)
         }
         if method == "POST", path == "/api/workspaces/codex-directory/sessions" {
             let input = try JSONSerialization.jsonObject(with: body!) as! [String: String]
@@ -1086,13 +1106,24 @@ struct WindowGatewayChecks {
         print("PASS: Codex resumes preserve retry identity, and explicit thread close retires only the old viewer")
 
         let launch = threadGateway.launcher.launchWindow!
-        try await launch("codex-directory", "other-host", .codexThread)
+        try await launch("codex-directory", "other-host", .open(.codexThread))
         precondition(restoredThreads.last?.kind == .thread)
         precondition(!Fixture.requests.contains("POST /api/workspaces/codex-directory/sessions"))
-        try await launch("codex-directory", "other-host", .codex)
+        try await launch("codex-directory", "other-host", .open(.codex))
         precondition(restoredThreads.last?.kind == .terminal)
         precondition(Fixture.requests.filter { $0 == "POST /api/threads/codex" }.count == 1)
         print("PASS: Codex and Codex CLI open different windows in the selected worktree")
+        Fixture.loseToolReply = true
+        do {
+            try await launch("codex-directory", "other-host", .shared(.claude))
+            preconditionFailure("Expected a lost terminal response")
+        } catch {}
+        try await launch("codex-directory", "other-host", .shared(.claude))
+        precondition(Fixture.worktreeIDs == Fixture.toolIDs && Fixture.toolIDs.count == 2)
+        precondition(Fixture.toolIDs[0] == Fixture.toolIDs[1])
+        try await launch("codex-directory", "other-host", .shared(.claude))
+        precondition(Fixture.toolIDs[2] != Fixture.toolIDs[1])
+        print("PASS: shared worktree and terminal reuse one ID through a lost reply and retire it after success")
     }
 
     @MainActor

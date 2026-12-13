@@ -12,6 +12,16 @@ import type {
   SessionSummary,
   TuiProfile,
 } from "../../../packages/protocol/src/index.js";
+import {
+  WorktreeRegistry,
+  checkoutIdentity,
+  workspaceName,
+} from "./worktree-registry.js";
+import {
+  gitEnvironment,
+  githubRepository,
+  type RepoHint,
+} from "./git-worktrees.js";
 import { normalizedName } from "./names.js";
 
 const execFileAsync = promisify(execFile);
@@ -29,6 +39,7 @@ type LocalRepo = Pick<
   source: "local";
 };
 type TrackedRepo = RecentRepo | LocalRepo;
+export type DiscoveredRepo = Omit<LocalRepo, "source"> & { source: "external" };
 
 export type LaunchWorkspaceRequest = {
   nameWithOwner: string;
@@ -36,15 +47,16 @@ export type LaunchWorkspaceRequest = {
   baseRef?: string;
 };
 
-export type LaunchWorkspaceResult = {
-  repo: TrackedRepo;
+type CheckoutLocation = {
+  repo: TrackedRepo | DiscoveredRepo;
   localCheckoutPath: string;
   worktreePath: string;
   branchName: string;
   baseRef: string;
-  wasCloned: boolean;
   workspaceId: string;
 };
+
+export type LaunchWorkspaceResult = CheckoutLocation & { wasCloned: boolean };
 
 export type WorkspacePaths = {
   slopzookaHome: string;
@@ -54,16 +66,12 @@ export type WorkspacePaths = {
   workspaceIndexPath: string;
 };
 
-export type WorkspaceRecord = {
-  workspaceId: string;
+export type WorkspaceRecord = CheckoutLocation & {
   name?: string;
   windowNames?: Record<string, string>;
-  repo: TrackedRepo;
+  sourceWorkspaceId?: string;
+  checkoutIdentity?: string;
   profile: TuiProfile | null;
-  localCheckoutPath: string;
-  worktreePath: string;
-  branchName: string;
-  baseRef: string;
   createdAt: string;
   updatedAt: string;
   archivedAt?: string | null;
@@ -71,6 +79,9 @@ export type WorkspaceRecord = {
 
 export type WorkspaceSummary = WorkspaceRecord & {
   existsOnDisk: boolean;
+  origin?: "codex" | "git" | "slopzooka";
+  codexThreadId?: string;
+  isPrimary?: boolean;
 };
 
 // One writer owns git and index mutations. Reads remain independent and see atomic snapshots.
@@ -82,19 +93,25 @@ function mutate<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 export class WorkspaceService {
-  constructor(private readonly logger: Logger) {}
-
-  async workspaceForDirectory(
-    cwd: string,
-  ): Promise<WorkspaceRecord | undefined> {
-    const records = await readWorkspaceIndex();
-    for (const record of records) {
-      const directory = await fs
-        .realpath(record.worktreePath)
-        .catch(() => undefined);
-      if (directory === cwd) return record;
-    }
-    return undefined;
+  private readonly registry: WorktreeRegistry;
+  constructor(
+    private readonly logger: Logger,
+    repoHints?: () => Promise<RepoHint[]>,
+  ) {
+    this.registry = new WorktreeRegistry(
+      workspacePaths(),
+      readWorkspaceIndex,
+      repoHints,
+    );
+  }
+  invalidateDiscovery() {
+    this.registry.invalidate();
+  }
+  projectForDirectory(cwd: string) {
+    return this.registry.projectForDirectory(cwd);
+  }
+  workspaceForDirectory(cwd: string) {
+    return this.registry.workspaceForDirectory(cwd);
   }
 
   renameWorkspace(
@@ -103,8 +120,9 @@ export class WorkspaceService {
   ): Promise<WorkspaceSummary> {
     const normalized = normalizedName(name);
     return mutate(async () => {
-      const record = await this.requireWorkspace(workspaceId);
-      await upsertWorkspaceRecord({ ...record, name: normalized });
+      const { managed, record } = await this.registry.resolve(workspaceId);
+      if (managed) await upsertWorkspaceRecord({ ...record, name: normalized });
+      else await this.registry.saveDisplay(record, { name: normalized });
       return this.getWorkspace(workspaceId);
     });
   }
@@ -119,7 +137,16 @@ export class WorkspaceService {
         const record = records.find(
           (record) => record.workspaceId === session.workspaceId,
         );
-        if (!record) return session;
+        if (!record) {
+          const row = this.registry.cachedExternal(session.workspaceId);
+          return row
+            ? {
+                ...session,
+                projectName: row.repo.name,
+                workspaceName: row.name,
+              }
+            : session;
+        }
         if (session.codexThreadId || session.claudeThreadId)
           return {
             ...session,
@@ -151,7 +178,8 @@ export class WorkspaceService {
   async localRepos(): Promise<LocalRepo[]> {
     const repos = new Map<string, LocalRepo>();
     for (const { repo } of await readWorkspaceIndex()) {
-      if ("source" in repo) repos.set(repo.nameWithOwner, repo);
+      if ("source" in repo && repo.source === "local")
+        repos.set(repo.nameWithOwner, repo as LocalRepo);
     }
     return [...repos.values()];
   }
@@ -210,24 +238,17 @@ export class WorkspaceService {
           "-m",
           "Initialize local repo",
         ]);
-        const result = {
-          workspaceId: crypto.randomUUID(),
-          repo,
-          localCheckoutPath: directory,
-          worktreePath: directory,
-          baseRef: "main",
-          branchName: "main",
-          wasCloned: false,
-        };
-        const now = new Date().toISOString();
-        await upsertWorkspaceRecord({
-          ...result,
-          name,
-          profile,
-          createdAt: now,
-          updatedAt: now,
-        });
-        return result;
+        return await this.registerCheckout(
+          {
+            workspaceId: crypto.randomUUID(),
+            repo,
+            localCheckoutPath: directory,
+            worktreePath: directory,
+            baseRef: "main",
+            branchName: "main",
+          },
+          { name, profile },
+        );
       } catch (error) {
         // Only this call could have reserved the directory. Keep any concurrent user files.
         await fs.rm(path.join(directory, ".git"), {
@@ -237,6 +258,68 @@ export class WorkspaceService {
         await fs.rmdir(directory).catch(() => undefined);
         throw error;
       }
+    });
+  }
+
+  // Explicitly create from the selected clone's committed HEAD. No fetching,
+  // switching branches, moving local edits or running post-checkout hooks.
+  createShared(
+    sourceId: string,
+    requestId: string,
+  ): Promise<LaunchWorkspaceResult> {
+    return mutate(async () => {
+      if (
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          requestId,
+        )
+      )
+        throw new ServiceError("Invalid shared worktree request.", 400);
+      const workspaceId = "shared-" + requestId.toLowerCase();
+      const previous = (await readWorkspaceIndex()).find(
+        (row) => row.workspaceId === workspaceId,
+      );
+      if (previous) {
+        if (previous.sourceWorkspaceId !== sourceId)
+          throw new ServiceError("Worktree request already used.", 409);
+        const { record } = await this.registry.resolve(workspaceId, true);
+        return launchResult(record);
+      }
+      const { record: source } = await this.registry.resolve(sourceId, true);
+      const root = source.worktreePath;
+      const baseRef = (
+        await git(["-C", root, "rev-parse", "--verify", "HEAD^{commit}"])
+      ).stdout.trim();
+      const worktreePath = path.join(WORKTREES_ROOT, "shared", workspaceId);
+      const branchName = "slz/" + workspaceId;
+      await fs.mkdir(path.dirname(worktreePath), { recursive: true });
+      if (await pathExists(worktreePath))
+        throw new ServiceError(
+          "Worktree path already exists. Refresh Worktrees.",
+          409,
+        );
+      await git([
+        "-C",
+        root,
+        "-c",
+        "core.hooksPath=/dev/null",
+        "worktree",
+        "add",
+        "-b",
+        branchName,
+        worktreePath,
+        baseRef,
+      ]);
+      return this.registerCheckout(
+        {
+          repo: source.repo,
+          localCheckoutPath: source.localCheckoutPath,
+          worktreePath,
+          workspaceId,
+          branchName,
+          baseRef,
+        },
+        { sourceWorkspaceId: sourceId, profile: null },
+      );
     });
   }
 
@@ -294,62 +377,54 @@ export class WorkspaceService {
       wasCloned,
     });
 
-    await upsertWorkspaceRecord({
-      workspaceId,
-      repo,
-      profile: input.profile ?? null,
-      localCheckoutPath,
-      worktreePath,
-      branchName,
-      baseRef,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    });
-
-    return {
-      repo,
-      localCheckoutPath,
-      worktreePath,
-      branchName,
-      baseRef,
+    return this.registerCheckout(
+      {
+        repo,
+        localCheckoutPath,
+        worktreePath,
+        branchName,
+        baseRef,
+        workspaceId,
+      },
+      { profile: input.profile ?? null },
       wasCloned,
-      workspaceId,
-    };
+    );
+  }
+
+  // Only explicit creation writes a new identity. Never adopt a discovered
+  // checkout, even when it shares the same repository as a managed one.
+  private async registerCheckout(
+    location: CheckoutLocation,
+    metadata: Pick<WorkspaceRecord, "profile" | "name" | "sourceWorkspaceId">,
+    wasCloned = false,
+  ): Promise<LaunchWorkspaceResult> {
+    const now = new Date().toISOString();
+    await upsertWorkspaceRecord({
+      ...location,
+      ...metadata,
+      checkoutIdentity: await checkoutIdentity(location.worktreePath),
+      createdAt: now,
+      updatedAt: now,
+    });
+    this.invalidateDiscovery();
+    return { ...location, wasCloned };
   }
 
   async frontendWorkspaces() {
-    return (await readWorkspaceIndex())
-      .filter((record) => !record.archivedAt)
-      .map((record) => ({
-        workspaceId: record.workspaceId,
-        worktreePath: record.worktreePath,
-        worktreeLabel: {
-          repo: record.repo.name,
-          worktree: workspaceName(record),
-        },
+    return (await this.registry.list(null))
+      .filter((row) => row.existsOnDisk)
+      .map((row) => ({
+        workspaceId: row.workspaceId,
+        worktreePath: row.worktreePath,
+        worktreeLabel: { repo: row.repo.name, worktree: workspaceName(row) },
       }));
   }
-
-  async listWorkspaces(
-    limit: number,
+  listWorkspaces(
+    limit: number | null,
     includeArchived = false,
-  ): Promise<WorkspaceSummary[]> {
-    const records = await readWorkspaceIndex();
-    const filtered = includeArchived
-      ? records
-      : records.filter((record) => !record.archivedAt);
-    const sorted = filtered.sort((a, b) =>
-      b.updatedAt.localeCompare(a.updatedAt),
-    );
-    const limited = sorted.slice(0, Math.max(1, Math.min(limit, 100)));
-
-    return Promise.all(
-      limited.map(async (record) => ({
-        ...record,
-        name: workspaceName(record),
-        existsOnDisk: await pathExists(record.worktreePath),
-      })),
-    );
+    refresh = false,
+  ) {
+    return this.registry.list(limit, includeArchived, refresh);
   }
 
   reopenWorkspace(
@@ -362,15 +437,7 @@ export class WorkspaceService {
     workspaceId: string,
     profileOverride?: TuiProfile | null,
   ): Promise<LaunchWorkspaceResult> {
-    const record = await this.requireWorkspace(workspaceId);
-
-    if (!(await pathExists(record.worktreePath))) {
-      throw new ServiceError(
-        `Worktree is missing on disk: ${record.worktreePath}`,
-        409,
-      );
-    }
-
+    const { managed, record } = await this.registry.resolve(workspaceId);
     const nextProfile =
       profileOverride === undefined ? record.profile : profileOverride;
     const updatedRecord: WorkspaceRecord = {
@@ -379,7 +446,9 @@ export class WorkspaceService {
       updatedAt: new Date().toISOString(),
       archivedAt: null,
     };
-    await upsertWorkspaceRecord(updatedRecord);
+    if (managed) await upsertWorkspaceRecord(updatedRecord);
+    else if (record.archivedAt)
+      await this.registry.saveDisplay(record, { archivedAt: null });
 
     this.logger.info("Worktree reopened", {
       repo: record.repo.nameWithOwner,
@@ -388,29 +457,23 @@ export class WorkspaceService {
       profile: nextProfile ?? "terminal",
     });
 
-    return {
-      repo: record.repo,
-      localCheckoutPath: record.localCheckoutPath,
-      worktreePath: record.worktreePath,
-      branchName: record.branchName,
-      baseRef: record.baseRef,
-      wasCloned: false,
-      workspaceId,
-    };
+    return launchResult(record);
   }
 
   archiveWorkspace(workspaceId: string): Promise<WorkspaceSummary> {
     return mutate(() => this.archive(workspaceId));
   }
   private async archive(workspaceId: string): Promise<WorkspaceSummary> {
-    const record = await this.requireWorkspace(workspaceId);
-
-    const updatedRecord: WorkspaceRecord = {
-      ...record,
-      archivedAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    await upsertWorkspaceRecord(updatedRecord);
+    const entry = await this.registry.metadata(workspaceId);
+    const { record } = entry;
+    const now = new Date().toISOString();
+    if (entry.managed)
+      await upsertWorkspaceRecord({
+        ...record,
+        archivedAt: now,
+        updatedAt: now,
+      });
+    else await this.registry.saveDisplay(entry.record, { archivedAt: now });
 
     this.logger.info("Worktree archived", {
       workspaceId,
@@ -419,8 +482,9 @@ export class WorkspaceService {
     });
 
     return {
-      ...updatedRecord,
-      existsOnDisk: await pathExists(updatedRecord.worktreePath),
+      ...(await this.registry.summary(entry)),
+      archivedAt: now,
+      updatedAt: now,
     };
   }
 
@@ -460,53 +524,33 @@ export class WorkspaceService {
     return { archivedCount };
   }
 
-  async getWorkspace(workspaceId: string): Promise<WorkspaceSummary> {
-    const record = await this.requireWorkspace(workspaceId);
-    return {
-      ...record,
-      name: workspaceName(record),
-      existsOnDisk: await pathExists(record.worktreePath),
-    };
-  }
-
-  private async requireWorkspace(
+  async getWorkspace(
     workspaceId: string,
-  ): Promise<WorkspaceRecord> {
-    const records = await readWorkspaceIndex();
-    const record = records.find(
-      (candidate) => candidate.workspaceId === workspaceId,
-    );
-    if (!record) {
-      throw new ServiceError(`Worktree not found: ${workspaceId}`, 404);
-    }
-
-    return record;
+    requireGit = false,
+  ): Promise<WorkspaceSummary> {
+    const { record } = await this.registry.resolve(workspaceId, requireGit);
+    return { ...record, name: workspaceName(record), existsOnDisk: true };
   }
 }
 
-function workspaceName(record: WorkspaceRecord): string {
-  if (record.name) return record.name;
-  const date = new Date(record.createdAt);
-  if (Number.isNaN(date.getTime())) return record.branchName.toLowerCase();
-  const month = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec",
-  ][date.getUTCMonth()];
-  const stamp = record.createdAt
-    .slice(8, 16)
-    .replace("T", "-")
-    .replace(":", "");
-  return `${month}-${stamp}`.toLowerCase();
+// Keep first launches, reopened checkouts and retries on the same public shape.
+function launchResult({
+  workspaceId,
+  repo,
+  localCheckoutPath,
+  worktreePath,
+  branchName,
+  baseRef,
+}: WorkspaceRecord): LaunchWorkspaceResult {
+  return {
+    workspaceId,
+    repo,
+    localCheckoutPath,
+    worktreePath,
+    branchName,
+    baseRef,
+    wasCloned: false,
+  };
 }
 
 export function workspacePaths(): WorkspacePaths {
@@ -603,8 +647,8 @@ async function assertRepoMatches(
     "--get",
     "remote.origin.url",
   ]);
-  const actual = normalizeGitHubRemote(stdout.trim());
-  const expected = normalizeGitHubRemote(repo.sshUrl);
+  const actual = githubRepository(stdout.trim());
+  const expected = githubRepository(repo.sshUrl);
 
   if (!actual || !expected || actual !== expected) {
     throw new ServiceError(
@@ -721,6 +765,7 @@ async function git(
   args: string[],
 ): Promise<{ stdout: string; stderr: string }> {
   return execFileAsync("git", args, {
+    env: gitEnvironment(),
     timeout: 120_000,
     maxBuffer: 16 * 1024 * 1024,
   });
@@ -740,23 +785,6 @@ function makeBranchName(profile: TuiProfile | null): string {
 
 function repoCheckoutPath(repo: TrackedRepo): string {
   return path.join(REPOS_ROOT, repo.owner.login, repo.name);
-}
-
-function normalizeGitHubRemote(value: string): string | null {
-  const trimmed = value.trim().replace(/\.git$/, "");
-  if (trimmed.startsWith("git@github.com:")) {
-    return trimmed.slice("git@github.com:".length);
-  }
-
-  if (trimmed.startsWith("ssh://git@github.com/")) {
-    return trimmed.slice("ssh://git@github.com/".length);
-  }
-
-  if (trimmed.startsWith("https://github.com/")) {
-    return trimmed.slice("https://github.com/".length);
-  }
-
-  return null;
 }
 
 function slugify(value: string): string {

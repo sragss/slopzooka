@@ -34,6 +34,7 @@ import {
 } from "../../../packages/protocol/src/index.js";
 import {
   SESSION_SERVICE_VERSION,
+  CODEX_WORKTREE_CAPABILITY,
   CODEX_RESUME_CAPABILITY,
   PREVIEW_ROUTE_CAPABILITY,
   CLAUDE_RESUME_CAPABILITY,
@@ -131,6 +132,7 @@ async function main() {
       capabilities: [
         "rename-session",
         "diagnostics-v1",
+        CODEX_WORKTREE_CAPABILITY,
         CODEX_RESUME_CAPABILITY,
         PREVIEW_ROUTE_CAPABILITY,
         WORKER_CAPABILITY,
@@ -160,6 +162,7 @@ async function main() {
       id,
       environment,
       codexResume,
+      codexWorktree,
       previewMcp,
       claudeResume,
     } = req.body ?? {};
@@ -173,6 +176,11 @@ async function main() {
       typeof environment !== "object" ||
       Array.isArray(environment) ||
       Object.values(environment).some((value) => typeof value !== "string") ||
+      (codexWorktree !== undefined &&
+        (codexWorktree !== true ||
+          profile !== "codex" ||
+          codexResume ||
+          claudeResume)) ||
       (previewMcp !== undefined &&
         (profile !== "codex" ||
           typeof previewMcp?.command !== "string" ||
@@ -200,6 +208,7 @@ async function main() {
         environment,
         codexResume ?? claudeResume,
         previewMcp,
+        codexWorktree,
       ),
     );
   });

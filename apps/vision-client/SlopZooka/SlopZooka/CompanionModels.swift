@@ -79,7 +79,16 @@ struct WorkspaceSummary: Decodable, Identifiable {
     let existsOnDisk: Bool
     let worktreePath: String?
     let localCheckoutPath: String?
+    var origin: String? = nil
+    var codexThreadId: String? = nil
 
+    var originTitle: String {
+        switch origin {
+        case "codex": "Codex"
+        case "git": "Git"
+        default: "SlopZooka"
+        }
+    }
     var id: String { workspaceId }
 }
 
@@ -234,7 +243,7 @@ enum LaunchTarget: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .codexThread:
-            return "Codex"
+            return "Codex Chat"
         case .codex:
             return "Codex CLI"
         case .claude:
@@ -243,6 +252,15 @@ enum LaunchTarget: String, CaseIterable, Identifiable, Hashable {
             return "OpenCode"
         case .terminal:
             return "Terminal"
+        }
+    }
+
+    var openTitle: String {
+        switch self {
+        case .codexThread: "New Codex Chat"
+        case .terminal: "Open Terminal"
+        case .codex: "Open Codex CLI"
+        case .claude, .opencode: "Open in \(title)"
         }
     }
 

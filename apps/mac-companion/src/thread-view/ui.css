@@ -1,4 +1,5 @@
 @import "tailwindcss" source(none);
+@import "../companion-theme.css";
 @source "./index.html";
 @source "../thread-view.ts";
 
@@ -85,7 +86,93 @@ h1 { font-size: 1.02rem; font-weight: 650; letter-spacing: -.018em; }
 .thread-row b { font-size: .85rem; font-weight: 530; }
 .thread-row small { margin-top: .14rem; font-size: .72rem; color: var(--muted); }
 
-/* Only the browser mounts the rail. */
+/* Only the browser mounts the rail. Leave the embedded conversation's
+   colors and layout under the native client's existing theme. */
+:root:has(body > .dashboard-rail) {
+  --canvas: var(--slz-page);
+  --ink: var(--slz-text);
+  --sidebar: color-mix(in srgb, var(--slz-page), var(--slz-text) 4%);
+  --surface: color-mix(in srgb, var(--slz-page), var(--slz-text) 7%);
+  --composer: var(--slz-sheet);
+  --hover: var(--slz-hover);
+  --line: var(--slz-separator);
+  --muted: var(--slz-secondary);
+  --accent: var(--slz-tint);
+  --send: var(--slz-primary);
+  --send-ink: var(--slz-on-primary);
+  --shadow: var(--slz-shadow);
+}
+#thread-empty:not([hidden]) {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: .5rem;
+  height: 100%;
+  color: var(--muted);
+  text-align: center;
+  font-size: .94rem;
+}
+#thread-empty svg {
+  width: 3.25rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#thread-empty h2 { font-size: 1.35rem; font-weight: 650; letter-spacing: -.02em; color: var(--ink); }
+
+.dashboard-rail + #catalog {
+  background: var(--sidebar);
+  padding: 1.15rem .8rem;
+}
+.dashboard-rail + #catalog h1 { font-size: 1.3rem; }
+.dashboard-rail + #catalog :is(#search, #workspace, .thread-row, #new-thread button) {
+  border-radius: .82rem;
+  padding: .58rem .7rem;
+}
+.dashboard-rail + #catalog #search { background: var(--slz-fill); font-size: .9rem; }
+.dashboard-rail + #catalog #new-thread {
+  position: relative;
+  gap: .55rem;
+  margin-top: .8rem;
+}
+.dashboard-rail + #catalog #workspace {
+  appearance: none;
+  background: var(--slz-sheen), var(--slz-control);
+  font-size: .86rem;
+  padding-right: 2rem;
+  text-overflow: ellipsis;
+  box-shadow: var(--slz-raised);
+}
+.dashboard-rail + #catalog #new-thread::after {
+  content: "";
+  position: absolute;
+  top: 1rem;
+  right: .92rem;
+  width: .42rem;
+  height: .42rem;
+  transform: rotate(45deg);
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  pointer-events: none;
+}
+.dashboard-rail + #catalog #new-thread button {
+  background: var(--slz-action-sheen), var(--slz-primary);
+  color: var(--slz-on-primary);
+  border-radius: 99px;
+  justify-content: center;
+}
+.dashboard-rail + #catalog #new-thread button:hover { opacity: .9; }
+.dashboard-rail + #catalog .thread-row[aria-current="true"],
+.dashboard-rail a[aria-current="page"] {
+  background: var(--slz-sheen), var(--slz-selected);
+  box-shadow: var(--slz-raised);
+}
+.dashboard-rail a[aria-current="page"] svg { color: var(--slz-tint); }
+.dashboard-rail ~ #conversation :is(.icon-button, .quiet) { border-radius: 99px; }
+.dashboard-rail ~ #conversation #composer { border-radius: 1.4rem; }
+
 body:has(> .dashboard-rail) { --rail-width: 3.65rem; --composer-sidebar: var(--rail-width); }
 body:has(> .dashboard-rail):has(#catalog:not([hidden])) { --composer-sidebar: calc(var(--rail-width) + var(--catalog-width)); }
 .dashboard-rail + #catalog .back { display: none; }
@@ -93,17 +180,17 @@ body:has(> .dashboard-rail):has(#catalog:not([hidden])) { --composer-sidebar: ca
   box-sizing: border-box; flex: 0 0 var(--rail-width); z-index: 6;
   display: flex; flex-direction: column; align-items: center; gap: .35rem;
   padding: .85rem .35rem;
-  background: color-mix(in srgb, var(--sidebar) 66%, var(--canvas));
+  background: var(--slz-reflection), var(--slz-sidebar);
   border-inline-end: 1px solid var(--line);
 }
 .dashboard-rail a {
   position: relative; display: grid; place-items: center;
   inline-size: 2.7rem; block-size: 2.7rem; flex: none;
-  color: var(--muted); border-radius: .7rem; text-decoration: none;
+  color: var(--ink); border-radius: .9rem; text-decoration: none;
 }
-.dashboard-rail a:is(:hover, :focus-visible, [aria-current="page"]) { background: var(--hover); color: var(--ink); }
+.dashboard-rail a:is(:hover, :focus-visible) { background: var(--hover); color: var(--ink); }
 .dashboard-rail svg { width: 1.42rem; height: 1.42rem; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
-.dashboard-rail .slopzooka-mark { width: 1.9rem; height: auto; stroke: none; }
+.dashboard-rail .slopzooka-mark { width: 2.1rem; height: auto; }
 .dashboard-rail a > span {
   display: none; position: absolute; inset-inline-start: calc(100% + .18rem); inset-block-start: 50%;
   transform: translateY(-50%); white-space: nowrap; font-size: .84rem; font-weight: 550;

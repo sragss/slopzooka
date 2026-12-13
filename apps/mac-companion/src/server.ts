@@ -7,6 +7,7 @@ import { webPresentation } from "./presentation.js";
 import { logError } from "../../../packages/protocol/src/diagnostics.js";
 import { ServiceError } from "./errors.js";
 import { randomUUID } from "node:crypto";
+import { codexCheckoutHints, codexProjectHints } from "./codex-worktrees.js";
 import { mkdir, stat } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import http from "node:http";
@@ -35,7 +36,10 @@ import {
   type TuiProfile,
 } from "../../../packages/protocol/src/index.js";
 import { SessionServiceClient } from "./session-service-client.js";
-import type { ServiceInfo } from "./session-service-protocol.js";
+import {
+  CODEX_WORKTREE_CAPABILITY,
+  type ServiceInfo,
+} from "./session-service-protocol.js";
 import { Pairing } from "./auth.js";
 import { loadDesktopPath } from "./desktop.js";
 import { DashboardAddress } from "./dashboard-address.js";
@@ -83,7 +87,34 @@ const diagnostics = createDiagnostics("mac-companion", {
 });
 const logger = diagnostics.logger("companion");
 const gitHubClient = new GitHubClient();
-const workspaceService = new WorkspaceService(diagnostics.logger("workspaces"));
+const codexThreads = new CodexThreads(diagnostics.logger("codex-threads"));
+const workspaceService = new WorkspaceService(
+  diagnostics.logger("workspaces"),
+  async () => {
+    const [codex, claude, local] = await Promise.allSettled([
+      codexProjectHints(codexThreads),
+      import("@anthropic-ai/claude-agent-sdk").then((sdk) =>
+        sdk.listSessions({ limit: 30 }),
+      ),
+      codexCheckoutHints(
+        process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex"),
+      ),
+    ]);
+    return [
+      ...(process.env.SLOPZOOKA_REPO_ROOTS ?? "")
+        .split(path.delimiter)
+        .filter((directory) => path.isAbsolute(directory))
+        .map((directory) => ({ directory })),
+      ...(codex.status === "fulfilled" ? codex.value : []),
+      ...(local.status === "fulfilled" ? local.value : []),
+      ...(claude.status === "fulfilled"
+        ? claude.value.flatMap((row) =>
+            row.cwd && path.isAbsolute(row.cwd) ? [{ directory: row.cwd }] : [],
+          )
+        : []),
+    ];
+  },
+);
 
 const sessionService = await SessionServiceClient.forHome(
   workspacePaths().slopzookaHome,
@@ -110,7 +141,6 @@ const frontendService = new FrontendService(diagnostics.logger("frontends"), {
 const windowPreviews = new WindowPreviews(
   diagnostics.logger("window-previews"),
 );
-const codexThreads = new CodexThreads(diagnostics.logger("codex-threads"));
 const previewRuntime = {
   previewCommand: process.execPath,
   previewArgs: import.meta.url.endsWith(".ts")
@@ -235,6 +265,8 @@ installThreadRoutes(
       sessionStatus?.capabilities?.includes(CODEX_MODEL_CAPABILITY) === true,
     supportsImages: () =>
       sessionStatus?.capabilities?.includes(CODEX_IMAGE_CAPABILITY) === true,
+    supportsWorktree: () =>
+      sessionStatus?.capabilities?.includes(CODEX_WORKTREE_CAPABILITY) === true,
     supportsBranch: () =>
       sessionStatus?.capabilities?.includes(CODEX_BRANCH_CAPABILITY) === true,
     supportsEnd: () =>
@@ -318,69 +350,82 @@ app.get("/api/sessions", async (_req, res) => {
     sendWorkspaceError(res, error, "Session service unavailable");
   }
 });
-app.post("/api/workspaces/:workspaceId/sessions", async (req, res) => {
-  try {
-    if (
-      !validId(req.params.workspaceId) ||
-      !validProfile(req.body?.profile ?? null) ||
-      !validId(req.body?.sessionId)
-    )
-      throw new ServiceError(
-        "Valid workspaceId, sessionId and profile required",
-        400,
-      );
-    const workspace = await workspaceService
-      .getWorkspace(req.params.workspaceId)
-      .catch(async (error: unknown) => {
-        // A resumed thread can live in a local folder outside the workspace index.
-        // Only an existing service-owned terminal can authorize a shell there.
-        if (
-          !(error instanceof ServiceError) ||
-          error.statusCode !== 404 ||
-          req.body.profile != null ||
-          !/^(codex|claude)-[0-9a-f]{24}$/.test(req.params.workspaceId!)
-        )
-          throw error;
-        const source = (await sessionService.info()).sessions.find(
-          (session) => session.workspaceId === req.params.workspaceId,
+app.post(
+  [
+    "/api/workspaces/:workspaceId/sessions",
+    "/api/workspaces/:workspaceId/codex-worktree",
+  ],
+  async (req, res) => {
+    try {
+      const native = /\/codex-worktree\/?$/i.test(req.path);
+      if (native && req.body?.profile !== "codex")
+        throw new ServiceError("Choose Codex for a native worktree.", 400);
+      if (
+        !validId(req.params.workspaceId) ||
+        !validProfile(req.body?.profile ?? null) ||
+        !validId(req.body?.sessionId)
+      )
+        throw new ServiceError(
+          "Valid workspaceId, sessionId and profile required",
+          400,
         );
-        if (!source) throw error;
-        return {
-          workspaceId: source.workspaceId,
-          worktreePath: source.cwd,
-          existsOnDisk: await stat(source.cwd).then(
-            (info) => info.isDirectory(),
-            () => false,
+      const workspace = await workspaceService
+        .getWorkspace(req.params.workspaceId, native)
+        .catch(async (error: unknown) => {
+          // A resumed thread can live in a local folder outside the workspace index.
+          // Only an existing service-owned terminal can authorize a shell there.
+          if (
+            !(error instanceof ServiceError) ||
+            error.statusCode !== 404 ||
+            req.body.profile != null ||
+            !/^(codex|claude)-[0-9a-f]{24}$/.test(
+              String(req.params.workspaceId),
+            )
+          )
+            throw error;
+          const source = (await sessionService.info()).sessions.find(
+            (session) => session.workspaceId === req.params.workspaceId,
+          );
+          if (!source) throw error;
+          return {
+            workspaceId: source.workspaceId,
+            worktreePath: source.cwd,
+            existsOnDisk: await stat(source.cwd).then(
+              (info) => info.isDirectory(),
+              () => false,
+            ),
+          };
+        });
+      if (!workspace.existsOnDisk)
+        throw new ServiceError("Worktree directory is missing", 409);
+      if (native) workspaceService.invalidateDiscovery();
+      const session = await sessionService.create({
+        codexWorktree: native || undefined,
+        workspaceId: workspace.workspaceId,
+        cwd: workspace.worktreePath,
+        profile: req.body.profile ?? null,
+        id: req.body.sessionId,
+        previewMcp:
+          req.body.profile === "codex"
+            ? await bindPreview(req, req.body.sessionId)
+            : undefined,
+        environment: Object.fromEntries(
+          Object.entries(process.env).filter(
+            (entry): entry is [string, string] => entry[1] !== undefined,
           ),
-        };
-      });
-    if (!workspace.existsOnDisk)
-      throw new ServiceError("Worktree directory is missing", 409);
-    const session = await sessionService.create({
-      workspaceId: workspace.workspaceId,
-      cwd: workspace.worktreePath,
-      profile: req.body.profile ?? null,
-      id: req.body.sessionId,
-      previewMcp:
-        req.body.profile === "codex"
-          ? await bindPreview(req, req.body.sessionId)
-          : undefined,
-      environment: Object.fromEntries(
-        Object.entries(process.env).filter(
-          (entry): entry is [string, string] => entry[1] !== undefined,
         ),
-      ),
-    });
-    const sessions = await workspaceService.describeSessions(
-      (await sessionService.info()).sessions,
-    );
-    res.status(201).json({
-      session: sessions.find((candidate) => candidate.id === session.id),
-    });
-  } catch (error) {
-    sendWorkspaceError(res, error, "Could not create session");
-  }
-});
+      });
+      const sessions = await workspaceService.describeSessions(
+        (await sessionService.info()).sessions,
+      );
+      res.status(201).json({
+        session: sessions.find((candidate) => candidate.id === session.id),
+      });
+    } catch (error) {
+      sendWorkspaceError(res, error, "Could not create session");
+    }
+  },
+);
 app.patch("/api/sessions/:sessionId", async (req, res) => {
   try {
     if (!validId(req.params.sessionId))
@@ -477,8 +522,9 @@ app.get("/api/workspaces", async (req, res) => {
 
   try {
     const workspaces = await workspaceService.listWorkspaces(
-      limit,
+      req.query.all === "1" ? null : limit,
       includeArchived,
+      req.query.refresh === "1",
     );
     res.json({
       workspaces,
@@ -618,6 +664,26 @@ app.patch("/api/workspaces/:workspaceId", async (req, res) => {
     res.json({ workspace });
   } catch (error) {
     sendWorkspaceError(res, error, "Could not rename worktree");
+  }
+});
+
+app.post("/api/workspaces/:workspaceId/shared-worktree", async (req, res) => {
+  try {
+    if (
+      !validId(req.params.workspaceId) ||
+      typeof req.body?.requestId !== "string"
+    )
+      throw new ServiceError("Invalid worktree request.", 400);
+    res
+      .status(201)
+      .json(
+        await workspaceService.createShared(
+          req.params.workspaceId,
+          req.body.requestId,
+        ),
+      );
+  } catch (error) {
+    sendWorkspaceError(res, error, "Could not create a shared worktree.");
   }
 });
 

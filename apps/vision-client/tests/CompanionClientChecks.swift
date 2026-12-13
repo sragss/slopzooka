@@ -17,7 +17,7 @@ struct CompanionClientChecks {
         let api = CompanionClient(defaults: CompanionTestPreferences.defaults, credentials: testCredentials()) { request in
             requests.append(request)
             switch request.url!.path {
-            case "/api/workspaces/workspace/sessions":
+            case "/api/workspaces/workspace/sessions", "/api/workspaces/workspace/codex-worktree":
                 return try json(["session": ["id": "session", "workspaceId": "workspace", "title": "Shell",
                     "cwd": "/fixture", "status": "running"]], for: request)
             case "/api/sessions/session/input":
@@ -43,6 +43,8 @@ struct CompanionClientChecks {
             }
         }
         try api.accept(fixtureHealth("fixture", endpoint: base), endpoint: base, authenticated: true)
+        _ = try await api.launchSession(hostID: "fixture", workspaceID: "workspace", sessionID: "native", profile: "codex", codexWorktree: true)
+        precondition(requests.last?.url?.path == "/api/workspaces/workspace/codex-worktree")
         let session = try await api.launchSession(hostID: "fixture", workspaceID: "workspace", sessionID: "session", profile: nil)
         precondition(session.session.id == "session")
         let launch = requests.last!

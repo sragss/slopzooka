@@ -78,6 +78,10 @@ struct LauncherStateChecks {
         for rejected in ["http://other:7777/terminal", "https://mac:7777/terminal", "http://mac:7778/terminal", "http://mac:7777/dashboard", "http://user:pass@mac:7777/terminal"] {
             precondition(!TerminalNavigation.allows(URL(string: rejected)!, document: terminal))
         }
+        precondition(LaunchTarget.codexThread.openTitle == "New Codex Chat")
+        precondition(LaunchTarget.allCases.filter { $0 != .codexThread }.allSatisfy {
+            $0.openTitle.hasPrefix("Open") && $0.openTitle.contains($0.title)
+        }, "Each worktree action must identify the tool it actually launches")
         let state = LauncherState(client: Fixture.api)
         state.launchWindow = { workspaceID, hostID, _ in
             _ = try await state.client.launchSession(hostID: hostID, workspaceID: workspaceID, sessionID: "fixture-session", profile: nil)
@@ -327,6 +331,12 @@ struct LauncherStateChecks {
         while state.availableOwners.isEmpty || state.recentWorkspaces.isEmpty || state.recentRepos.isEmpty { await Task.yield() }
         precondition(state.recentRepos.first?.id == "test/first" && state.recentWorkspaces.first?.id == "first")
         precondition(state.availableOwners.first?.login == "first")
+        state.searchText = "  MAIN /first   slopzooka "
+        precondition(state.filteredWorkspaces.map(\.id) == ["first"], "Worktree search combines branch, path and origin")
+        state.searchText = "first other"
+        precondition(state.filteredWorkspaces.isEmpty, "All words must match the same checkout")
+        state.searchText = ""
+        precondition(state.filteredWorkspaces.count == state.recentWorkspaces.count)
         await state.loadThreads(hostID: "first")
         precondition(state.threadState.value?.threads.first?.id == "first-0")
         let threads = state.threadState.value!.threads

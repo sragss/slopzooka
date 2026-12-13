@@ -4,7 +4,7 @@ struct RepoRowView: View {
     let repo: RecentRepoSummary
     let hostID: String?
     let isBusy: Bool
-    let isSelectedToolTerminal: Bool
+    let selectedTool: LaunchTarget
 
     var body: some View {
         HStack(spacing: 12) {
@@ -35,13 +35,17 @@ struct RepoRowView: View {
             Spacer()
 
             if isBusy {
-                ProgressView()
-                    .scaleEffect(0.8)
+                ProgressView().scaleEffect(0.8)
+            } else {
+                Label("New Worktree", systemImage: "plus")
+                    .font(.footnote.weight(.semibold))
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .accessibilityLabel("\(isSelectedToolTerminal ? "Open shell in" : "Open") \(repo.nameWithOwner)")
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Creates a new worktree and opens \(selectedTool.title)")
     }
 }

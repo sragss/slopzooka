@@ -191,7 +191,20 @@ test("a retained service without resume support cannot silently launch a fresh c
       (error: ServiceError) =>
         error.statusCode === 503 && error.message.includes("preview routing"),
     );
-    assert.deepEqual(paths, ["/info", "/info"]);
+    await assert.rejects(
+      client.create({
+        id: "native",
+        workspaceId: "folder",
+        cwd: f.home,
+        profile: "codex",
+        environment: {},
+        codexWorktree: true,
+      }),
+      (error: ServiceError) =>
+        error.statusCode === 503 &&
+        error.message.includes("updated session service"),
+    );
+    assert.deepEqual(paths, ["/info", "/info", "/info"]);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await fs.rm(path.dirname(client.socketPath), {

@@ -35,6 +35,11 @@ See [packaged-app verification](../CONTRIBUTING.md#verify) for build and supervi
 
 ## Dashboard and Portless
 
+Choose **Open Dashboard** from the Mac menu. Use the sidebar to switch between
+Terminals, Threads, Worktrees and Frontends. In narrow windows the dashboard
+navigation moves above the list. The dashboard follows the system’s light
+or dark appearance. Search and the current tool stay visible as you scroll.
+
 When an installed Portless proxy is configured, the companion automatically registers `slopzooka.localhost` through `portless alias`. **Open Dashboard** checks that the named route reaches this companion, then redirects there; if Portless is absent, stopped, misconfigured, or the name belongs to another port, it opens the regular localhost dashboard. The companion keeps running on its own port and Bonjour continues to advertise the Mac’s LAN address for Vision Pro. `.localhost` is for browsers on the Mac.
 
 The named URL follows the existing proxy: `https://slopzooka.localhost` on HTTPS port 443, or e.g. `https://slopzooka.localhost:1355` on a custom port. SlopZooka does not restart the shared proxy, change its port, install Portless, or alter certificate trust. The static alias remains available across companion restarts. If Safari cannot resolve a `.localhost` name, use Portless’s `hosts sync` setup or the direct localhost URL. Set `SLOPZOOKA_PORTLESS=0` to disable the dashboard alias. Opening from the menu signs the browser in at the selected hostname. Visiting a dashboard URL directly still requires pairing once per browser and hostname.
@@ -55,6 +60,7 @@ apply when you launch from that session.
 | `SLOPZOOKA_PORT` | Companion port, default `7777` |
 | `SLOPZOOKA_HOST` | Bind address, default dual-stack `::` |
 | `SLOPZOOKA_HOME` | Data for worktrees, pairing, and sessions, default `~/.slopzooka` |
+| `SLOPZOOKA_REPO_ROOTS` | Optional colon-separated absolute paths to additional Git checkouts on the Mac |
 | `SLOPZOOKA_DIRECT` | Set `0` to disable Direct to Mac advertising |
 | `SLOPZOOKA_PORTLESS` | Set `0` to disable the optional dashboard alias |
 
@@ -76,6 +82,48 @@ running a source companion beside the installed app.
   own config file. The [preview MCP](#terminal-preview-mcp-development) uses
   the headset pairing for SlopZooka-launched Codex terminals.
 
+## Worktrees
+
+In **Worktrees**, click a repository heading to collapse or expand its
+checkouts. The heading and search stay visible as you scroll. Search checks
+every group, including collapsed ones. Combine words from the repository,
+worktree name, branch, path or origin. For example, `editor codex` finds
+checkouts that match both words. Clear search to restore the groups you
+had open.
+
+The dashboard combines SlopZooka workspaces with the Git checkouts it
+finds through Codex projects, recent Codex and Claude Code sessions, the
+default Codex worktree folder, and any extra roots you configured. Refresh
+to pick up changes made in other apps. Two clones can share a heading and
+branch. Check the path before opening one.
+
+Choose **Terminal**, **Claude Code**, **OpenCode**, **Codex CLI** or **Codex Chat**
+in **Open with**. This selection applies to all rows in the tab and stays
+visible as you scroll. The primary button opens the selected tool in that
+checkout with your current files, including uncommitted edits.
+
+- **New Codex Chat** starts a new conversation. **Open saved chat** opens the
+  owning conversation in SlopZooka. **Open in Codex Desktop** follows the
+  [local chat link](https://developers.openai.com/codex/app/commands/) on the
+  computer running the browser. Both saved chat links require a verified owner.
+- **New worktree…** starts from the current commit of the checkout you chose.
+  Expand **From** to check the branch and folder. If two sources have the same
+  name, these details open automatically. **Shared Git** is selected by default
+  and creates a new branch for the tool you picked. **Managed by Codex** always
+  opens Codex CLI with `--worktree`. Codex chooses the location and manages the
+  checkout. The terminal exits with Codex. Choose **Create & Open** to proceed
+  or **Cancel** to leave everything unchanged.
+
+Both creation options leave uncommitted edits in the source. Codex or another
+tool may clean up its own worktrees. Save work there before closing or archiving
+the owning chat. SlopZooka never moves, prunes or deletes a discovered checkout.
+
+Native creation requires a CLI supporting `--worktree --no-daemon`. Branching
+a chat into its own checkout requires `codex exec fork --worktree`. If the Mac
+has an older session service, finish existing terminals before explicitly
+restarting the service. If a launch is interrupted, refresh Worktrees before
+starting another one.
+
 ## Threads
 
 The dashboard shows the GitHub owner avatar beside threads with a known repository.
@@ -84,8 +132,8 @@ Open **Threads** from the Mac dashboard or Vision Pro launcher. In the browser,
 use the left rail to return to the dashboard or jump to Worktrees or Frontends.
 Hover an icon or focus it with the keyboard to see its label. The catalog shows
 recent local Codex and Claude Code threads. It includes local Codex pins when the
-installed App Server exposes them. New Codex threads start in one of your existing
-SlopZooka projects. Open the same thread on the Mac and headset to follow one
+installed App Server exposes them. New Codex threads start in the selected
+checkout and use its Codex project when the match is unambiguous. Open the same thread on the Mac and headset to follow one
 running turn.
 
 Browser completions appear under thread activity with the title Codex supplied.
@@ -93,8 +141,10 @@ Browser completions appear under thread activity with the title Codex supplied.
 Open a saved Codex thread to browse its transcript. **Enable Writing** connects
 the original chat when its writer is available. If another Codex app holds the
 writer, choose **Branch Chat** to copy the saved history into a separate live
-conversation in the same folder. Both SlopZooka viewers can watch a turn once
-SlopZooka owns it.
+conversation in the same folder. **Branch in New Worktree** forks the saved
+history into a Codex-managed checkout at the current commit. It opens the
+saved fork without sending a prompt. Use **Enable Writing** to continue there.
+Both SlopZooka viewers can watch a turn once SlopZooka owns it.
 
 When the last SlopZooka viewer closes, SlopZooka releases its Codex writer
 after any running turn finishes. A viewer on the Mac or headset keeps the
@@ -363,6 +413,17 @@ Pairing credentials are hashed in a mode-600 host store. HTTP control endpoints 
 The named dashboard supports Portless HTTPS with Secure cookies and exact-origin validation limited to the registered hostname through a loopback proxy. Direct LAN control transport remains HTTP; pairing is an access boundary, not transport encryption. Do not publish the control port to the internet.
 
 ## Worktree storage
+
+If a checkout has moved or another repository now occupies its path, the
+old row can show **Unavailable**. Refresh and check the path before
+opening the current checkout. SlopZooka leaves the old row and the replacement
+folder alone. New managed worktrees save their Git registration identity when
+created. Existing records keep their IDs and need no migration.
+
+Reading the catalog and opening external worktrees leave the SlopZooka index
+untouched. Names and hidden flags for external worktrees live separately in
+`$SLOPZOOKA_HOME/workspaces/external-display.json`. **Hide in SlopZooka** only
+changes visibility. The files, Git registration and Codex chat stay in place.
 
 Worktree mutations are serialized within the companion and the index is replaced atomically. Run one companion per `SLOPZOOKA_HOME`. Legacy indexes with `clusterId` migrate to `workspaceId` on the next mutation. An explicit nonexistent branch fails. Defaults follow the repo's default branch.
 

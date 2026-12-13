@@ -1171,15 +1171,15 @@ test(
           .status,
         200,
       );
-      await eventually(async () =>
-        (await retained()).update === null ? true : undefined,
-      );
-      assert.equal(
-        (await sessions.info()).codexWriters?.some(
-          (writer) => writer.id === thread.id,
-        ),
-        false,
-      );
+      // Updates stop when release starts. The writer stays registered until
+      // Codex acknowledges thread/unsubscribe.
+      await eventually(async () => {
+        if ((await retained()).update !== null) return undefined;
+        const writers = (await sessions.info()).codexWriters;
+        return writers?.every((writer) => writer.id !== thread.id)
+          ? true
+          : undefined;
+      });
       dashboardViewer = randomUUID();
       assert.equal((await snapshot(viewerA))?.canSend, false);
       assert.equal((await snapshot(viewerA))?.canEnableWriting, true);

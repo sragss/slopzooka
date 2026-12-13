@@ -19,21 +19,15 @@
   margin-top: 20px;
 }
 .report-page textarea {
-  font: inherit;
-  width: 100%;
   min-height: 180px;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--control);
-  color: var(--text);
   resize: vertical;
 }
 .report-page .diagnostics {
   margin: 24px 0;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 14px;
+  background: var(--slz-fill);
 }
 .report-page .diagnostics p {
   margin-bottom: 8px;
@@ -45,9 +39,12 @@
   gap: 12px;
   margin-top: 24px;
 }
-.report-page .primary {
-  background: var(--accent);
-  color: white;
+.report-page form {
+  padding: 4px clamp(18px, 4vw, 28px) 24px;
+}
+.report-page a {
+  color: var(--slz-tint);
+  text-underline-offset: 3px;
 }
 .report-page details {
   margin-top: 20px;
