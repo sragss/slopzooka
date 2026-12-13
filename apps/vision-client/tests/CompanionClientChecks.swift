@@ -77,7 +77,7 @@ struct CompanionClientChecks {
         let settings = try await api.windowPermission(hostID: "fixture", settings: true)
         precondition(settings.status == .settingsOpened)
         do {
-            _ = try await api.createRepository(hostID: "fixture", owner: "test", name: "new", isPrivate: true, profile: nil)
+            _ = try await api.createRepository(hostID: "fixture", owner: "test", name: "new", isPrivate: true, profile: nil, requestID: "creation")
             preconditionFailure("Expected service failure")
         } catch let error as CompanionError {
             precondition(error.statusCode == 503)
@@ -85,13 +85,15 @@ struct CompanionClientChecks {
         let creation = requests.last!
         precondition(creation.timeoutInterval == 300, "Repository operations retain their longer timeout")
         let creationBody = try JSONSerialization.jsonObject(with: creation.httpBody!) as! [String: Any]
+        precondition(creationBody["requestId"] as? String == "creation")
         precondition(creationBody["owner"] as? String == "test" && creationBody["repoName"] as? String == "new")
         precondition(creationBody["visibility"] as? String == "private" && creationBody["profile"] == nil)
         precondition(requests.filter { $0.url!.path == "/api/repos/create-and-launch" }.count == 1,
             "The client must not automatically repeat mutations")
         for profile: String? in [nil, "codex"] {
-            _ = try? await api.launchWorkspace(hostID: "fixture", nameWithOwner: "test/fixture", profile: profile)
+            _ = try? await api.launchWorkspace(hostID: "fixture", nameWithOwner: "test/fixture", profile: profile, requestID: "launch")
             let payload = try JSONSerialization.jsonObject(with: requests.last!.httpBody!) as! [String: Any]
+            precondition(payload["requestId"] as? String == "launch")
             precondition(payload["nameWithOwner"] as? String == "test/fixture" && payload["profile"] as? String == profile)
             if profile == nil { precondition(payload["profile"] == nil, "Default launch profile is omitted rather than encoded as null") }
         }

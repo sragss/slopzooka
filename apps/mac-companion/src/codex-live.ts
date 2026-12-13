@@ -3,10 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Express } from "express";
 import {
   validThreadId,
-  maxThreadImages,
   validThreadModelOption,
   type ThreadModel,
-  type ThreadTurnOptions,
   type ThreadApproval,
   type ThreadQuestionAnswer,
   type ThreadQuestionRequest,
@@ -27,7 +25,7 @@ import {
   type RpcObject,
 } from "./codex-connection.js";
 import {
-  boundedTurns,
+  boundedLiveSnapshot,
   codexItem,
   codexSummary,
   codexTurn,
@@ -46,15 +44,11 @@ import {
   validAnswers,
 } from "./thread-questions.js";
 import type { Logger } from "./logger.js";
+import {
+  parseThreadTurn,
+  type ThreadTurnRequest,
+} from "./session-service-protocol.js";
 
-export const LIVE_CODEX_CAPABILITY = "live-codex-v1";
-export const CODEX_IMAGE_CAPABILITY = "codex-turn-images-v1";
-export const CODEX_MODEL_CAPABILITY = "codex-turn-model-v1";
-export const CODEX_WRITE_ATTACH_CAPABILITY = "codex-write-attach-v1";
-export const CODEX_VIEWER_CLOSE_CAPABILITY = "codex-viewer-close-v1";
-export const CODEX_BRANCH_CAPABILITY = "codex-branch-v1";
-export const CODEX_END_CAPABILITY = "codex-end-v1";
-export const CODEX_STEER_CAPABILITY = "codex-steer-v1";
 const idleRetention = 10 * 60_000;
 const viewerCloseGrace = 2_000;
 const firstReleaseRetry = 1_000;
@@ -65,35 +59,31 @@ const definitive = (error: unknown) =>
   error instanceof ServiceError && error.statusCode < 500;
 const terminalWriterConflict = () => new ServiceError(terminalCodexWriter, 409);
 
-type Approval = ThreadApproval & { rpcID: number | string; resolving: boolean };
-type BlockingQuestion = ThreadQuestionRequest & { rpcID: number | string };
+type PendingRequest = { rpcID: number | string } & (
+  | (ThreadApproval & { kind: "approval"; resolving: boolean })
+  | (ThreadQuestionRequest & { kind: "question" })
+);
+const approvals = (run: Run) =>
+  [...run.pending.values()].filter((entry) => entry.kind === "approval");
+const blocking = (run: Run) =>
+  [...run.pending.values()].filter((entry) => entry.kind === "question");
 type Run = {
   thread: ThreadSummary;
   instanceID: string;
   revision: number;
   turns: ThreadTurn[];
   hasOlderTurns: boolean;
-  approvals: Map<string, Approval>;
-  blockingQuestions: Map<string, BlockingQuestion>;
+  pending: Map<number | string, PendingRequest>;
   answeredQuestions: Set<string>;
   questionReplies: Map<
     string,
     { requestID: string; fingerprint: string; result: Promise<void> }
   >;
   interrupt?: { turnID: string; result: Promise<void> };
-  busy: boolean;
-  attached: boolean;
-  attaching?: Promise<void>;
-  actions: Map<
-    string,
-    {
-      text: string;
-      images: string[];
-      options: ThreadTurnOptions;
-      allowSteering: boolean;
-      result: Promise<void>;
-    }
-  >;
+  // Saved history may contain running turns owned by another Codex app.
+  writer?: "attached" | Promise<void>;
+  turn?: { starting: string } | { id: string };
+  actions: Map<string, { fingerprint: string; result: Promise<void> }>;
   waiters: Set<() => void>;
   lastAccess: number;
   legacyViewerAt?: number;
@@ -133,7 +123,7 @@ export class LiveCodex {
 
   owns(id: string): boolean {
     const run = this.runs.get(id);
-    return !!run && (run.attached || run.busy || !!run.attaching);
+    return !!(run?.writer || run?.turn);
   }
 
   async models(): Promise<ThreadModel[]> {
@@ -165,8 +155,8 @@ export class LiveCodex {
 
   catalog({ writersOnly = false } = {}): ThreadSummary[] {
     return [...this.runs.values()]
-      .filter((run) => !writersOnly || run.attached)
-      .map((run) => ({ ...run.thread, live: run.busy }));
+      .filter((run) => !writersOnly || run.writer === "attached")
+      .map((run) => ({ ...run.thread, live: !!run.turn }));
   }
 
   start(
@@ -244,7 +234,7 @@ export class LiveCodex {
           }
         }
         // The writer connection can exit while the reader hydrates the fork.
-        run.attached = this.connection === connection;
+        if (this.connection === connection) run.writer = "attached";
         this.runs.set(thread.id, run);
         if (run.viewerClosedAt === undefined) {
           this.armIdle(run);
@@ -302,16 +292,28 @@ export class LiveCodex {
   }
 
   private async ensureAttached(run: Run): Promise<void> {
-    if (run.attached) return;
-    return (run.attaching ??= this.resume(run).finally(() => {
-      run.attaching = undefined;
-      this.changed(run);
-    }));
+    if (run.writer === "attached") return;
+    if (run.writer) return run.writer;
+    // Refresh history before subscribing. A disconnect retires the entire attempt.
+    const attaching = readCodexTurns(this.history, run.thread.id)
+      .then(async (history) => {
+        if (run.writer !== attaching)
+          throw new ServiceError("Codex disconnected.", 503);
+        Object.assign(run, history);
+        await this.resume(run);
+        if (run.writer !== attaching)
+          throw new ServiceError("Codex disconnected.", 503);
+        run.writer = "attached";
+      })
+      .finally(() => {
+        if (run.writer === attaching) run.writer = undefined;
+        this.changed(run);
+      });
+    run.writer = attaching;
+    return attaching;
   }
 
   private async resume(run: Run): Promise<void> {
-    // Refresh on every attempt and finish loading before live events can arrive.
-    Object.assign(run, await readCodexTurns(this.history, run.thread.id));
     const result = await this.rpc()
       .request("thread/resume", {
         threadId: run.thread.id,
@@ -334,41 +336,39 @@ export class LiveCodex {
         string(result.reasoningEffort) ||
         run.thread.effort,
     };
-    run.attached = true;
   }
 
-  async send(
-    thread: ThreadSummary,
-    requestID: string,
-    text: string,
-    options: ThreadTurnOptions,
-    images: string[],
-    viewerID?: string,
-    allowSteering = false,
-  ): Promise<void> {
+  async send(thread: ThreadSummary, turn: ThreadTurnRequest): Promise<void> {
     await this.waitForWriterRelease(thread.id);
-    const existing = this.admitWriter(thread.id, viewerID);
-    const previous = existing?.actions.get(requestID);
+    const {
+      requestId,
+      text,
+      model,
+      effort,
+      images,
+      viewerId,
+      allowSteering = false,
+    } = turn;
+    const existing = this.admitWriter(thread.id, viewerId);
+    // A retry may come from another viewer. Retain only the content fingerprint.
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify([text, images, model, effort, allowSteering]))
+      .digest("hex");
+    const previous = existing?.actions.get(requestId);
     if (previous) {
-      if (
-        previous.text !== text ||
-        previous.options.model !== options.model ||
-        previous.options.effort !== options.effort ||
-        previous.allowSteering !== allowSteering ||
-        JSON.stringify(previous.images) !== JSON.stringify(images)
-      )
+      if (previous.fingerprint !== fingerprint)
         throw new ServiceError("Send request was already used.", 409);
       return previous.result;
     }
     if (this.terminals.hasCodexTerminal(thread.id))
       throw terminalWriterConflict();
-    const active = existing?.busy ? existing.turns.at(-1) : undefined;
-    if (existing?.busy && !allowSteering)
+    const active = existing?.turn;
+    if (active && !allowSteering)
       throw new ServiceError(
         "This thread is already running. Wait for it to finish.",
         409,
       );
-    if (existing?.busy && active?.state !== "running")
+    if (active && "starting" in active)
       throw new ServiceError("Wait for the current turn to start.", 409);
     const run = existing ?? this.retainRun(thread);
     if (run.actions.size >= 256)
@@ -377,51 +377,42 @@ export class LiveCodex {
         409,
       );
     const result = active
-      ? this.steerTurn(run, active.id, requestID, text)
-      : this.sendTurn(run, requestID, text, options, images);
-    run.actions.set(requestID, {
-      text,
-      images,
-      options,
-      allowSteering,
-      result,
-    });
+      ? this.steerTurn(run, active.id, requestId, text)
+      : this.sendTurn(run, turn);
+    run.actions.set(requestId, { fingerprint, result });
     void result.catch((error) => {
-      if (definitive(error)) run.actions.delete(requestID);
+      if (definitive(error)) run.actions.delete(requestId);
     });
     return result;
   }
 
-  private async sendTurn(
-    run: Run,
-    requestID: string,
-    text: string,
-    options: ThreadTurnOptions,
-    images: string[],
-  ): Promise<void> {
-    run.busy = true;
+  private async sendTurn(run: Run, turn: ThreadTurnRequest): Promise<void> {
+    const { requestId, text, model, effort, images } = turn;
+    const starting = { starting: requestId };
+    run.turn = starting;
     this.changed(run);
     try {
       await this.ensureAttached(run);
       await this.rpc().request("turn/start", {
         threadId: run.thread.id,
-        clientUserMessageId: requestID,
+        clientUserMessageId: requestId,
         input: [
           ...(text ? [{ type: "text", text, text_elements: [] }] : []),
           ...images.map((path) => ({ type: "localImage", path })),
         ],
-        ...options,
+        model,
+        effort,
       });
-      if (options.model || options.effort) {
+      if (model || effort) {
         run.thread = {
           ...run.thread,
-          model: options.model ?? run.thread.model,
-          effort: options.effort ?? run.thread.effort,
+          model: model ?? run.thread.model,
+          effort: effort ?? run.thread.effort,
         };
         this.changed(run);
       }
     } catch (error) {
-      if (!run.turns.some((turn) => turn.state === "running")) run.busy = false;
+      if (run.turn === starting) run.turn = undefined;
       this.changed(run);
       throw error;
     }
@@ -443,11 +434,10 @@ export class LiveCodex {
 
   async interrupt(threadID: string, turnID: string): Promise<void> {
     const run = this.runs.get(threadID);
-    const turn = run?.turns.at(-1);
     if (
-      !run?.busy ||
-      turn?.id !== turnID ||
-      turn.state !== "running" ||
+      !run?.turn ||
+      !("id" in run.turn) ||
+      run.turn.id !== turnID ||
       !this.connection
     )
       throw new ServiceError("This turn is no longer running.", 409);
@@ -474,21 +464,21 @@ export class LiveCodex {
     run.idle = undefined;
     run.ending = Promise.resolve()
       .then(async () => {
-        await run.attaching?.catch(() => {});
-        if (run.busy) {
-          const turn = run.turns.at(-1);
-          if (turn?.state !== "running")
+        if (run.writer !== "attached") await run.writer?.catch(() => {});
+        if (run.turn) {
+          const turn = run.turn;
+          if ("starting" in turn)
             throw new ServiceError(
               "Codex is starting a turn. Try again shortly.",
               409,
             );
           await this.interrupt(id, turn.id).catch((error: unknown) => {
-            if (run.busy) throw error;
+            if (run.turn) throw error;
           });
           const deadline = Date.now() + 5000;
-          while (run.busy && Date.now() < deadline)
+          while (run.turn && Date.now() < deadline)
             await this.waitForChange(run, deadline - Date.now());
-          if (run.busy)
+          if (run.turn)
             throw new ServiceError(
               "Codex is still stopping the turn. Try again shortly.",
               409,
@@ -509,7 +499,7 @@ export class LiveCodex {
     decision: "accept" | "decline",
   ): void {
     const run = this.runs.get(threadID);
-    const approval = run?.approvals.get(approvalID);
+    const approval = run && approvals(run).find(({ id }) => id === approvalID);
     if (!run || !approval || !this.connection || approval.resolving)
       throw new ServiceError("This approval has already resolved.", 409);
     this.connection.respond(approval.rpcID, { decision });
@@ -525,7 +515,7 @@ export class LiveCodex {
     viewerID?: string,
   ): Promise<void> {
     const run = this.admitWriter(threadID, viewerID);
-    if (!run?.attached)
+    if (run?.writer !== "attached")
       throw new ServiceError("Enable writing before answering.", 409);
     const answers = new Map(
       values.map(({ id, answer }) => [id, answer.trim()]),
@@ -538,9 +528,9 @@ export class LiveCodex {
     const prior = run.questionReplies.get(questionID);
     if (prior?.requestID === requestID && prior.fingerprint === fingerprint)
       return prior.result;
-    const blocking = run.blockingQuestions.get(questionID);
+    const question = blocking(run).find(({ id }) => id === questionID);
     const request =
-      blocking ??
+      question ??
       pendingAsyncQuestions(run.turns, run.answeredQuestions).find(
         (q) => q.id === questionID,
       );
@@ -564,18 +554,24 @@ export class LiveCodex {
       throw new ServiceError("Invalid question answer.", 400);
 
     const delivery = async () => {
-      if (blocking) {
+      if (question) {
         const response = Object.fromEntries(
           request.questions.map(({ id }) => {
             const answer = answers.get(id);
             return [id, { answers: answer ? [answer] : [] }];
           }),
         );
-        this.rpc().respond(blocking.rpcID, { answers: response });
-        run.blockingQuestions.delete(questionID);
+        this.rpc().respond(question.rpcID, { answers: response });
+        run.pending.delete(question.rpcID);
       } else {
         const text = encodeAsyncReply(request.questions, answers);
-        await this.send(run.thread, requestID, text, {}, [], viewerID, true);
+        await this.send(run.thread, {
+          requestId: requestID,
+          text,
+          images: [],
+          viewerId: viewerID,
+          allowSteering: true,
+        });
         for (const question of request.questions)
           run.answeredQuestions.add(question.id);
       }
@@ -605,16 +601,16 @@ export class LiveCodex {
       await this.waitForChange(run, 3500, signal);
     if (this.viewableRun(id) !== run) return null;
     if (after === this.revision(run)) return {};
-    const snapshot = (run.snapshot ??= {
-      thread: { ...run.thread, live: run.busy },
+    const snapshot = (run.snapshot ??= boundedLiveSnapshot({
+      thread: { ...run.thread, live: !!run.turn },
       revision: this.revision(run),
-      turns: boundedTurns(run.turns),
+      turns: run.turns,
       hasOlderTurns: run.hasOlderTurns,
-      approvals: [...run.approvals.values()]
+      approvals: approvals(run)
         .filter((a) => !a.resolving)
         .map(({ id, title, detail }) => ({ id, title, detail })),
       questions: [
-        ...[...run.blockingQuestions.values()].map(({ id, questions }) => ({
+        ...blocking(run).map(({ id, questions }) => ({
           id,
           questions,
         })),
@@ -622,9 +618,9 @@ export class LiveCodex {
           .reverse()
           .slice(0, 6),
       ],
-      canSend: run.attached,
-      busy: run.busy,
-    });
+      canSend: run.writer === "attached",
+      busy: !!run.turn,
+    }));
     return { snapshot };
   }
 
@@ -649,7 +645,7 @@ export class LiveCodex {
 
   private viewableRun(id: string): Run | undefined {
     const run = this.runs.get(id);
-    return run && !run.releasing && (run.attached || run.busy)
+    return run && !run.releasing && (run.writer === "attached" || run.turn)
       ? run
       : undefined;
   }
@@ -722,12 +718,9 @@ export class LiveCodex {
       revision: 0,
       turns: [],
       hasOlderTurns: false,
-      approvals: new Map(),
-      blockingQuestions: new Map(),
+      pending: new Map(),
       answeredQuestions: new Set(),
       questionReplies: new Map(),
-      busy: false,
-      attached: false,
       actions: new Map(),
       waiters: new Set(),
       lastAccess: Date.now(),
@@ -738,8 +731,8 @@ export class LiveCodex {
   private armIdle(run: Run): void {
     if (
       this.stopped ||
-      run.busy ||
-      run.attaching ||
+      run.turn ||
+      run.writer instanceof Promise ||
       run.releasing ||
       run.ending ||
       run.idle
@@ -748,7 +741,13 @@ export class LiveCodex {
     run.idle = setTimeout(
       () => {
         run.idle = undefined;
-        if (run.busy || run.attaching || run.releasing || run.ending) return;
+        if (
+          run.turn ||
+          run.writer instanceof Promise ||
+          run.releasing ||
+          run.ending
+        )
+          return;
         if (Date.now() < this.idleDeadline(run)) {
           this.armIdle(run);
           return;
@@ -782,7 +781,7 @@ export class LiveCodex {
 
   private async detach(run: Run): Promise<void> {
     const threadId = run.thread.id;
-    if (run.attached)
+    if (run.writer === "attached")
       await this.connection?.request("thread/unsubscribe", { threadId });
     this.runs.delete(threadId);
     for (const wake of run.waiters) wake();
@@ -809,10 +808,9 @@ export class LiveCodex {
       () => {
         this.connection = undefined;
         for (const run of this.runs.values()) {
-          run.attached = false;
-          run.busy = false;
-          run.approvals.clear();
-          run.blockingQuestions.clear();
+          run.writer = undefined;
+          run.turn = undefined;
+          run.pending.clear();
           run.interrupt = undefined;
           for (const turn of run.turns)
             if (turn.state === "running") turn.state = "interrupted";
@@ -832,11 +830,16 @@ export class LiveCodex {
     if (typeof message.id === "string" || typeof message.id === "number") {
       if (message.method === "item/tool/requestUserInput") {
         const questions = blockingQuestions(params.questions);
-        if (!run || !questions.length || run.blockingQuestions.size >= 8) {
+        if (!run || !questions.length || blocking(run).length >= 8) {
           this.connection?.rejectRequest(message.id);
         } else {
           const id = randomUUID();
-          run.blockingQuestions.set(id, { id, rpcID: message.id, questions });
+          run.pending.set(message.id, {
+            kind: "question",
+            id,
+            rpcID: message.id,
+            questions,
+          });
           this.changed(run);
         }
       } else {
@@ -851,6 +854,9 @@ export class LiveCodex {
         const turn = codexTurn(object(params.turn));
         if (!turn) return;
         const existing = run.turns.find((entry) => entry.id === turn.id);
+        // A late completion may update history, but cannot displace the active turn.
+        if (!existing && message.method === "turn/completed" && run.turn)
+          return;
         if (existing) {
           existing.state = turn.state;
           existing.durationMs =
@@ -867,11 +873,12 @@ export class LiveCodex {
             run.hasOlderTurns = true;
           }
         }
-        run.busy = message.method === "turn/started";
         run.thread.updatedAt = Date.now();
-        if (!run.busy) {
-          run.approvals.clear();
-          run.blockingQuestions.clear();
+        if (message.method === "turn/started") {
+          run.turn = { id: turn.id };
+        } else if (run.turn && "id" in run.turn && run.turn.id === turn.id) {
+          run.turn = undefined;
+          run.pending.clear();
           run.interrupt = undefined;
         }
         break;
@@ -945,12 +952,11 @@ export class LiveCodex {
         break;
       }
       case "serverRequest/resolved":
-        for (const [id, approval] of run.approvals) {
-          if (approval.rpcID === params.requestId) run.approvals.delete(id);
-          for (const [id, question] of run.blockingQuestions)
-            if (question.rpcID === params.requestId)
-              run.blockingQuestions.delete(id);
-        }
+        if (
+          typeof params.requestId === "number" ||
+          typeof params.requestId === "string"
+        )
+          run.pending.delete(params.requestId);
         break;
       default:
         return;
@@ -987,7 +993,7 @@ export class LiveCodex {
   ): void {
     if (
       !run ||
-      run.approvals.size >= 8 ||
+      approvals(run).length >= 8 ||
       (method !== "item/commandExecution/requestApproval" &&
         method !== "item/fileChange/requestApproval")
     ) {
@@ -1008,7 +1014,8 @@ export class LiveCodex {
       .join("\n")
       .slice(0, 2000);
     const approvalId = randomUUID();
-    run.approvals.set(approvalId, {
+    run.pending.set(id, {
+      kind: "approval",
       id: approvalId,
       rpcID: id,
       title,
@@ -1117,49 +1124,22 @@ export function installLiveCodexRoutes(app: Express, live: LiveCodex): void {
     res.json({ ok: true });
   });
   app.post("/live-codex/:id/turns", async (req, res) => {
-    const {
-      requestId,
-      text,
-      thread,
-      model,
-      effort,
-      viewerId,
-      images = [],
-      allowSteering = false,
-    } = req.body ?? {};
+    const turn = parseThreadTurn(
+      req.body,
+      (path) =>
+        typeof path === "string" &&
+        path.startsWith("/") &&
+        !path.includes("\0"),
+    );
+    const thread = req.body?.thread;
     if (
+      !turn ||
       !validThreadId(req.params.id) ||
-      (viewerId !== undefined && !validThreadId(viewerId)) ||
-      !validId(requestId) ||
-      typeof text !== "string" ||
-      !Array.isArray(images) ||
-      typeof allowSteering !== "boolean" ||
-      (allowSteering &&
-        (images.length > 0 || model !== undefined || effort !== undefined)) ||
-      images.length > maxThreadImages ||
-      images.some(
-        (image: unknown) =>
-          typeof image !== "string" ||
-          !image.startsWith("/") ||
-          image.includes("\0"),
-      ) ||
-      (!text.trim() && !images.length) ||
-      text.length > 16_000 ||
-      (model !== undefined && !validThreadModelOption(model)) ||
-      (effort !== undefined && !validThreadModelOption(effort)) ||
       thread?.id !== req.params.id ||
       thread?.provider !== "codex"
     )
       throw new ServiceError("Invalid turn request.", 400);
-    await live.send(
-      thread as ThreadSummary,
-      requestId,
-      text,
-      { model, effort },
-      images,
-      viewerId,
-      allowSteering,
-    );
+    await live.send(thread, turn);
     res.json({ ok: true });
   });
   app.post("/live-codex/:id/interrupt", async (req, res) => {

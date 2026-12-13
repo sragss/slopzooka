@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { TerminalConnection } from "../src/terminal-connection.js";
 
-test("terminal rendering serializes checkpoints with output and resumes from rendered cursor", async () => {
+test("terminal rendering serializes checkpoints with output and resumes from rendered cursor", async (t) => {
   const originalSocket = globalThis.WebSocket;
   const originalLocation = Object.getOwnPropertyDescriptor(
     globalThis,
@@ -116,7 +116,12 @@ test("terminal rendering serializes checkpoints with output and resumes from ren
       "",
       "notification delivery does not acknowledge unrendered output",
     );
-    await new Promise((r) => setTimeout(r, 150));
+    await t.waitFor(() =>
+      assert.deepEqual(
+        ws.sent.filter((m) => m.type === "ack").map((m) => m.cursor),
+        [0, 1, 2, 3],
+      ),
+    );
     assert.equal(rendered, "CD");
     assert.deepEqual(operations, [
       "reset",
@@ -128,14 +133,9 @@ test("terminal rendering serializes checkpoints with output and resumes from ren
       "C",
       "D",
     ]);
-    assert.deepEqual(
-      ws.sent.filter((m) => m.type === "ack").map((m) => m.cursor),
-      [0, 1, 2, 3],
-    );
     ws.close();
-    await new Promise((r) => setTimeout(r, 650));
+    await t.waitFor(() => assert.ok(sockets[1]));
     const reconnected = sockets[1]!;
-    assert.ok(reconnected);
     reconnected.receive({
       type: "hello",
       version: 1,

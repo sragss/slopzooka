@@ -10,7 +10,6 @@ struct ThreadsLauncher: View {
 
     @State private var message: String?
     @State private var opening = false
-    @State private var pendingLaunch: (workspace: String, request: String)?
     @State private var pinnedLimit = Self.pageSize
     @State private var recentLimit = Self.pageSize
 
@@ -158,14 +157,11 @@ struct ThreadsLauncher: View {
 
     private func start(_ workspaceID: String) {
         guard !opening else { return }
-        let requestID = pendingLaunch.flatMap { $0.workspace == workspaceID ? $0.request : nil } ?? UUID().uuidString
-        pendingLaunch = (workspaceID, requestID)
         opening = true
         Task {
             defer { opening = false }
             do {
-                try await windows.launchThread(workspaceID: workspaceID, hostID: hostID, requestID: requestID)
-                pendingLaunch = nil
+                try await windows.launchWorkspace(workspaceID: workspaceID, hostID: hostID, action: .open(.codexThread))
                 await load()
             } catch { message = error.localizedDescription }
         }

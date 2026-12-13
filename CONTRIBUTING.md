@@ -168,7 +168,7 @@ xcodebuild -project apps/vision-client/SlopZooka/SlopZooka.xcodeproj \
 | `pnpm build:harness`          | Regenerate browser assets; the subsequent diff check detects uncommitted output                                                                                                               |
 | visionOS simulator build      | Compile the full headset app                                                                                                                                                                  |
 
-The CI window layout replay adds Java, TLC, and a temporary loopback Mac store to the existing native check. See [the model checks and upstream references](verification/README.md) for coverage, limits, and the standalone command.
+CI runs the [model checks and implementation replays](verification/README.md) with Java, TLC and temporary loopback services. The full run also checks that each replay catches a specific fault in a temporary Swift build. Use `pnpm test:launch-model` for a focused run against the original sources.
 
 The macOS WebKit fixtures in `pnpm test` and `pnpm test:terminal-keyboard` run
 offscreen by default. To show the windows during a debugging run, use

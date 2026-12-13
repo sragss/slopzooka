@@ -36,26 +36,13 @@ import {
   type TuiProfile,
 } from "../../../packages/protocol/src/index.js";
 import { SessionServiceClient } from "./session-service-client.js";
-import {
-  CODEX_WORKTREE_CAPABILITY,
-  type ServiceInfo,
-} from "./session-service-protocol.js";
+import { type ServiceInfo } from "./session-service-protocol.js";
 import { Pairing } from "./auth.js";
 import { loadDesktopPath } from "./desktop.js";
 import { DashboardAddress } from "./dashboard-address.js";
 import { CodexThreads } from "./codex-threads.js";
 import { installCodexThreadRoutes } from "./codex-http.js";
 import { installThreadRoutes } from "./thread-http.js";
-import {
-  CODEX_WRITE_ATTACH_CAPABILITY,
-  CODEX_VIEWER_CLOSE_CAPABILITY,
-  CODEX_MODEL_CAPABILITY,
-  CODEX_IMAGE_CAPABILITY,
-  CODEX_BRANCH_CAPABILITY,
-  CODEX_END_CAPABILITY,
-  CODEX_STEER_CAPABILITY,
-  LIVE_CODEX_CAPABILITY,
-} from "./codex-live.js";
 import {
   installWindowLayoutRoutes,
   WindowLayoutStore,
@@ -251,28 +238,9 @@ installThreadRoutes(
   diagnostics.logger("threads"),
   {
     home: workspacePaths().slopzookaHome,
-    supportsLive: () =>
-      sessionServiceAvailable &&
-      sessionStatus?.capabilities?.includes(LIVE_CODEX_CAPABILITY) === true,
+    capabilities: () =>
+      sessionServiceAvailable ? sessionStatus?.capabilities : undefined,
     bindPreview,
-    supportsWriteAttach: () =>
-      sessionStatus?.capabilities?.includes(CODEX_WRITE_ATTACH_CAPABILITY) ===
-      true,
-    supportsViewerClose: () =>
-      sessionStatus?.capabilities?.includes(CODEX_VIEWER_CLOSE_CAPABILITY) ===
-      true,
-    supportsModels: () =>
-      sessionStatus?.capabilities?.includes(CODEX_MODEL_CAPABILITY) === true,
-    supportsImages: () =>
-      sessionStatus?.capabilities?.includes(CODEX_IMAGE_CAPABILITY) === true,
-    supportsWorktree: () =>
-      sessionStatus?.capabilities?.includes(CODEX_WORKTREE_CAPABILITY) === true,
-    supportsBranch: () =>
-      sessionStatus?.capabilities?.includes(CODEX_BRANCH_CAPABILITY) === true,
-    supportsEnd: () =>
-      sessionStatus?.capabilities?.includes(CODEX_END_CAPABILITY) === true,
-    supportsSteering: () =>
-      sessionStatus?.capabilities?.includes(CODEX_STEER_CAPABILITY) === true,
   },
 );
 installBugReportRoutes(app, diagnostics.store.directory, gitHubClient);
@@ -555,19 +523,17 @@ app.post("/api/workspaces/launch", async (req, res) => {
   }
 
   try {
-    const repo = nameWithOwner.startsWith("~local/")
-      ? (await workspaceService.localRepos()).find(
-          (repo) => repo.nameWithOwner === nameWithOwner,
-        )
-      : await gitHubClient.getRepo(nameWithOwner);
-    if (!repo) throw new ServiceError("Local repo not found", 404);
     const result = await workspaceService.launchWorkspace(
-      {
-        nameWithOwner,
-        profile,
-        baseRef,
+      { nameWithOwner, profile, baseRef, requestId: body?.requestId },
+      async () => {
+        if (!nameWithOwner.startsWith("~local/"))
+          return gitHubClient.getRepo(nameWithOwner);
+        const repo = (await workspaceService.localRepos()).find(
+          (r) => r.nameWithOwner === nameWithOwner,
+        );
+        if (!repo) throw new ServiceError("Local repo not found", 404);
+        return repo;
       },
-      repo,
     );
 
     res.status(201).json(result);
@@ -591,6 +557,7 @@ app.post("/api/repos/local", async (req, res) => {
         await workspaceService.createLocalRepo(
           name,
           normalizeProfile(req.body?.profile),
+          req.body?.requestId,
         ),
       );
   } catch (error) {
@@ -603,6 +570,7 @@ app.post("/api/repos/create-and-launch", async (req, res) => {
     | Partial<{
         owner: string;
         repoName: string;
+        requestId: string;
         visibility: "private" | "public";
         profile: TuiProfile | null;
       }>
@@ -628,18 +596,20 @@ app.post("/api/repos/create-and-launch", async (req, res) => {
   }
 
   try {
-    const repo = await gitHubClient.createRepo({
-      owner,
-      repoName,
-      visibility,
-      addReadme: true,
-    });
     const result = await workspaceService.launchWorkspace(
       {
-        nameWithOwner: repo.nameWithOwner,
+        nameWithOwner: owner + "/" + repoName,
         profile,
+        requestId: body?.requestId,
+        createVisibility: visibility,
       },
-      repo,
+      () =>
+        gitHubClient.createRepo({
+          owner,
+          repoName,
+          visibility,
+          addReadme: true,
+        }),
     );
 
     res.status(201).json(result);

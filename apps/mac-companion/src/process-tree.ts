@@ -29,7 +29,8 @@ export async function fileOpenInProcessTree(
 ): Promise<boolean> {
   if (!roots.size || process.platform !== "darwin") return false;
   try {
-    const { stdout } = await run("/usr/sbin/lsof", ["-nP", "-Fp", file], {
+    // On macOS -X checks open descriptors without scanning every process's memory mappings.
+    const { stdout } = await run("/usr/sbin/lsof", ["-XnP", "-Fp", file], {
       timeout: 1000,
       maxBuffer: 4096,
     });

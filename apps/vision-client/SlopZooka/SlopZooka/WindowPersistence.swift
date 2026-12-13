@@ -130,10 +130,16 @@ final class WindowPersistence {
     // Caller serializes synchronization; changes arriving during a request stay in the outbox.
     func synchronize(hostID: String, client: CompanionClient, canPresent: () -> Bool = { false }) async throws {
         if let loadError { throw loadError }
+        guard let route = client.pairedHost(hostID) else { throw CancellationError() }
+        func checkRoute() throws {
+            guard !Task.isCancelled, client.pairedHost(hostID) == route else { throw CancellationError() }
+        }
         let snapshot = try await client.windowLayout(hostID: hostID).validated()
+        try checkRoute()
         if let probe = snapshot.presentationProbe {
             // Evaluate scene readiness after the network reply, not when the request began.
             try? await client.answerPresentationProbe(hostID: hostID, probe: probe, available: canPresent())
+            try checkRoute()
         }
         snapshots[hostID] = snapshot
         let changes = pending[hostID] ?? [:]
@@ -143,6 +149,7 @@ final class WindowPersistence {
         let next = WindowLayout(revision: snapshot.revision, windows: windows(hostID: hostID))
         let saved = changes.isEmpty && next.windows == snapshot.windows.sorted { $0.id < $1.id }
             ? snapshot : try await client.saveWindowLayout(hostID: hostID, layout: next).validated()
+        try checkRoute()
         snapshots[hostID] = saved
         for (id, change) in changes where pending[hostID]?[id] == change { pending[hostID]?.removeValue(forKey: id) }
         if pending[hostID]?.isEmpty == true { pending.removeValue(forKey: hostID) }

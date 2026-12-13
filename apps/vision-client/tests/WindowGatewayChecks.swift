@@ -8,6 +8,10 @@ enum Fixture {
     static var layouts: [String: WindowLayout] = [:]
     static var presentationProbe: String?
     static var presentationReplies: [Bool] = []
+    static var beforeProbeReply: (() async -> Void)?
+    static var loseLaunchReply = false
+    static var threadLaunchIDs: [String] = []
+    static var preparations: [String] = []
     static var beforeLayout: (() async throws -> Void)?
     static var beforePut: (() async -> Void)?
     static var beforePreview: (() async -> Void)?
@@ -49,9 +53,18 @@ enum Fixture {
         let base = origin(request.url!)
         let path = request.url!.path, method = request.httpMethod ?? "GET", body = request.httpBody
         requests.append("\(method) \(path)")
+        if method == "POST", path == "/api/workspaces/launch" {
+            let input = try JSONSerialization.jsonObject(with: body!) as! [String: String]
+            let requestID = input["requestId"]!
+            preparations.append(requestID)
+            return try json(["workspaceId": "worktree-" + requestID, "branchName": "test",
+                "repo": ["nameWithOwner": "test/project", "isPrivate": false, "owner": ["avatarUrl": ""]]], for: request)
+        }
         if method == "POST", path == "/api/threads/codex" {
             let input = try JSONSerialization.jsonObject(with: body!) as! [String: String]
-            precondition(input["workspaceId"] == "codex-directory" && input["requestId"] != nil)
+            precondition(input["workspaceId"] == "codex-directory" || input["workspaceId"] == "worktree-" + input["requestId"]!)
+            threadLaunchIDs.append(input["requestId"]!)
+            if loseLaunchReply { loseLaunchReply = false; throw URLError(.networkConnectionLost) }
             return try json(["thread": ["provider": "codex", "id": "00000000-0000-4000-8000-000000000003",
                 "title": "New thread", "cwd": "/original/folder", "updatedAt": 2000, "canResumeTerminal": true]], for: request)
         }
@@ -73,10 +86,13 @@ enum Fixture {
             return try json(["session": sessionJSON(session)], for: request)
         }
         if method == "POST", path == "/api/workspaces/codex-directory/sessions" {
-            let input = try JSONSerialization.jsonObject(with: body!) as! [String: String]
-            precondition(input["profile"] == "codex")
-            let session = HostSession(id: input["sessionId"]!, workspaceId: "codex-directory", title: "Codex CLI", cwd: "/original/folder")
-            sessions[base.host!, default: []].append(session)
+            let input = try JSONSerialization.jsonObject(with: body!) as! [String: Any]
+            precondition(input["profile"] as? String == "codex" || input["profile"] is NSNull)
+            let session = HostSession(id: input["sessionId"] as! String, workspaceId: "codex-directory", title: "Codex CLI", cwd: "/original/folder")
+            if sessions[base.host!]?.contains(where: { $0.id == session.id }) != true {
+                sessions[base.host!, default: []].append(session)
+            }
+            if loseLaunchReply { loseLaunchReply = false; throw URLError(.networkConnectionLost) }
             return try json(["session": sessionJSON(session)], for: request)
         }
         if method == "POST", path.hasPrefix("/api/threads/"), path.hasSuffix("/viewer-close") {
@@ -143,6 +159,7 @@ enum Fixture {
             precondition(answer["probe"] as? String == presentationProbe)
             precondition(answer["previewReloadAvailable"] as? Bool == true)
             presentationReplies.append(answer["available"] as! Bool)
+            if let callback = beforeProbeReply { beforeProbeReply = nil; await callback() }
             return try json(["ok": true], for: request)
         }
         if path == "/api/window-layout" {
@@ -194,10 +211,12 @@ enum Fixture {
 struct WindowGatewayChecks {
     @MainActor
     static func main() async throws {
-        if let mode = CommandLine.arguments.dropFirst().first, ["--window-layout-replay", "--window-route-replay", "--terminal-command-replay"].contains(mode) {
+        if let mode = CommandLine.arguments.dropFirst().first, ["--window-layout-replay", "--window-route-replay", "--terminal-command-replay", "--launch-replay"].contains(mode) {
             do {
                 if mode == "--window-route-replay" {
                     try await WindowRouteReplay.run(trace: CommandLine.arguments[2])
+                } else if mode == "--launch-replay" {
+                    try await LaunchReplay.run(trace: CommandLine.arguments[2], origin: CommandLine.arguments[3])
                 } else if mode == "--terminal-command-replay" {
                     try await TerminalCommandReplay.run(trace: CommandLine.arguments[2], origin: CommandLine.arguments[3])
                 } else {
@@ -930,6 +949,7 @@ struct WindowGatewayChecks {
         precondition(Fixture.layouts[base.host!]!.windows.isEmpty, "Availability repair must not create desired-open intent")
         print("PASS: remote reopen survives late observations, unpaired Macs cannot poison recovery, and restored previews show route availability")
         try await checkPresentationReadiness()
+        try await checkDelayedProbe()
         try await checkPreviewRenameRebase()
 
         try await checkCodexResume()
@@ -1105,25 +1125,51 @@ struct WindowGatewayChecks {
         await until { Fixture.closedThreadViewers == [viewerID.uuidString] }
         print("PASS: Codex resumes preserve retry identity, and explicit thread close retires only the old viewer")
 
-        let launch = threadGateway.launcher.launchWindow!
-        try await launch("codex-directory", "other-host", .open(.codexThread))
+        func retry(_ target: LaunchTarget) async throws {
+            Fixture.loseLaunchReply = true
+            do {
+                try await threadGateway.launchWorkspace(workspaceID: "codex-directory", hostID: "other-host", action: .open(target))
+                preconditionFailure("Expected a lost launch reply")
+            } catch let error as URLError where error.code == .networkConnectionLost {}
+            try await threadGateway.launchWorkspace(workspaceID: "codex-directory", hostID: "other-host", action: .open(target))
+        }
+        try await retry(.codexThread)
         precondition(restoredThreads.last?.kind == .thread)
         precondition(!Fixture.requests.contains("POST /api/workspaces/codex-directory/sessions"))
-        try await launch("codex-directory", "other-host", .open(.codex))
+        try await retry(.codex)
         precondition(restoredThreads.last?.kind == .terminal)
-        precondition(Fixture.requests.filter { $0 == "POST /api/threads/codex" }.count == 1)
+        precondition(Fixture.threadLaunchIDs.count == 2 && Set(Fixture.threadLaunchIDs).count == 1)
+        precondition(Fixture.sessions[elsewhere.host!]?.count == 1)
+        try await threadGateway.newShell(for: restoredThreads.last!.id)
+        precondition(Fixture.sessions[elsewhere.host!]?.count == 2, "New Shell must have a fresh ID")
         print("PASS: Codex and Codex CLI open different windows in the selected worktree")
         Fixture.loseToolReply = true
         do {
-            try await launch("codex-directory", "other-host", .shared(.claude))
+            try await threadGateway.launchWorkspace(workspaceID: "codex-directory", hostID: "other-host", action: .shared(.claude))
             preconditionFailure("Expected a lost terminal response")
         } catch {}
-        try await launch("codex-directory", "other-host", .shared(.claude))
-        precondition(Fixture.worktreeIDs == Fixture.toolIDs && Fixture.toolIDs.count == 2)
+        try await threadGateway.launchWorkspace(workspaceID: "codex-directory", hostID: "other-host", action: .shared(.claude))
+        precondition(Fixture.toolIDs.count == 2 && Fixture.worktreeIDs == [Fixture.toolIDs[0]])
         precondition(Fixture.toolIDs[0] == Fixture.toolIDs[1])
-        try await launch("codex-directory", "other-host", .shared(.claude))
-        precondition(Fixture.toolIDs[2] != Fixture.toolIDs[1])
+        try await threadGateway.launchWorkspace(workspaceID: "codex-directory", hostID: "other-host", action: .shared(.claude))
+        precondition(Fixture.toolIDs[2] != Fixture.toolIDs[1] && Fixture.worktreeIDs == [Fixture.toolIDs[0], Fixture.toolIDs[2]])
         print("PASS: shared worktree and terminal reuse one ID through a lost reply and retire it after success")
+
+        // Repos loses the reply. Threads completes the launch for that same
+        // worktree. The next tap in Repos must start a fresh launch.
+        let repo = RecentRepoSummary(nameWithOwner: "test/project", isPrivate: false,
+            defaultBranch: "main", owner: .init(avatarUrl: ""))
+        threadGateway.launcher.selectedTool = .codexThread
+        Fixture.loseLaunchReply = true
+        await threadGateway.launcher.launch(repo)
+        let first = Fixture.preparations[0]
+        try await threadGateway.launchWorkspace(workspaceID: "worktree-" + first, hostID: "other-host", action: .open(.codexThread))
+        await threadGateway.launcher.launch(repo)
+        guard Set(Fixture.preparations).count == 2,
+              Fixture.threadLaunchIDs.suffix(3) == [first, first, Fixture.preparations[1]] else {
+            throw CompanionError(message: "Threads acknowledged the launch but Repos reused its ID")
+        }
+        print("PASS: completing a repo launch through Threads retires the shared request ID")
     }
 
     @MainActor
@@ -1151,6 +1197,57 @@ struct WindowGatewayChecks {
         precondition(Fixture.layouts["fixture.invalid"]!.windows.isEmpty && Fixture.layouts["fixture.invalid"]!.presentationProbe == nil,
             "Availability creates no desired windows or persisted challenges")
         print("PASS: fresh presentation probes follow active scene adapters, survive launcher closure, and reject background/late readiness")
+    }
+
+    @MainActor
+    static func checkDelayedProbe() async throws {
+        let suite = "DelayedProbe.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite); Fixture.presentationProbe = nil }
+        let client = Fixture.api
+        let store = WindowPersistence(defaults: defaults)
+        let gateway = WindowGateway(persistence: store, client: client)
+        client.onConnected = nil
+        let host = client.current!.id
+        let first = URL(string: "http://fixture.invalid:7777")!
+        let second = URL(string: "http://probe.invalid:7777")!
+        defer { Fixture.layouts[first.host!] = nil; Fixture.layouts[second.host!] = nil }
+        let stale = WindowRecord(id: "stale", kind: .terminal, targetID: "stale")
+        let local = WindowRecord(id: "local", kind: .terminal, targetID: "local")
+        var commands: [WindowCommand] = []
+        gateway.attachPresenter(UUID()) { commands.append($0) }
+        Fixture.layouts[first.host!] = WindowLayout(windows: [stale])
+        Fixture.presentationProbe = UUID().uuidString
+        var release: CheckedContinuation<Void, Never>?
+        Fixture.beforeProbeReply = { await withCheckedContinuation { release = $0 } }
+        let old = Task { await client.refreshSessions() }
+        await until { release != nil }
+        let replies = Fixture.presentationReplies.count
+        try client.accept(fixtureHealth("secondary", endpoint: second), endpoint: second, authenticated: true)
+        await client.refreshSessions()
+        precondition(Fixture.presentationReplies.count > replies, "Another Mac must be able to answer while the first is held")
+        Fixture.layouts[first.host!] = WindowLayout()
+        try client.accept(fixtureHealth(host, endpoint: first), endpoint: first, authenticated: true)
+        await client.refreshSessions()
+        precondition(Fixture.presentationReplies.count >= replies + 2, "The new revision must supersede the old probe")
+        try store.set(WindowReference(hostID: host, window: local), isOpen: true)
+        release!.resume()
+        await old.value
+        precondition(commands.isEmpty && store.windows(hostID: host) == [local])
+        precondition(Fixture.layouts[first.host!]!.windows.isEmpty && WindowPersistence(defaults: defaults).windows(hostID: host) == [local])
+        await client.refreshSessions()
+        precondition(Fixture.layouts[first.host!]!.windows == [local] && commands == [.open(local)])
+        // A reopen during a held close needs a follow-up save without another poll.
+        var finishClose: CheckedContinuation<Void, Never>?
+        Fixture.beforePut = { await withCheckedContinuation { finishClose = $0 } }
+        gateway.close(id: local.id)
+        await until { finishClose != nil }
+        try gateway.open(id: local.id)
+        finishClose!.resume()
+        await until { Fixture.layouts[first.host!]?.revision == 3 }
+        precondition(Fixture.layouts[first.host!]!.windows == [local])
+        precondition(commands == [.open(local), .close(local), .open(local)])
+        print("PASS: retired probes cannot present or save, and overlapping changes flush on the current route")
     }
 
     @MainActor

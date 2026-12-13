@@ -1,4 +1,5 @@
-import { execFile, execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -13,6 +14,7 @@ import {
   WindowLayoutStore,
 } from "../src/window-layout.js";
 
+import { replayLaunch } from "./launch-replay.js";
 import { replayTerminal } from "./terminal-command-replay.js";
 
 const spec = fileURLToPath(
@@ -90,7 +92,7 @@ function eventLabel([event, window]: Event) {
 
 function generatedTraces(log: string, wide: boolean) {
   const [[, root, initial]] = z
-    .array(z.tuple([z.literal("LAYOUT_ROOT"), z.string(), observationRow]))
+    .tuple([z.tuple([z.literal("LAYOUT_ROOT"), z.string(), observationRow])])
     .parse(traceTuples(log, "LAYOUT_ROOT"));
   const edgeRow = z.tuple([
     z.literal("LAYOUT_EDGE"),
@@ -197,6 +199,7 @@ function generatedTraces(log: string, wide: boolean) {
     }
     if (!score && !wide) break;
     const [candidate] = candidates.splice(best, 1);
+    assert.ok(candidate, "Missing selected layout trace");
     for (const feature of candidate.coverage) covered.add(feature);
     plans.push({
       name: `generated ${candidate.edges.map(({ event }) => eventLabel(event)).join(" → ")}`,
@@ -216,7 +219,7 @@ function generatedTraces(log: string, wide: boolean) {
   return plans;
 }
 
-async function replayLayout(binary: string, scratch: string, jar: string) {
+async function replayLayout(scratch: string, jar: string) {
   const module = path.join(spec, "LayoutSync.tla");
   const graph = checkModel(
     jar,
@@ -229,13 +232,15 @@ async function replayLayout(binary: string, scratch: string, jar: string) {
     ...traces(checkModel(jar, scratch, module, "LayoutReplay")),
     ...generatedTraces(graph, process.env.SLOPZOOKA_LAYOUT_EXPLORE === "wide"),
   ];
-  // Use a fresh store for each batch to respect the Mac's client partition limit.
-  for (let i = 0; i < plans.length; i += 48) {
-    const batch = await fs.mkdtemp(path.join(scratch, "layout-"));
-    const replay = path.join(batch, "trace.json");
-    await fs.writeFile(replay, JSON.stringify(plans.slice(i, i + 48)));
-    await replayLayoutBatch(binary, batch, replay);
-  }
+  return async (binary: string) => {
+    // Use a fresh store for each batch to respect the Mac's client partition limit.
+    for (let i = 0; i < plans.length; i += 48) {
+      const batch = await fs.mkdtemp(path.join(scratch, "layout-"));
+      const replay = path.join(batch, "trace.json");
+      await fs.writeFile(replay, JSON.stringify(plans.slice(i, i + 48)));
+      await replayLayoutBatch(binary, batch, replay);
+    }
+  };
 }
 
 async function replayLayoutBatch(
@@ -268,7 +273,7 @@ async function replayLayoutBatch(
   }
 }
 
-async function replayRoute(binary: string, scratch: string, jar: string) {
+async function replayRoute(scratch: string, jar: string) {
   const module = path.resolve(spec, "../window-route/WindowRoute.tla");
   checkModel(jar, scratch, module, "WindowRoute");
   const row = z.tuple([
@@ -289,11 +294,14 @@ async function replayRoute(binary: string, scratch: string, jar: string) {
   });
   const replay = path.join(scratch, "routes.json");
   await fs.writeFile(replay, JSON.stringify(steps));
-  const output = execFileSync(binary, ["--window-route-replay", replay], {
-    encoding: "utf8",
-    timeout: 15_000,
-  });
-  process.stdout.write(output);
+  return async (binary: string) => {
+    const output = await promisify(execFile)(
+      binary,
+      ["--window-route-replay", replay],
+      { timeout: 15_000 },
+    );
+    process.stdout.write(output.stdout);
+  };
 }
 
 const binary = process.argv[2];
@@ -303,12 +311,30 @@ const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "slz-window-model-"));
 try {
   const start = performance.now();
   const jar = await resolveTlc(scratch);
-  const only = process.argv[3];
-  if (!only || only === "--layout-only")
-    await replayLayout(binary, scratch, jar);
-  if (!only || only === "--route-only") await replayRoute(binary, scratch, jar);
-  if (!only || only === "--terminal-only")
-    await replayTerminal(binary, scratch, jar);
+  const [only, faulty] = process.argv.slice(3);
+  const checks = [
+    [
+      "layout",
+      replayLayout,
+      /newer_close step 5 .*effective headset windows expected/,
+    ],
+    ["route", replayRoute, /reply expected cancelled, got accepted/],
+    ["terminal", replayTerminal, /retry changed command identity/],
+    [
+      "launch",
+      replayLaunch,
+      /loseWorkspace .*ok .*\[requests, worktrees, sessions, opens\] \[2, 2,/,
+    ],
+  ] as const;
+  for (const [name, prepare, failure] of checks) {
+    if (only && only !== "--all" && only !== "--" + name + "-only") continue;
+    const run = await prepare(scratch, jar);
+    await run(binary);
+    if (faulty) {
+      await assert.rejects(run(faulty), failure);
+      console.log("PASS: " + name + " replay rejected its injected regression");
+    }
+  }
   console.log(
     `Model checks and replays took ${((performance.now() - start) / 1000).toFixed(2)}s`,
   );

@@ -5,7 +5,8 @@ import Foundation
 @MainActor
 enum Fixture {
     static var pending: [CheckedContinuation<Void, Never>] = []
-    static var sessionRequests = 0
+    static var sessionIDs: [String] = []
+    static var creationIDs: [String] = []
     static var pairRequests = 0
     static var pendingPair: CheckedContinuation<Void, Never>?
     static var healthRequests: [URL] = []
@@ -27,14 +28,24 @@ enum Fixture {
                 "logFilePath": health.logFilePath], for: request)
         }
         if path == "/api/repos/create-and-launch" {
-            await withCheckedContinuation { pending.append($0) }
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            creationIDs.append(body["requestId"] as! String)
+            if creationIDs.count <= 2 { await withCheckedContinuation { pending.append($0) } }
             return try json(["localCheckoutPath": "/fixture", "worktreePath": "/fixture", "branchName": "test",
                 "baseRef": "main", "wasCloned": false, "workspaceId": "fixture",
                 "repo": ["name": "fixture", "nameWithOwner": "test/fixture", "url": "", "sshUrl": "",
                     "pushedAt": "2026-01-01T00:00:00Z", "isPrivate": true, "defaultBranch": "main",
                     "owner": ["login": "test", "avatarUrl": ""]]], for: request)
         }
-        if path.hasSuffix("/sessions") { sessionRequests += 1 }
+        if path == "/api/workspaces/fixture/sessions" {
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            let id = body["sessionId"] as! String
+            sessionIDs.append(id)
+            if sessionIDs.count > 1 {
+                let session = HostSession(id: id, workspaceId: "fixture", title: "Shell", cwd: "/fixture")
+                return try json(["session": sessionJSON(session)], for: request)
+            }
+        }
         throw CompanionError(message: "fixture failure")
     }
 }
@@ -82,10 +93,10 @@ struct LauncherStateChecks {
         precondition(LaunchTarget.allCases.filter { $0 != .codexThread }.allSatisfy {
             $0.openTitle.hasPrefix("Open") && $0.openTitle.contains($0.title)
         }, "Each worktree action must identify the tool it actually launches")
-        let state = LauncherState(client: Fixture.api)
-        state.launchWindow = { workspaceID, hostID, _ in
-            _ = try await state.client.launchSession(hostID: hostID, workspaceID: workspaceID, sessionID: "fixture-session", profile: nil)
-        }
+        let gateway = WindowGateway(persistence: WindowPersistence(defaults: CompanionTestPreferences.defaults), client: Fixture.api)
+        defer { withExtendedLifetime(gateway) {} }
+        let state = gateway.launcher
+        state.selectedTool = .terminal
         let fixtureBase = URL(string: "http://fixture.invalid")!
         try! state.client.accept(fixtureHealth("fixture", endpoint: fixtureBase), endpoint: fixtureBase, authenticated: true)
         state.client.host = "fixture.invalid"
@@ -101,12 +112,19 @@ struct LauncherStateChecks {
         let firstResult = await first.value
         precondition(!firstResult)
         precondition(state.isCreatingRepo, "An old completion must not unlock a newer operation")
-        precondition(Fixture.sessionRequests == 0, "Cancellation must not launch a late terminal")
+        precondition(Fixture.sessionIDs.isEmpty, "Cancellation must not launch a late terminal")
         Fixture.pending[1].resume()
         let secondResult = await second.value
         precondition(!secondResult)
         precondition(!state.isMutatingWorkspace)
         precondition(state.repoCreationError == "fixture failure", "Creation errors must remain visible inside the sheet")
+
+        let retried = await state.createRepoAndLaunch(owner: "test", repoName: "two", isPrivate: true)
+        precondition(retried && Fixture.creationIDs.count == 2 && Fixture.sessionIDs == [Fixture.creationIDs[1], Fixture.creationIDs[1]],
+            "Retry must reuse the prepared repo and launch identity")
+        let fresh = await state.createRepoAndLaunch(owner: "test", repoName: "two", isPrivate: true)
+        precondition(fresh && Set(Fixture.creationIDs).count == 3 && Fixture.sessionIDs.suffix(2) == Fixture.creationIDs.suffix(2),
+            "Acknowledgement must retire the pending identity")
 
         state.client.host = "fixture.invalid:17777"
         let pairingBase = URL(string: "http://fixture.invalid:17777")!

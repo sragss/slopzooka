@@ -1,3 +1,4 @@
+import { regressionSources } from "./model-regressions.mjs";
 import { swiftSources } from "./swift-sources.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
@@ -12,6 +13,7 @@ const binary = path.join(temporary, "checks");
 const replayMode = new Map([
   ["--window-layout-model-only", "--layout-only"],
   ["--window-route-model-only", "--route-only"],
+  ["--launch-model-only", "--launch-only"],
   ["--terminal-command-model-only", "--terminal-only"],
 ]);
 const focused = process.argv.find((argument) => replayMode.has(argument));
@@ -23,27 +25,26 @@ const companionSources = [
   "CompanionModels",
   "WindowPersistence",
 ];
+const gatewaySources = [
+  ...companionSources,
+  "WindowGateway",
+  "CoordinatorState",
+  "TerminalNotifications",
+  "TerminalVoiceController",
+  "ImmersiveWorkspaceState",
+  "LauncherState",
+  "LauncherWidgetProject",
+];
 const suites = {
   DiagnosticsChecks: [...companionSources, "BugReportState"],
   CompanionClientChecks: companionSources,
   CoordinatorChecks: [...companionSources, "CoordinatorState", "TerminalVoiceController"],
   LauncherStateChecks: [
-    ...companionSources,
-    "LauncherState",
-    "LauncherWidgetProject",
+    ...gatewaySources,
     "TerminalNavigation",
     "SpeechEndpoint",
   ],
-  WindowGatewayChecks: [
-    ...companionSources,
-    "WindowGateway",
-    "CoordinatorState",
-    "TerminalNotifications",
-    "TerminalVoiceController",
-    "ImmersiveWorkspaceState",
-    "LauncherState",
-    "LauncherWidgetProject",
-  ],
+  WindowGatewayChecks: gatewaySources,
   ImmersiveWorkspaceChecks: ["ImmersiveWorkspaceState"],
   TerminalVoiceChecks: ["TerminalVoiceController", "SpeechRecognitionSegment"],
   SpeechCaptureWorkerChecks: ["SpeechCaptureWorker"],
@@ -54,40 +55,37 @@ const suites = {
 try {
   for (const [suite, sources] of Object.entries(suites)) {
     if (replayOnly && suite !== "WindowGatewayChecks") continue;
-    execFileSync(
-      "xcrun",
-      [
-        "swiftc",
-        "-swift-version",
-        "5",
-        "-parse-as-library",
-        // Compile each test module in one pass, still using the default -Onone.
-        "-whole-module-optimization",
-        ...(sources.includes("CompanionTransport") ? [path.join(root, "packages/transport/NativeStream.swift")] : []),
-        ...sharedSources,
-        ...sources.map((name) =>
-          path.join(
-            root,
-            `apps/vision-client/SlopZooka/SlopZooka/${name}.swift`,
-          ),
+    const inputs = [
+      "swiftc",
+      "-swift-version",
+      "5",
+      "-parse-as-library",
+      // Compile each test module in one pass, still using the default -Onone.
+      "-whole-module-optimization",
+      ...(sources.includes("CompanionTransport") ? [path.join(root, "packages/transport/NativeStream.swift")] : []),
+      ...sharedSources,
+      ...sources.map((name) =>
+        path.join(
+          root,
+          `apps/vision-client/SlopZooka/SlopZooka/${name}.swift`,
         ),
-        ...(sources.includes("CompanionClient")
-          ? [
-              path.join(
-                root,
-                "apps/vision-client/tests/CompanionTestTransport.swift",
-              ),
-            ]
-          : []),
-        ...(suite === "WindowGatewayChecks"
-          ? ["WindowLayoutReplay", "WindowRouteReplay", "TerminalCommandReplay"].map((name) => path.join(root, `apps/vision-client/tests/${name}.swift`))
-          : []),
-        path.join(root, `apps/vision-client/tests/${suite}.swift`),
-        "-o",
-        binary,
-      ],
-      { stdio: "inherit", timeout: 60_000 },
-    );
+      ),
+      ...(sources.includes("CompanionClient")
+        ? [
+            path.join(
+              root,
+              "apps/vision-client/tests/CompanionTestTransport.swift",
+            ),
+          ]
+        : []),
+      ...(suite === "WindowGatewayChecks"
+        ? ["WindowLayoutReplay", "WindowRouteReplay", "TerminalCommandReplay", "LaunchReplay"].map((name) => path.join(root, `apps/vision-client/tests/${name}.swift`))
+        : []),
+      path.join(root, `apps/vision-client/tests/${suite}.swift`),
+    ];
+    const compile = (files, output) => execFileSync("xcrun", [...files, "-o", output],
+      { stdio: "inherit", timeout: 60_000 });
+    compile(inputs, binary);
     const args =
       suite === "DiagnosticsChecks"
         ? [
@@ -125,10 +123,13 @@ try {
         : {}),
     });
     if (replay && suite === "WindowGatewayChecks") {
+      const mode = focused ? replayMode.get(focused) : "--all";
+      const faulty = path.join(temporary, "regressions");
+      if (!focused) compile(await regressionSources(inputs, temporary), faulty);
       execFileSync(
         "pnpm",
-        ["--filter", "@slz/mac-companion", "exec", "tsx", "test/window-layout-replay.ts", binary,
-          ...(focused ? [replayMode.get(focused)] : [])],
+        ["--filter", "@slz/mac-companion", "exec", "tsx", "test/window-layout-replay.ts", binary, mode,
+          ...(!focused ? [faulty] : [])],
         { cwd: root, stdio: "inherit", timeout: 120_000 },
       );
     }

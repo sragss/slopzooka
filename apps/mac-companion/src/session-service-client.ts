@@ -9,10 +9,16 @@ import { WebSocket } from "ws";
 import { ServiceError } from "./errors.js";
 import { logContext, type Logger } from "./logger.js";
 import { resolveLogDir } from "./log-store.js";
+import type {
+  ThreadSummary,
+  ThreadUpdate,
+} from "../../../packages/protocol/src/threads.js";
 import type { ServerMessage } from "../../../packages/protocol/src/index.js";
 import {
   SESSION_SERVICE_VERSION,
-  CODEX_WORKTREE_CAPABILITY,
+  SESSION_SERVICE_MAX_RESPONSE_BYTES,
+  threadCapabilities,
+  type ThreadTurnRequest,
   CODEX_RESUME_CAPABILITY,
   PREVIEW_ROUTE_CAPABILITY,
   CLAUDE_RESUME_CAPABILITY,
@@ -175,7 +181,7 @@ export class SessionServiceClient {
         : undefined;
     if (
       launch.codexWorktree &&
-      !capabilities?.includes(CODEX_WORKTREE_CAPABILITY)
+      !capabilities?.includes(threadCapabilities.worktree)
     )
       throw new ServiceError(
         "Native worktrees require an updated session service. Restart it when you are ready to end existing terminals.",
@@ -254,6 +260,35 @@ export class SessionServiceClient {
     }
     throw new ServiceError("Session service is still stopping", 503);
   }
+  async liveThread(
+    id: string,
+    poll?: { after: string; viewer: string },
+    signal?: AbortSignal,
+  ): Promise<ThreadUpdate | null> {
+    const query = poll ? "?" + new URLSearchParams(poll) : "";
+    const { update } = await this.request<{ update: ThreadUpdate | null }>(
+      `/live-codex/${id}${query}`,
+      "GET",
+      undefined,
+      5000,
+      signal,
+    );
+    return update;
+  }
+
+  sendTurn(
+    thread: ThreadSummary,
+    turn: ThreadTurnRequest,
+  ): Promise<{ ok: true }> {
+    // Allow the 30s App Server RPC to complete inside the native 60s deadline.
+    return this.request(
+      `/live-codex/${thread.id}/turns`,
+      "POST",
+      { ...turn, thread },
+      45_000,
+    );
+  }
+
   request<T = unknown>(
     route: string,
     method = "GET",
@@ -290,7 +325,7 @@ export class SessionServiceClient {
           let length = 0;
           response.on("data", (chunk: Buffer) => {
             length += chunk.length;
-            if (length > 256 * 1024)
+            if (length > SESSION_SERVICE_MAX_RESPONSE_BYTES)
               request.destroy(new Error("Session service response too large"));
             else chunks.push(chunk);
           });

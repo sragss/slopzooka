@@ -74,33 +74,36 @@ final class WindowGateway: ObservableObject {
     @Published private(set) var persistenceError: String?
     private var companionInstances: [String: (route: UUID, process: String?)] = [:]
     private var presenters: [UUID: (WindowCommand) -> Void] = [:]
-    private var isSynchronizing = false
+    private struct LayoutSync {
+        let route: ConnectedHost
+        let task: Task<Void, Never>
+        var refresh = false
+    }
+    private var layoutSyncs: [String: LayoutSync] = [:]
+    private var layoutErrors: [String: String] = [:]
     private var closeRevision = 0
-    // Retain uncertain launch intent so a retry uses the same server operation.
-    private var threadResumeIDs: [String: String] = [:]
-    private struct BranchRequest: Hashable {
-        let source: ThreadWindowTarget
-        let worktree: Bool
+    private enum Launch: Hashable {
+        case project(String, LauncherState.WorkspaceSource, LaunchTarget)
+        case workspace(String, String, WorktreeAction)
+        case resume(ThreadWindowTarget)
+        case branch(ThreadWindowTarget, worktree: Bool)
     }
-    private var branchRequests: [BranchRequest: String] = [:]
-    private struct WorktreeRequest: Hashable {
-        let hostID: String
-        let sourceID: String
-        let action: WorktreeAction
+    private final class PendingLaunch {
+        let id = UUID().uuidString
+        var workspace: LaunchWorkspaceResponse?
+        var inFlight = false
     }
-    private var worktreeRequests: [WorktreeRequest: String] = [:]
-    private var branching: Set<ThreadWindowTarget> = []
+    private var pendingLaunches: [Launch: PendingLaunch] = [:]
 
     init(persistence: WindowPersistence? = nil, client: CompanionClient? = nil) {
         self.client = client ?? CompanionClient()
         self.launcher = LauncherState(client: self.client)
         self.persistence = persistence ?? WindowPersistence()
-        launcher.launchWindow = { [weak self] sourceID, hostID, action in
-            guard let self else { throw CancellationError() }
-            try await self.launchWorktree(WorktreeRequest(hostID: hostID, sourceID: sourceID, action: action))
-        }
+        launcher.gateway = self
         self.client.onRouteRetiring = { [weak self] hostID in
             guard let self else { return }
+            self.layoutSyncs.removeValue(forKey: hostID)?.task.cancel()
+            self.layoutErrors[hostID] = nil
             self.codexWriters.removeValue(forKey: hostID)
             for (id, window) in self.windows where window.reference?.hostID == hostID {
                 self.windows[id]?.invalidateContent()
@@ -136,7 +139,8 @@ final class WindowGateway: ObservableObject {
                 self.markTerminalUnavailable(id: id)
             }
             for session in sessions { self.registerTerminal(session, hostID: hostID) }
-            await self.synchronize()
+            self.refreshLayouts(except: hostID)
+            await self.synchronize(hostID: hostID)?.value
         }
     }
 
@@ -196,7 +200,7 @@ final class WindowGateway: ObservableObject {
         let name = try validatedName(WindowName.trimmedPreviewLabel(name))
         let updated = try persistence.rename(reference, name: name)
         windows[id]?.reference = updated
-        Task { await synchronize() }
+        synchronize(hostID: reference.hostID)
     }
     private func validatedName(_ name: String) throws -> String {
         guard WindowName.isValid(name) else {
@@ -233,7 +237,7 @@ final class WindowGateway: ObservableObject {
         window.attemptedPreviewRecovery = true
         windows[id] = window
         log.info("preview.connection.recovering", ["windowId": id, "hostId": window.reference?.hostID ?? ""])
-        Task { await synchronize() }
+        if let hostID = window.reference?.hostID { synchronize(hostID: hostID) }
     }
     func updateTerminalLoadState(id: String, loadState: TerminalLoadState) {
         if windows[id]?.terminal != nil, windows[id]?.loadState != loadState { windows[id]?.loadState = loadState }
@@ -312,35 +316,89 @@ final class WindowGateway: ObservableObject {
         windows[id]?.error = nil
         prepareThreadViewer(reference.window)
         present(reference.window, explicit: true)
-        Task { await synchronize() }
+        synchronize(hostID: reference.hostID)
     }
-    func openThread(_ thread: ThreadSummary, hostID: String) throws {
-        try openThread(ThreadWindowTarget(hostID: hostID, provider: thread.provider, threadID: thread.id))
+    func openThread(_ thread: ThreadSummary, hostID: String, startedAt: Int? = nil) throws {
+        try openThread(ThreadWindowTarget(hostID: hostID, provider: thread.provider, threadID: thread.id), startedAt: startedAt)
     }
-    func openThread(_ source: ThreadWindowTarget) throws {
+    func openThread(_ source: ThreadWindowTarget, startedAt: Int? = nil) throws {
         guard UUID(uuidString: source.threadID) != nil else { throw CompanionError(message: "Invalid thread identifier.") }
         let hostID = source.hostID
         let target = "\(source.provider.rawValue):\(source.threadID)"
         let id = "\(hostID):thread:\(target)"
+        if let startedAt, (windows[id]?.lastCloseRevision ?? 0) > startedAt { return }
         remember(WindowReference(hostID: hostID, window: WindowRecord(id: id, kind: .thread, targetID: target)))
         try open(id: id)
     }
-    func launchThread(workspaceID: String, hostID: String, requestID: String = UUID().uuidString) async throws {
-        let response = try await client.createThread(hostID: hostID, workspaceID: workspaceID, requestID: requestID)
-        try Task.checkCancellation()
+    // One entry owns both mutations. The workspace becomes another way
+    // to find that entry once the Mac has acknowledged preparation.
+    private func launch<Result>(_ intent: Launch, perform: (PendingLaunch, Int) async throws -> Result) async throws -> Result {
+        let pending = pendingLaunches[intent] ?? PendingLaunch()
+        guard !pending.inFlight else { throw CompanionError(message: "Launch already in progress") }
+        pendingLaunches[intent] = pending
+        pending.inFlight = true
+        defer { pending.inFlight = false }
+        do {
+            let result = try await perform(pending, closeRevision)
+            pendingLaunches[intent] = nil
+            return result
+        } catch {
+            // A failed session start must not repeat a completed repo creation.
+            if pending.workspace == nil, let status = (error as? CompanionError)?.statusCode, status == 400 || status == 409 {
+                pendingLaunches[intent] = nil
+            }
+            throw error
+        }
+    }
+
+    func launchProject(_ source: LauncherState.WorkspaceSource, hostID: String, target: LaunchTarget) async throws -> LaunchWorkspaceResponse {
+        try await launch(.project(hostID, source, target)) { pending, startedAt in
+            if pending.workspace == nil {
+                pending.workspace = try await launcher.prepare(source, hostID: hostID, target: target, requestID: pending.id)
+            }
+            guard let workspace = pending.workspace else { throw CancellationError() }
+            try await start(workspace.workspaceId, hostID: hostID, target: target, id: pending.id, startedAt: startedAt)
+            return workspace
+        }
+    }
+
+    func launchWorkspace(workspaceID: String, hostID: String, action: WorktreeAction) async throws {
         guard client.current?.id == hostID else { throw CancellationError() }
-        try openThread(response.thread, hostID: hostID)
+        let target = action.target
+        if case .shared = action {
+            _ = try await launchProject(.shared(workspaceID), hostID: hostID, target: target)
+            return
+        }
+        let prepared = pendingLaunches.first { intent, pending in
+            guard case .open = action, case .project(hostID, _, target) = intent else { return false }
+            return pending.workspace?.workspaceId == workspaceID
+        }
+        try await launch(prepared?.key ?? .workspace(hostID, workspaceID, action)) { pending, startedAt in
+            try await start(workspaceID, hostID: hostID, target: target, id: pending.id, startedAt: startedAt,
+                            codexWorktree: action == .nativeCodex)
+        }
+    }
+
+    private func start(_ workspaceID: String, hostID: String, target: LaunchTarget, id: String, startedAt: Int,
+                       codexWorktree: Bool = false) async throws {
+        try Task.checkCancellation()
+        guard let selected = client.current, selected.id == hostID else { throw CancellationError() }
+        if target == .codexThread {
+            let result = try await client.createThread(hostID: hostID, workspaceID: workspaceID, requestID: id)
+            try Task.checkCancellation()
+            guard client.current == selected else { throw CancellationError() }
+            try openThread(result.thread, hostID: hostID, startedAt: startedAt)
+        } else {
+            try await launchTerminal(workspaceID: workspaceID, hostID: hostID, profile: target.workspaceProfile,
+                sessionID: id, selected: selected, codexWorktree: codexWorktree)
+        }
     }
     func branchThread(_ source: ThreadWindowTarget, worktree: Bool = false) async throws {
-        guard branching.insert(source).inserted else { return }
-        defer { branching.remove(source) }
-        let key = BranchRequest(source: source, worktree: worktree)
-        let requestID = branchRequests[key] ?? UUID().uuidString
-        branchRequests[key] = requestID
-        let response = try await client.branchThread(source, requestID: requestID, worktree: worktree)
-        try Task.checkCancellation()
-        try openThread(response.thread, hostID: source.hostID)
-        branchRequests[key] = nil
+        try await launch(.branch(source, worktree: worktree)) { pending, startedAt in
+            let response = try await client.branchThread(source, requestID: pending.id, worktree: worktree)
+            try Task.checkCancellation()
+            try openThread(response.thread, hostID: source.hostID, startedAt: startedAt)
+        }
         if worktree { await launcher.loadWorkspaces(hostID: source.hostID) }
     }
     func threadTarget(for id: String) -> ThreadWindowTarget? {
@@ -356,24 +414,10 @@ final class WindowGateway: ObservableObject {
     }
     func resumeThreadTerminal(_ thread: ThreadSummary, hostID: String) async throws {
         let target = ThreadWindowTarget(hostID: hostID, provider: thread.provider, threadID: thread.id)
-        let startedAtCloseRevision = closeRevision
-        let key = "\(hostID)/\(thread.key)"
-        let requestID = threadResumeIDs[key] ?? UUID().uuidString
-        threadResumeIDs[key] = requestID
-        do {
-            let result = try await client.resumeThreadTerminal(target, sessionID: requestID)
-            try Task.checkCancellation()
-            guard client.current?.id == hostID else { throw CancellationError() }
-            registerTerminal(result.session, hostID: hostID)
-            if (windows[result.session.id]?.lastCloseRevision ?? 0) <= startedAtCloseRevision {
-                try open(id: result.session.id)
-            }
-            threadResumeIDs[key] = nil
-        } catch {
-            if let response = error as? CompanionError, let status = response.statusCode, (400..<500).contains(status) {
-                threadResumeIDs[key] = nil
-            }
-            throw error
+        guard let selected = client.current, selected.id == hostID else { throw CancellationError() }
+        try await launch(.resume(target)) { pending, startedAt in
+            let result = try await client.resumeThreadTerminal(target, sessionID: pending.id)
+            try openLaunchedTerminal(result.session, hostID: hostID, selected: selected, startedAt: startedAt)
         }
     }
     func openPreview(_ frontend: FrontendSummary, hostID: String, sessionID: String? = nil) throws {
@@ -405,7 +449,7 @@ final class WindowGateway: ObservableObject {
                 windows[reference.window.id, default: WindowState()].reference = reference
             }
             retire(reference, dismiss: dismiss)
-            Task { await synchronize() }
+            synchronize(hostID: reference.hostID)
         } catch { persistenceError = "Could not save the window layout: \(error.localizedDescription)" }
     }
     // Applies acknowledged remote intent as well as local closes; it never writes a layout.
@@ -463,39 +507,20 @@ final class WindowGateway: ObservableObject {
         guard let payload = terminalPayload(for: id), let reference = windows[id]?.reference else { return }
         try await launchTerminal(workspaceID: payload.workspaceId, hostID: reference.hostID, profile: nil)
     }
-    // A lost response at either step must reuse both the checkout and its
-    // terminal or thread. A different tool or source is a different intent.
-    private func launchWorktree(_ request: WorktreeRequest) async throws {
-        let hostID = request.hostID
-        guard client.current?.id == hostID else { throw CancellationError() }
-        let requestID = worktreeRequests[request] ?? UUID().uuidString
-        worktreeRequests[request] = requestID
-        var destination = request.sourceID
-        if case .shared = request.action {
-            let created = try await client.createSharedWorktree(hostID: hostID, workspaceID: destination, requestID: requestID)
-            try Task.checkCancellation()
-            guard client.current?.id == hostID else { throw CancellationError() }
-            destination = created.workspaceId
-        }
-        let target = request.action.target
-        if target == .codexThread {
-            try await launchThread(workspaceID: destination, hostID: hostID, requestID: requestID)
-        } else {
-            try await launchTerminal(workspaceID: destination, hostID: hostID, profile: target.workspaceProfile,
-                                     requestID: requestID, codexWorktree: request.action == .nativeCodex)
-        }
-        worktreeRequests[request] = nil
-    }
-
     private func launchTerminal(workspaceID: String, hostID: String, profile: String?,
-                                requestID: String = UUID().uuidString, codexWorktree: Bool = false) async throws {
+                                sessionID: String = UUID().uuidString, selected: ConnectedHost? = nil, codexWorktree: Bool = false) async throws {
+        let startedAt = closeRevision
         try await log.operation("session.launch", ["workspaceId": workspaceID, "hostId": hostID]) {
             let result = try await client.launchSession(hostID: hostID, workspaceID: workspaceID,
-                                                        sessionID: requestID, profile: profile, codexWorktree: codexWorktree)
-            try Task.checkCancellation()
-            registerTerminal(result.session, hostID: hostID)
-            try open(id: result.session.id)
+                                                        sessionID: sessionID, profile: profile, codexWorktree: codexWorktree)
+            try openLaunchedTerminal(result.session, hostID: hostID, selected: selected, startedAt: startedAt)
         }
+    }
+    private func openLaunchedTerminal(_ session: HostSession, hostID: String, selected: ConnectedHost?, startedAt: Int) throws {
+        try Task.checkCancellation()
+        if let selected, client.current != selected { throw CancellationError() }
+        registerTerminal(session, hostID: hostID)
+        if (windows[session.id]?.lastCloseRevision ?? 0) <= startedAt { try open(id: session.id) }
     }
     func endSession(id: String) async throws {
         guard let reference = windows[id]?.reference else { return }
@@ -516,7 +541,7 @@ final class WindowGateway: ObservableObject {
         for windowID in id.map({ [$0] }) ?? windows.compactMap({ $0.value.isPresented ? $0.key : nil }) {
             windows[windowID]?.invalidateContent()
         }
-        Task { await synchronize() }
+        refreshLayouts()
     }
 
     // Called only by WindowScene. Presence is ephemeral and never writes close intent.
@@ -582,25 +607,52 @@ final class WindowGateway: ObservableObject {
         next.error = nil
         windows[session.id] = next
     }
-    private func synchronize() async {
-        guard !isSynchronizing else { return }
-        isSynchronizing = true
-        defer { isSynchronizing = false }
-        var firstError: String?
-        for hostID in client.pairedHostIDs {
+    // Secondary Macs must be able to answer readiness probes independently.
+    private func refreshLayouts(except excluded: String? = nil) {
+        for hostID in client.pairedHostIDs where hostID != excluded {
+            synchronize(hostID: hostID)
+        }
+    }
+
+    @discardableResult
+    private func synchronize(hostID: String) -> Task<Void, Never>? {
+        guard let route = client.pairedHost(hostID) else { return nil }
+        if layoutSyncs[hostID]?.route == route {
+            layoutSyncs[hostID]?.refresh = true
+            return layoutSyncs[hostID]?.task
+        }
+        // A new route immediately supersedes a suspended read, probe or save.
+        layoutSyncs[hostID]?.task.cancel()
+        let task = Task { await syncLayout(route) }
+        layoutSyncs[hostID] = LayoutSync(route: route, task: task)
+        return task
+    }
+
+    private func syncLayout(_ route: ConnectedHost) async {
+        let hostID = route.id
+        defer {
+            if layoutSyncs[hostID]?.route == route { layoutSyncs[hostID] = nil }
+        }
+        repeat {
+            guard !Task.isCancelled, client.pairedHost(hostID) == route else { return }
+            layoutSyncs[hostID]?.refresh = false
             do {
                 let pendingNames = persistence.hasPendingNames(hostID: hostID)
                 try await persistence.synchronize(hostID: hostID, client: client, canPresent: { !self.presenters.isEmpty })
+                guard !Task.isCancelled, client.pairedHost(hostID) == route else { return }
+                layoutErrors[hostID] = nil
                 if pendingNames { objectWillChange.send() }
                 reconcileRemoteCloses(hostID: hostID)
             } catch {
+                guard !Task.isCancelled, client.pairedHost(hostID) == route else { return }
                 log.error("recovery.failed", error: error, ["hostId": hostID])
-                firstError = firstError ?? "Window recovery needs attention: \(error.localizedDescription)"
+                layoutErrors[hostID] = "Window recovery needs attention: \(error.localizedDescription)"
             }
             restoreWindows(hostID: hostID)
             reconcilePreviews(hostID: hostID)
-        }
-        if persistenceError != firstError { persistenceError = firstError }
+            let firstError = client.pairedHostIDs.sorted().compactMap { layoutErrors[$0] }.first
+            if persistenceError != firstError { persistenceError = firstError }
+        } while layoutSyncs[hostID]?.refresh == true
     }
     private func reconcileRemoteCloses(hostID: String) {
         // Only a successful sync is authoritative. Pending local intent is already

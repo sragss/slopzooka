@@ -4,6 +4,7 @@ import type {
   ThreadHistoryPage,
   ThreadItem,
   ThreadSummary,
+  ThreadSnapshot,
   ThreadTurn,
 } from "../../../packages/protocol/src/threads.js";
 import {
@@ -22,6 +23,8 @@ import {
 } from "./codex-connection.js";
 import type { CodexThreads } from "./codex-threads.js";
 import { githubRepository } from "./git-worktrees.js";
+import { SESSION_SERVICE_MAX_RESPONSE_BYTES } from "./session-service-protocol.js";
+import { ServiceError } from "./errors.js";
 import { asyncQuestions, questionReply } from "./thread-questions.js";
 
 export const threadTextLimit = 24_000;
@@ -477,10 +480,45 @@ export async function readCodexHistoryPage(
   return { turns: [...turns.values()], ...(nextCursor ? { nextCursor } : {}) };
 }
 
+const turnItemBudget = 140_000;
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+// Reserve approvals, turn headers and the first actionable question group.
+// Include more whole groups when they fit alongside the recent conversation.
+// Answering a group invalidates the snapshot and advances the queue.
+export function boundedLiveSnapshot(snapshot: ThreadSnapshot): ThreadSnapshot {
+  const turns = snapshot.turns.slice(-8);
+  const questions: NonNullable<ThreadSnapshot["questions"]> = [];
+  const envelope = {
+    ...snapshot,
+    questions,
+    turns: turns.map((turn) => ({ ...turn, items: [], partial: false })),
+  };
+  let remaining =
+    SESSION_SERVICE_MAX_RESPONSE_BYTES -
+    jsonBytes({ update: { snapshot: envelope } });
+  if (remaining < 0)
+    throw new ServiceError("Thread metadata is too large.", 503);
+  for (const group of snapshot.questions ?? []) {
+    const cost = jsonBytes(group) + 1;
+    if (
+      cost > remaining ||
+      (questions.length && remaining - cost < turnItemBudget)
+    )
+      break;
+    questions.push(group);
+    remaining -= cost;
+  }
+  return { ...snapshot, questions, turns: boundedTurns(turns, remaining) };
+}
+
 // Bound transport size even when an upstream item has unusually large text.
 // Reserve space for messages across the page before filling it with activity.
-export function boundedTurns(turns: ThreadTurn[]): ThreadTurn[] {
-  let bytes = 140_000;
+export function boundedTurns(
+  turns: ThreadTurn[],
+  available = turnItemBudget,
+): ThreadTurn[] {
+  let bytes = Math.min(turnItemBudget, available);
   let count = threadItemLimit;
   const recent = turns.slice(-8);
   const newest = recent.flatMap((turn) => turn.items).reverse();
@@ -494,7 +532,7 @@ export function boundedTurns(turns: ThreadTurn[]): ThreadTurn[] {
   ]) {
     for (const item of newest) {
       if (included.has(item) || !matches(item)) continue;
-      const cost = Buffer.byteLength(JSON.stringify(item));
+      const cost = jsonBytes(item) + 1;
       if (cost <= bytes && count > 0) {
         bytes -= cost;
         count--;
