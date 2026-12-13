@@ -1,51 +1,76 @@
-/* The companion and desktop Threads rail share a graphite and silver palette.
-   Neutral surfaces keep focus, selection and connection states distinct. */
+/* Shared by the dashboard and the desktop Threads rail. Keep the reading
+   surfaces quiet and reserve the stronger reflections for raised controls. */
 :root {
-  --slz-page: #f3f5f8;
-  --slz-sidebar: #e9edf3c9;
-  --slz-surface: #ffffffde;
-  --slz-glass: #f3f5f8f5;
+  --slz-page: #eef2f7;
+  --slz-sidebar: #dce6f2c9;
+  --slz-surface: #ffffffbd;
+  --slz-glass: #eef2f7ed;
   --slz-sheet: #fafbfc;
-  --slz-control: #ffffffed;
+  --slz-frost: #f2f6fbc9;
+  --slz-well: #ffffffa8;
+  --slz-control: #ffffff91;
   --slz-text: #1c1e23;
-  --slz-secondary: #5b616b;
+  --slz-secondary: #515b69;
   --slz-separator: #27354e1a;
-  --slz-border: #28395421;
-  --slz-edge: #ffffffeb;
+  --slz-border: #48597121;
+  --slz-edge: #ffffffed;
   --slz-fill: #3443620d;
   --slz-hover: #33405b12;
-  --slz-selected: #ffffffcf;
+  --slz-selected: #ffffffb3;
   --slz-primary: #363a43;
   --slz-on-primary: #fff;
   --slz-tint: #0069b4;
   --slz-danger: #bd2637;
   --slz-warning: #91500e;
-  --slz-shadow: 0 1px 2px #17264108, 0 5px 18px #17264105;
-  --slz-raised: inset 0 1px var(--slz-edge), 0 1px 3px #1d2e4912;
+  --slz-reflection: linear-gradient(135deg, #ffffff8c, transparent 42%, transparent 65%, #bdd1f12e);
+  --slz-sheen: linear-gradient(170deg, #ffffff87, transparent 58%);
+  --slz-action-sheen: linear-gradient(175deg, #ffffff21, transparent 70%);
+  --slz-shadow: 0 4px 16px #2438550a, 0 1px 4px #24385508;
+  --slz-raised: inset 0 1px var(--slz-edge), inset 0 -1px #ffffff63, 0 1px 2px #192b4312, 0 3px 10px #132a4d08;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --slz-page: #1b1d21;
-    --slz-sidebar: #23262dcc;
-    --slz-surface: #30333ac9;
-    --slz-glass: #1b1d21f5;
+    --slz-page: #17191e;
+    --slz-sidebar: #353b47a1;
+    --slz-surface: #333740aa;
+    --slz-glass: #17191eea;
     --slz-sheet: #2c2e34;
-    --slz-control: #ffffff14;
+    --slz-frost: #313640cc;
+    --slz-well: #15182080;
+    --slz-control: #ffffff10;
     --slz-text: #f5f6f8;
-    --slz-secondary: #b6bbc5;
+    --slz-secondary: #c2c8d1;
     --slz-separator: #ffffff17;
-    --slz-border: #ffffff1a;
-    --slz-edge: #ffffff10;
+    --slz-border: #ffffff1f;
+    --slz-edge: #ffffff29;
     --slz-fill: #c8d6ff12;
     --slz-hover: #d2e1ff17;
-    --slz-selected: #ffffff20;
+    --slz-selected: #ffffff1f;
     --slz-primary: #e4e7ee;
     --slz-on-primary: #202329;
     --slz-tint: #77ceff;
     --slz-danger: #ff8c91;
     --slz-warning: #ffc16e;
-    --slz-shadow: 0 2px 8px #00000010;
-    --slz-raised: inset 0 1px var(--slz-edge), 0 1px 3px #00000014;
+    --slz-reflection: linear-gradient(135deg, #e6f2ff19, transparent 42%, transparent 65%, #abcaff0d);
+    --slz-sheen: linear-gradient(170deg, #ffffff12, transparent 58%);
+    --slz-action-sheen: linear-gradient(175deg, #ffffffbd, transparent 70%);
+    --slz-shadow: 0 3px 14px #0002, 0 1px 4px #0002;
+    --slz-raised: inset 0 1px var(--slz-edge), inset 0 -1px #ffffff0b, 0 1px 2px #0003, 0 3px 10px #0001;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  :root {
+    --slz-sidebar: var(--slz-sheet);
+    --slz-surface: var(--slz-sheet);
+    --slz-glass: var(--slz-page);
+    --slz-frost: var(--slz-sheet);
+    --slz-well: var(--slz-page);
+    --slz-control: var(--slz-sheet);
+    --slz-selected: color-mix(in srgb, var(--slz-sheet), var(--slz-tint) 14%);
+    --slz-reflection: none;
+    --slz-sheen: none;
+    --slz-action-sheen: none;
   }
 }

@@ -55,21 +55,21 @@ button, .button {
   border-radius: 100px;
   border: 1px solid var(--slz-border);
   color: var(--text);
-  background: var(--control);
+  background: var(--slz-sheen), var(--control);
   box-shadow: var(--slz-raised);
 }
 button svg, .button svg { width: 16px; height: 16px; stroke-width: 1.9; }
 button:hover, .button:hover {
-  background: color-mix(in srgb, var(--control), var(--text) 6%);
+  background-color: color-mix(in srgb, var(--control), var(--text) 8%);
 }
 .primary {
-  background: var(--slz-primary);
+  background: var(--slz-action-sheen), var(--slz-primary);
   color: var(--slz-on-primary);
   border-color: transparent;
-  box-shadow: 0 1px 3px #111a2b1c, inset 0 1px #ffffff22;
+  box-shadow: inset 0 1px #fff3, inset 0 -1px #0001, 0 1px 2px #15203b24, 0 3px 8px #0001;
 }
 .primary:hover {
-  background: color-mix(in srgb, var(--slz-primary), var(--slz-on-primary) 13%);
+  background-color: color-mix(in srgb, var(--slz-primary), var(--slz-on-primary) 13%);
 }
 button:disabled { cursor: default; opacity: .5; }
 button:enabled:active, a.button:active { filter: brightness(.91); }
@@ -106,9 +106,9 @@ label { display: block; font-size: 13px; font-weight: 550; margin-bottom: 7px; }
   overflow: auto;
   padding: 18px 12px 12px;
   border-radius: 25px;
-  background: linear-gradient(155deg, #87add41a, transparent 66%), var(--slz-sidebar);
+  background: var(--slz-reflection), var(--slz-sidebar);
   border: 1px solid var(--slz-edge);
-  box-shadow: 0 0 0 1px var(--line), var(--slz-shadow);
+  box-shadow: inset 0 1px #fff2, 0 0 0 1px var(--line), var(--slz-shadow);
 }
 .brand {
   display: flex;
@@ -136,14 +136,14 @@ nav a, .sidebar .report-bug {
   font-size: 14px;
   font-weight: 500;
   border: none;
-  border-radius: 14px;
+  border-radius: 22px;
   box-shadow: none;
   background: transparent;
 }
 nav a svg, .sidebar .report-bug svg { width: 20px; height: 20px; stroke-width: 1.65; }
 nav a:hover, .sidebar .report-bug:hover { background: var(--slz-hover); }
 nav a[aria-current="page"] {
-  background: var(--slz-selected);
+  background: var(--slz-sheen), var(--slz-selected);
   box-shadow: var(--slz-raised);
   font-weight: 600;
 }
@@ -226,8 +226,8 @@ main { margin-left: var(--rail-width); padding: 0 var(--gutter) 42px; }
   color: var(--muted);
   background: var(--slz-fill);
   border: 1px solid var(--line);
-  border-radius: 13px;
-  box-shadow: inset 0 1px 2px #14224308;
+  border-radius: 100px;
+  box-shadow: inset 0 1px 3px #020e2012, 0 1px var(--slz-edge);
 }
 .filter-row input { padding: 0; background: transparent; border: 0; color: var(--text); }
 .filter-row input:focus-visible { outline: none; }
@@ -273,8 +273,8 @@ main { margin-left: var(--rail-width); padding: 0 var(--gutter) 42px; }
 .row-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 100%; }
 .row-actions select { max-width: 100%; }
 .row-actions .primary { min-width: 74px; }
-.row-actions button:not(.primary, .quiet) { background-color: var(--slz-fill); box-shadow: none; border-color: transparent; }
-.row-actions button:not(.primary, .quiet):hover { background: var(--slz-hover); }
+.row-actions button:not(.primary, .quiet) { background-color: var(--slz-fill); }
+.row-actions button:not(.primary, .quiet):hover { background-color: var(--slz-hover); }
 #dashboard section > .rows { scroll-margin-top: 180px; }
 #sessions .row-actions .quiet { min-width: 72px; }
 #workspaces-panel :focus, .worktree-group h2 { scroll-margin-top: calc(var(--toolbar-height, 137px) + 50px); }
@@ -370,18 +370,23 @@ dialog {
   width: min(445px, calc(100vw - 32px));
   padding: 24px;
   border: 1px solid var(--slz-edge);
-  background: var(--slz-sheet);
+  border-top-color: color-mix(in srgb, var(--slz-edge), white 28%);
+  border-left-color: color-mix(in srgb, var(--slz-edge), white 13%);
+  background: var(--slz-reflection), var(--slz-frost);
   color: var(--text);
-  border-radius: 26px;
-  box-shadow: 0 18px 64px #0a0c162e, 0 2px 10px #0001;
+  border-radius: 30px;
+  box-shadow: inset 0 1px 4px #ffffff18, 0 20px 64px #01061436, 0 4px 16px #0002;
+  -webkit-backdrop-filter: saturate(150%) blur(26px);
+  backdrop-filter: saturate(150%) blur(26px);
 }
-dialog::backdrop { background: #10131b42; -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+dialog::backdrop { background: #090f1d45; }
+/* Keep the page out of focus even when WebKit skips backdrop filters. */
+body:has(> dialog[open]) > :is(main, .sidebar) { filter: blur(6px); }
 dialog p { color: var(--muted); margin: 8px 0 20px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .new-worktree {
   width: min(400px, calc(100vw - 32px));
   padding: 22px 16px 16px;
-  border-radius: 24px;
 }
 /* Align the header with the text inside each choice. */
 .new-worktree h2, .worktree-source { margin-inline: 16px; }
@@ -429,8 +434,9 @@ dialog p { color: var(--muted); margin: 8px 0 20px; }
   margin: 0;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 15px;
-  background: var(--control);
+  border-radius: 18px;
+  background: var(--slz-well);
+  box-shadow: inset 0 1px 2px #0508240d, 0 1px var(--slz-edge);
   overflow: hidden;
 }
 .worktree-choices label {
@@ -474,6 +480,7 @@ dialog p { color: var(--muted); margin: 8px 0 20px; }
     place-items: center;
     border: 0;
     background: var(--slz-tint);
+    box-shadow: inset 0 1px #fff3, 0 1px 3px #0a2b491f;
   }
   .worktree-choices input:checked::after {
     content: "";
@@ -522,7 +529,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; user-sele
   .pairing-content { margin: 6vh auto 0; }
 }
 @media (max-width: 560px) {
-  nav a { flex-direction: column; font-size: 11px; gap: 3px; border-radius: 12px; }
+  nav a { flex-direction: column; font-size: 11px; gap: 3px; border-radius: 17px; }
   nav a svg { width: 21px; height: 21px; }
   .worktree-tool span {
     position: absolute;
@@ -547,14 +554,12 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; user-sele
   h1 { font-size: 22px; }
   .toolbar-actions { gap: 6px; }
 }
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .sidebar, .rows:not(#workspaces):not(:empty) { background: var(--slz-sheet); }
-  .toolbar::before, .worktree-group h2::before {
-    background: var(--page);
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  body:has(> dialog[open]) > :is(main, .sidebar) { filter: none; }
+  dialog, .toolbar::before, .worktree-group h2::before {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
-  dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 @media (prefers-contrast: more) {
   :root { --line: var(--muted); --slz-border: var(--muted); }

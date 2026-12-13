@@ -1,50 +1,110 @@
 /* src/companion-theme.css */
 :root {
-  --slz-page: #f3f5f8;
-  --slz-sidebar: #e9edf3c9;
-  --slz-surface: #ffffffde;
-  --slz-glass: #f3f5f8f5;
+  --slz-page: #eef2f7;
+  --slz-sidebar: #dce6f2c9;
+  --slz-surface: #ffffffbd;
+  --slz-glass: #eef2f7ed;
   --slz-sheet: #fafbfc;
-  --slz-control: #ffffffed;
+  --slz-frost: #f2f6fbc9;
+  --slz-well: #ffffffa8;
+  --slz-control: #ffffff91;
   --slz-text: #1c1e23;
-  --slz-secondary: #5b616b;
+  --slz-secondary: #515b69;
   --slz-separator: #27354e1a;
-  --slz-border: #28395421;
-  --slz-edge: #ffffffeb;
+  --slz-border: #48597121;
+  --slz-edge: #ffffffed;
   --slz-fill: #3443620d;
   --slz-hover: #33405b12;
-  --slz-selected: #ffffffcf;
+  --slz-selected: #ffffffb3;
   --slz-primary: #363a43;
   --slz-on-primary: #fff;
   --slz-tint: #0069b4;
   --slz-danger: #bd2637;
   --slz-warning: #91500e;
-  --slz-shadow: 0 1px 2px #17264108, 0 5px 18px #17264105;
-  --slz-raised: inset 0 1px var(--slz-edge), 0 1px 3px #1d2e4912;
+  --slz-reflection:
+    linear-gradient(
+      135deg,
+      #ffffff8c,
+      transparent 42%,
+      transparent 65%,
+      #bdd1f12e);
+  --slz-sheen:
+    linear-gradient(
+      170deg,
+      #ffffff87,
+      transparent 58%);
+  --slz-action-sheen:
+    linear-gradient(
+      175deg,
+      #ffffff21,
+      transparent 70%);
+  --slz-shadow: 0 4px 16px #2438550a, 0 1px 4px #24385508;
+  --slz-raised:
+    inset 0 1px var(--slz-edge),
+    inset 0 -1px #ffffff63,
+    0 1px 2px #192b4312,
+    0 3px 10px #132a4d08;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --slz-page: #1b1d21;
-    --slz-sidebar: #23262dcc;
-    --slz-surface: #30333ac9;
-    --slz-glass: #1b1d21f5;
+    --slz-page: #17191e;
+    --slz-sidebar: #353b47a1;
+    --slz-surface: #333740aa;
+    --slz-glass: #17191eea;
     --slz-sheet: #2c2e34;
-    --slz-control: #ffffff14;
+    --slz-frost: #313640cc;
+    --slz-well: #15182080;
+    --slz-control: #ffffff10;
     --slz-text: #f5f6f8;
-    --slz-secondary: #b6bbc5;
+    --slz-secondary: #c2c8d1;
     --slz-separator: #ffffff17;
-    --slz-border: #ffffff1a;
-    --slz-edge: #ffffff10;
+    --slz-border: #ffffff1f;
+    --slz-edge: #ffffff29;
     --slz-fill: #c8d6ff12;
     --slz-hover: #d2e1ff17;
-    --slz-selected: #ffffff20;
+    --slz-selected: #ffffff1f;
     --slz-primary: #e4e7ee;
     --slz-on-primary: #202329;
     --slz-tint: #77ceff;
     --slz-danger: #ff8c91;
     --slz-warning: #ffc16e;
-    --slz-shadow: 0 2px 8px #00000010;
-    --slz-raised: inset 0 1px var(--slz-edge), 0 1px 3px #00000014;
+    --slz-reflection:
+      linear-gradient(
+        135deg,
+        #e6f2ff19,
+        transparent 42%,
+        transparent 65%,
+        #abcaff0d);
+    --slz-sheen:
+      linear-gradient(
+        170deg,
+        #ffffff12,
+        transparent 58%);
+    --slz-action-sheen:
+      linear-gradient(
+        175deg,
+        #ffffffbd,
+        transparent 70%);
+    --slz-shadow: 0 3px 14px #0002, 0 1px 4px #0002;
+    --slz-raised:
+      inset 0 1px var(--slz-edge),
+      inset 0 -1px #ffffff0b,
+      0 1px 2px #0003,
+      0 3px 10px #0001;
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  :root {
+    --slz-sidebar: var(--slz-sheet);
+    --slz-surface: var(--slz-sheet);
+    --slz-glass: var(--slz-page);
+    --slz-frost: var(--slz-sheet);
+    --slz-well: var(--slz-page);
+    --slz-control: var(--slz-sheet);
+    --slz-selected: color-mix(in srgb, var(--slz-sheet), var(--slz-tint) 14%);
+    --slz-reflection: none;
+    --slz-sheen: none;
+    --slz-action-sheen: none;
   }
 }
 
@@ -127,7 +187,7 @@ button,
   border-radius: 100px;
   border: 1px solid var(--slz-border);
   color: var(--text);
-  background: var(--control);
+  background: var(--slz-sheen), var(--control);
   box-shadow: var(--slz-raised);
 }
 button svg,
@@ -138,16 +198,20 @@ button svg,
 }
 button:hover,
 .button:hover {
-  background: color-mix(in srgb, var(--control), var(--text) 6%);
+  background-color: color-mix(in srgb, var(--control), var(--text) 8%);
 }
 .primary {
-  background: var(--slz-primary);
+  background: var(--slz-action-sheen), var(--slz-primary);
   color: var(--slz-on-primary);
   border-color: transparent;
-  box-shadow: 0 1px 3px #111a2b1c, inset 0 1px #ffffff22;
+  box-shadow:
+    inset 0 1px #fff3,
+    inset 0 -1px #0001,
+    0 1px 2px #15203b24,
+    0 3px 8px #0001;
 }
 .primary:hover {
-  background: color-mix(in srgb, var(--slz-primary), var(--slz-on-primary) 13%);
+  background-color: color-mix(in srgb, var(--slz-primary), var(--slz-on-primary) 13%);
 }
 button:disabled {
   cursor: default;
@@ -211,14 +275,12 @@ label {
   overflow: auto;
   padding: 18px 12px 12px;
   border-radius: 25px;
-  background:
-    linear-gradient(
-      155deg,
-      #87add41a,
-      transparent 66%),
-    var(--slz-sidebar);
+  background: var(--slz-reflection), var(--slz-sidebar);
   border: 1px solid var(--slz-edge);
-  box-shadow: 0 0 0 1px var(--line), var(--slz-shadow);
+  box-shadow:
+    inset 0 1px #fff2,
+    0 0 0 1px var(--line),
+    var(--slz-shadow);
 }
 .brand {
   display: flex;
@@ -258,7 +320,7 @@ nav a,
   font-size: 14px;
   font-weight: 500;
   border: none;
-  border-radius: 14px;
+  border-radius: 22px;
   box-shadow: none;
   background: transparent;
 }
@@ -273,7 +335,7 @@ nav a:hover,
   background: var(--slz-hover);
 }
 nav a[aria-current=page] {
-  background: var(--slz-selected);
+  background: var(--slz-sheen), var(--slz-selected);
   box-shadow: var(--slz-raised);
   font-weight: 600;
 }
@@ -388,8 +450,8 @@ main {
   color: var(--muted);
   background: var(--slz-fill);
   border: 1px solid var(--line);
-  border-radius: 13px;
-  box-shadow: inset 0 1px 2px #14224308;
+  border-radius: 100px;
+  box-shadow: inset 0 1px 3px #020e2012, 0 1px var(--slz-edge);
 }
 .filter-row input {
   padding: 0;
@@ -490,11 +552,9 @@ main {
 }
 .row-actions button:not(.primary, .quiet) {
   background-color: var(--slz-fill);
-  box-shadow: none;
-  border-color: transparent;
 }
 .row-actions button:not(.primary, .quiet):hover {
-  background: var(--slz-hover);
+  background-color: var(--slz-hover);
 }
 #dashboard section > .rows {
   scroll-margin-top: 180px;
@@ -682,15 +742,23 @@ dialog {
   width: min(445px, calc(100vw - 32px));
   padding: 24px;
   border: 1px solid var(--slz-edge);
-  background: var(--slz-sheet);
+  border-top-color: color-mix(in srgb, var(--slz-edge), white 28%);
+  border-left-color: color-mix(in srgb, var(--slz-edge), white 13%);
+  background: var(--slz-reflection), var(--slz-frost);
   color: var(--text);
-  border-radius: 26px;
-  box-shadow: 0 18px 64px #0a0c162e, 0 2px 10px #0001;
+  border-radius: 30px;
+  box-shadow:
+    inset 0 1px 4px #ffffff18,
+    0 20px 64px #01061436,
+    0 4px 16px #0002;
+  -webkit-backdrop-filter: saturate(150%) blur(26px);
+  backdrop-filter: saturate(150%) blur(26px);
 }
 dialog::backdrop {
-  background: #10131b42;
-  -webkit-backdrop-filter: blur(3px);
-  backdrop-filter: blur(3px);
+  background: #090f1d45;
+}
+body:has(> dialog[open]) > :is(main, .sidebar) {
+  filter: blur(6px);
 }
 dialog p {
   color: var(--muted);
@@ -705,7 +773,6 @@ dialog p {
 .new-worktree {
   width: min(400px, calc(100vw - 32px));
   padding: 22px 16px 16px;
-  border-radius: 24px;
 }
 .new-worktree h2,
 .worktree-source {
@@ -778,8 +845,9 @@ dialog p {
   margin: 0;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 15px;
-  background: var(--control);
+  border-radius: 18px;
+  background: var(--slz-well);
+  box-shadow: inset 0 1px 2px #0508240d, 0 1px var(--slz-edge);
   overflow: hidden;
 }
 .worktree-choices label {
@@ -825,6 +893,7 @@ dialog p {
     place-items: center;
     border: 0;
     background: var(--slz-tint);
+    box-shadow: inset 0 1px #fff3, 0 1px 3px #0a2b491f;
   }
   .worktree-choices input:checked::after {
     content: "";
@@ -937,7 +1006,7 @@ pre {
     flex-direction: column;
     font-size: 11px;
     gap: 3px;
-    border-radius: 12px;
+    border-radius: 17px;
   }
   nav a svg {
     width: 21px;
@@ -996,18 +1065,13 @@ pre {
     gap: 6px;
   }
 }
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .sidebar,
-  .rows:not(#workspaces):not(:empty) {
-    background: var(--slz-sheet);
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  body:has(> dialog[open]) > :is(main, .sidebar) {
+    filter: none;
   }
+  dialog,
   .toolbar::before,
   .worktree-group h2::before {
-    background: var(--page);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-  dialog::backdrop {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
