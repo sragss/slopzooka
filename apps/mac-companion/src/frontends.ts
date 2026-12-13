@@ -1,3 +1,4 @@
+import { serialQueue, writeAtomicJSON } from "./storage.js";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -56,7 +57,7 @@ export class FrontendService {
   private portlessPorts = new Set<number>();
   private local = new Map<string, { route: FrontendRoute; lastSeen: number }>();
   private readonly proxies = new Map<string, ProxyRecord>();
-  private operation: Promise<unknown> = Promise.resolve();
+  private readonly enqueue = serialQueue();
   private stopTask?: Promise<void>;
   private refreshTask?: Promise<Catalog>;
   private stopping = false;
@@ -90,11 +91,6 @@ export class FrontendService {
     this.dashboardOrigin = options.dashboardOrigin ?? (() => undefined);
     this.workspaces = options.workspaces ?? (async () => []);
   }
-  private enqueue<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.operation.then(work);
-    this.operation = next.catch(() => undefined);
-    return next;
-  }
   getCatalog(): Promise<Catalog> {
     if (!this.refreshTask)
       this.refreshTask = this.enqueue(() =>
@@ -109,31 +105,35 @@ export class FrontendService {
       const entries: unknown = JSON.parse(
         await fs.readFile(this.bookmarksPath, "utf8"),
       );
-      if (
-        !Array.isArray(entries) ||
-        entries.length > 100 ||
-        entries.some(
-          (entry) =>
-            !entry ||
-            typeof entry.url !== "string" ||
-            typeof entry.target !== "string" ||
-            typeof entry.local !== "boolean" ||
-            !this.validURL(entry.url) ||
-            !this.validURL(entry.target),
-        )
-      )
-        throw new Error("Invalid saved frontend URLs");
-      return entries;
+      return this.parseBookmarks(entries);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
     }
+  }
+  private parseBookmarks(entries: unknown): Bookmark[] {
+    if (
+      !Array.isArray(entries) ||
+      entries.length > 100 ||
+      entries.some(
+        (entry) =>
+          !entry ||
+          typeof entry.url !== "string" ||
+          typeof entry.target !== "string" ||
+          typeof entry.local !== "boolean" ||
+          !this.validURL(entry.url) ||
+          !this.validURL(entry.target),
+      )
+    )
+      throw new Error("Invalid saved frontend URLs");
+    return entries;
   }
   private validURL(value: string): URL | undefined {
     try {
       const url = new URL(value);
       if (
         value.length <= 2048 &&
+        url.href.length <= 2048 &&
         ["http:", "https:"].includes(url.protocol) &&
         !url.username &&
         !url.password
@@ -164,15 +164,11 @@ export class FrontendService {
   private async saveBookmarks(entries: Bookmark[]): Promise<void> {
     this.requireRunning();
     await fs.mkdir(path.dirname(this.bookmarksPath), { recursive: true });
-    const temporary = `${this.bookmarksPath}.${crypto.randomUUID()}.tmp`;
-    try {
-      await fs.writeFile(temporary, JSON.stringify(entries, null, 2), {
-        mode: 0o600,
-      });
-      await fs.rename(temporary, this.bookmarksPath);
-    } finally {
-      await fs.rm(temporary, { force: true });
-    }
+    await writeAtomicJSON(
+      this.bookmarksPath,
+      this.parseBookmarks(entries),
+      "pretty",
+    );
   }
   addURL(value: string): Promise<Frontend> {
     return this.enqueue(async () => {

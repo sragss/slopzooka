@@ -216,6 +216,7 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
                 view.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
                 try await check("document.querySelector('#provider').textContent === 'Claude Code' && !document.body.hasAttribute('data-native-voice')")
                 try await check("document.querySelector('#composer').getBoundingClientRect().right > innerWidth - 156")
+                try await checkDashboard(view, entry: entry)
                 print("PASS: bundled real WebKit renderer reconnects by revision, renders safe Markdown, keeps activity expanded, and sends, interrupts, and copies through its bridge")
                 exit(0)
             } catch {
@@ -223,6 +224,41 @@ final class Probe: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRe
                 exit(1)
             }
         }
+    }
+
+    private func checkDashboard(_ view: WKWebView, entry: URL) async throws {
+        let controller = view.configuration.userContentController
+        controller.removeScriptMessageHandler(forName: "thread", contentWorld: .page)
+        controller.addUserScript(WKUserScript(source: """
+        const threads = ['First', 'Second', 'Branch'].map(title =>
+          ({ provider: 'codex', id: title, title, cwd: '/tmp', canResumeTerminal: true }));
+        window.catalogLoads = 0;
+        window.fetch = async path => {
+          if (path === '/api/threads') {
+            catalogLoads++;
+            return Response.json({threads: threads.slice(0, 2), warnings: {}, workspaces: []});
+          }
+          if (path.endsWith('/branch')) {
+            if (!window.releaseBranch) await new Promise(resolve => window.releaseBranch = resolve);
+            return Response.json({thread: threads[2]});
+          }
+          if (path.endsWith('/viewer-close')) return Response.json({});
+          const thread = threads.find(t => path.includes('/' + t.id + '?'));
+          return Response.json({snapshot: {thread, revision: '1', turns: [], approvals: [], canSend: true}});
+        };
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        view.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
+        try await check("document.querySelectorAll('.thread-row').length === 2")
+        _ = try await view.evaluateJavaScript("document.querySelector('.thread-row').click(); 0")
+        try await check("document.querySelector('#title').textContent === 'First'")
+        _ = try await view.evaluateJavaScript("document.querySelector('#branch-chat').click(); document.querySelectorAll('.thread-row')[1].click(); 0")
+        try await check("document.querySelector('#title').textContent === 'Second' && !document.querySelector('#branch-chat').disabled")
+        _ = try await view.evaluateJavaScript("document.querySelector('.thread-row').click(); 0")
+        try await check("document.querySelector('#title').textContent === 'First'")
+        _ = try await view.evaluateJavaScript("document.querySelector('#input').value = 'New draft'; releaseBranch(); 0")
+        try await check("catalogLoads === 2 && document.querySelector('#title').textContent === 'First' && document.querySelector('#input').value === 'New draft'")
+        _ = try await view.evaluateJavaScript("document.querySelector('#branch-chat').click(); 0")
+        try await check("document.querySelector('#title').textContent === 'Branch'")
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,

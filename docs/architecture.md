@@ -135,6 +135,8 @@ The client's injected request exchange exercises the production routes, bodies, 
 
 `LauncherState` represents its mutually exclusive repo operations with one operation value. Worktree commands share their operation guard, error handling, and catalog refresh. Repo and worktree catalogs use `CatalogState<Value>` and one loader; loaded data is part of the state, with no separately maintained arrays or counts. Connection changes reset catalogs and cancel their shared parent task. The three catalogs load concurrently, independently of window recovery; connection and request identities reject superseded results.
 
+`WindowGateway` owns pending launches. It allocates an ID before repo preparation and retains it by Mac, repo action and tool. Once the workspace is known, Repos, Worktrees and Threads can complete the same request. Success retires the entry for all three. The Mac checks the optional `requestId` in the Git queue and saves its signature with the worktree in the atomic index. Retries reuse the worktree and conflicting requests get HTTP 409. The terminal or thread service receives the same ID. See [launch retry verification](../verification/launch/README.md) for bounds.
+
 `WindowGateway` keeps one ephemeral state record per window: stable reference, terminal or preview content, native presence, notifications, errors, and pending work. The record owns reload and unavailable-session cleanup, including invalidating pending renames. Its reload revision also versions preview resolution, replacing a separate refresh list. Newer resolutions replace cancelled work immediately and reject late results and cleanup; the current payload remains available during reload. Durable intent remains solely in `WindowPersistence`.
 
 New window kinds and lifecycle behavior extend the existing gateway and persistence path. Persist stable content identifiers; resolve URLs, tokens, and trust material when needed. visionOS owns physical placement. See [AGENTS.md](../AGENTS.md) for the full window invariants.
@@ -173,9 +175,9 @@ used by normal terminal launches.
 in the retained session service. The launcher’s **Running** tab reads retained
 PTYs and attached Codex writers from the existing session snapshot. Selecting
 a row opens its stable target through the window gateway. Sending from a saved
-thread acquires the Codex writer when available. A definite external writer
-conflict falls back to Codex’s text queue on the Mac. The same retained owner shares
-that attachment with both viewers. Explicit terminal resumes already carry their
+thread acquires the Codex writer when available. An external writer conflict
+leaves the draft available for retry or branching. Both viewers share the
+retained writer. Only the local turn controls busy state and interrupts. Explicit terminal resumes already carry their
 thread ID. A fresh CLI's launch record has none, so after Codex refuses a writer
 attachment, the retained service can check whether the thread's lock descriptor
 belongs to one of its PTY process trees. Codex remains the authority on whether

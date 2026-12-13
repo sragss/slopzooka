@@ -229,7 +229,7 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         }
         const savedTurn = {
           id: "saved-turn",
-          status: "completed",
+          status: lockedThread && !releasedWriter() ? "inProgress" : "completed",
           items: [{
             id: "saved-answer",
             type: "agentMessage",
@@ -325,6 +325,11 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         if (turnNumber === 1) {
           inputRequestThread = threadId;
           console.log(JSON.stringify({
+            id: "resolved-input", method: "item/tool/requestUserInput",
+            params: { threadId, turnId, questions: [{id: "obsolete", question: "Already resolved?"}] },
+          }));
+          notify("serverRequest/resolved", {threadId, requestId: "resolved-input"});
+          console.log(JSON.stringify({
             id: "input-fixture",
             method: "item/tool/requestUserInput",
             params: { threadId, turnId, itemId: "fixture-choice", questions: [{
@@ -332,6 +337,7 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
               options: [{ label: "Concise", description: "Use fewer words" }],
             }] },
           }));
+          notify("turn/completed", {threadId, turn: {id: "earlier-turn", status: "completed"}});
           notify("item/completed", {threadId, turnId, item: {
             type: "agentMessage", id: "async-fixture", text: "One more choice.", delivery: "async",
             questions: [{ title: "What should I include?", options: ["Examples"] }],

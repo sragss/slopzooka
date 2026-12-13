@@ -118,6 +118,11 @@ final class CompanionClient: NSObject, ObservableObject {
     }
     var normalizedHost: String { host.trimmingCharacters(in: .whitespacesAndNewlines) }
     var health: CompanionHealthResponse? { currentRoute?.health }
+    func pairedHost(_ id: String) -> ConnectedHost? {
+        guard let route = routes[id], route.paired else { return nil }
+        return ConnectedHost(id: id, revision: route.revision)
+    }
+
     var knownHostIDs: Set<String> { Set(routes.keys) }
     var pairedHostIDs: Set<String> { Set(routes.filter { $0.value.paired }.keys) }
 
@@ -829,17 +834,17 @@ final class CompanionClient: NSObject, ObservableObject {
         try await request(hostID: hostID, path: "/api/workspaces/\(workspaceID)/shared-worktree", method: "POST",
             body: Self.json(["requestId": requestID]))
     }
-    func launchWorkspace(hostID: String, nameWithOwner: String, profile: String?) async throws -> LaunchWorkspaceResponse {
+    func launchWorkspace(hostID: String, nameWithOwner: String, profile: String?, requestID: String) async throws -> LaunchWorkspaceResponse {
         try await request(hostID: hostID, path: "/api/workspaces/launch", method: "POST",
-            body: Self.json(["nameWithOwner": nameWithOwner, "profile": profile]), timeout: 300)
+            body: Self.json(["nameWithOwner": nameWithOwner, "profile": profile, "requestId": requestID]), timeout: 300)
     }
-    func createRepository(hostID: String, owner: String?, name: String, isPrivate: Bool, profile: String?) async throws -> LaunchWorkspaceResponse {
+    func createRepository(hostID: String, owner: String?, name: String, isPrivate: Bool, profile: String?, requestID: String) async throws -> LaunchWorkspaceResponse {
         guard let owner else {
             return try await request(hostID: hostID, path: "/api/repos/local", method: "POST",
-                body: Self.json(["repoName": name, "profile": profile]))
+                body: Self.json(["repoName": name, "profile": profile, "requestId": requestID]))
         }
         return try await request(hostID: hostID, path: "/api/repos/create-and-launch", method: "POST",
-            body: Self.json(["owner": owner, "repoName": name, "visibility": isPrivate ? "private" : "public", "profile": profile]), timeout: 300)
+            body: Self.json(["owner": owner, "repoName": name, "visibility": isPrivate ? "private" : "public", "profile": profile, "requestId": requestID]), timeout: 300)
     }
     func reopenWorkspace(hostID: String, id: String, profile: String?) async throws -> LaunchWorkspaceResponse {
         try await request(hostID: hostID, path: "/api/workspaces/\(id)/reopen", method: "POST",

@@ -205,6 +205,13 @@ test(
         undefined,
       );
       assert.equal(remote.transport, "direct");
+      const bookmarks = path.join(home, "frontends.json");
+      const before = await fs.readFile(bookmarks);
+      await assert.rejects(
+        manager.addURL("http://localhost:49251/" + "漢".repeat(300)),
+        /http/,
+      );
+      assert.deepEqual(await fs.readFile(bookmarks), before);
       await assert.rejects(manager.addURL("file:///etc/passwd"), /http/);
       await assert.rejects(
         manager.addURL("http://user:password@localhost:1234"),

@@ -1,3 +1,4 @@
+import { serialQueue, writeAtomicJSON } from "./storage.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -92,7 +93,7 @@ export function parseWindowLayout(value: unknown): WindowLayout {
 
 /** One serialized, atomic persistence boundary for every client window layout. */
 export class WindowLayoutStore {
-  private tail: Promise<unknown> = Promise.resolve();
+  private readonly serialized = serialQueue();
   private readonly file: string;
   constructor(
     home: string,
@@ -101,11 +102,6 @@ export class WindowLayoutStore {
     this.file = path.join(home, "window-layouts.json");
   }
 
-  private serialized<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.tail.then(operation, operation);
-    this.tail = result.catch(() => undefined);
-    return result;
-  }
   private async read(): Promise<Store> {
     let data: Store;
     try {
@@ -123,15 +119,11 @@ export class WindowLayoutStore {
     )
       throw new Error("Invalid window layout store; restore it before writing");
     for (const [client, layout] of Object.entries(data.clients)) {
-      if (
-        !validClient(client) ||
-        layout?.version !== 1 ||
-        !validRevision(layout.revision)
-      )
+      if (!validClient(client))
         throw new Error(
           "Invalid window layout store; restore it before writing",
         );
-      parseWindowRecords(layout.windows);
+      parseWindowLayout(layout);
     }
     return data;
   }
@@ -204,11 +196,11 @@ export class WindowLayoutStore {
         )
       )
         return current;
-      const next: WindowLayout = {
+      const next = parseWindowLayout({
         version: 1,
         revision: revision + 1,
         windows: nextWindows,
-      };
+      });
       store.clients[client] = next;
       await this.write(store);
       return next;
@@ -229,6 +221,7 @@ export class WindowLayoutStore {
           return w.ownerSessionIds.length > 0;
         });
         layout.revision++;
+        parseWindowLayout(layout);
         changed = true;
       }
       if (changed) await this.write(store);
@@ -237,13 +230,7 @@ export class WindowLayoutStore {
 
   private async write(store: Store) {
     await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const temporary = `${this.file}.${crypto.randomUUID()}.tmp`;
-    try {
-      await fs.writeFile(temporary, JSON.stringify(store), { mode: 0o600 });
-      await fs.rename(temporary, this.file);
-    } finally {
-      await fs.rm(temporary, { force: true });
-    }
+    await writeAtomicJSON(this.file, store);
   }
 }
 

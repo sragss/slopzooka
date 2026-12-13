@@ -7,6 +7,7 @@
   },
   "include": [
     "src/**/*.ts",
+    "test/*-replay.ts",
     "../../packages/protocol/src/**/*.ts"
   ]
 }

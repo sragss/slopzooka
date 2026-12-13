@@ -1,4 +1,4 @@
-import crypto from "node:crypto";
+import { writeAtomicJSON } from "./storage.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { ServiceError } from "./errors.js";
@@ -296,7 +296,7 @@ export class WorktreeRegistry {
     const valid = !!root && (await this.available(record, root, { tree }));
     const owner = valid ? catalog?.owners.get(root) : undefined;
     return {
-      ...record,
+      ...publicWorkspace(record),
       name: workspaceName(record),
       existsOnDisk: valid,
       origin: managed ? "slopzooka" : owner ? "codex" : "git",
@@ -312,11 +312,7 @@ export class WorktreeRegistry {
     const next = { ...prefs.get(record.workspaceId), ...change };
     prefs.set(record.workspaceId, next);
     await fs.mkdir(this.paths.workspacesRoot, { recursive: true });
-    const temp = this.displayPath + "." + crypto.randomUUID() + ".tmp";
-    await fs.writeFile(temp, JSON.stringify(Object.fromEntries(prefs)), {
-      mode: 0o600,
-    });
-    await fs.rename(temp, this.displayPath);
+    await writeAtomicJSON(this.displayPath, Object.fromEntries(prefs));
     const row = this.catalog?.external.get(record.workspaceId);
     if (row) Object.assign(row, next);
     this.invalidate();
@@ -370,6 +366,13 @@ function externalSummary(
     codexThreadId: owner,
     isPrimary: primary,
   };
+}
+
+export function publicWorkspace({
+  preparation: _preparation,
+  ...record
+}: WorkspaceRecord) {
+  return record;
 }
 
 export function workspaceName(record: WorkspaceRecord): string {

@@ -186,13 +186,14 @@ test(
       const code = await until(
         () => output.match(/pairing code: ([0-9]{4})\b/)?.[1],
       );
+      // Cold startup installs the runtime before the service's eight-second readiness window.
       await until(async () => {
         try {
           return (await fetch(base + "/health")).ok;
         } catch {
           return false;
         }
-      });
+      }, 15_000);
       assert.equal((await api("/api/sessions")).status, 401);
       assert.equal((await api("/api/codex/threads")).status, 401);
       assert.equal((await api("/api/repo-avatar?owner=test")).status, 401);
@@ -793,12 +794,16 @@ test(
       );
       assert.ok(index.every((r: any) => r.archivedAt));
       // New local repos use the existing worktree index and require no GitHub lookup.
-      const creations = await Promise.all([
-        api("/api/repos/local", { repoName: "Email Test" }),
-        api("/api/repos/local", { repoName: "email-test" }),
+      const createLocal = (repoName: string, requestId?: string) =>
+        api("/api/repos/local", { repoName, requestId });
+      const [created, retried] = await Promise.all([
+        createLocal("Email Test", "create-local"),
+        createLocal("email-test", "create-local"),
       ]);
-      assert.deepEqual(creations.map((r) => r.status).sort(), [201, 409]);
-      const local = creations.find((r) => r.status === 201)!.body;
+      assert.equal(created.status, 201);
+      assert.deepEqual(retried, created);
+      assert.equal((await createLocal("email-test")).status, 409);
+      const local = created.body;
       const localCatalog = await api("/api/repos/recent");
       assert.equal(localCatalog.status, 200);
       assert.equal(localCatalog.body.githubUnavailable, true);
@@ -817,10 +822,26 @@ test(
         }),
         "",
       );
-      const linked = await api("/api/workspaces/launch", {
-        nameWithOwner: local.repo.nameWithOwner,
-      });
+      const launchLinked = (fields = {}) =>
+        api("/api/workspaces/launch", {
+          nameWithOwner: local.repo.nameWithOwner,
+          requestId: "linked",
+          ...fields,
+        });
+      const [linked, repeated] = await Promise.all([
+        launchLinked(),
+        launchLinked(),
+      ]);
       assert.equal(linked.status, 201);
+      assert.deepEqual(repeated, linked);
+      assert.equal((await launchLinked({ requestId: "" })).status, 400);
+      for (const fields of [
+        { requestId: "create-local" },
+        { baseRef: "main" },
+        { profile: "codex" },
+      ]) {
+        assert.equal((await launchLinked(fields)).status, 409);
+      }
       assert.notEqual(linked.body.worktreePath, local.worktreePath);
       assert.equal(linked.body.baseRef, "main");
       const reopened = await api(
@@ -1280,14 +1301,17 @@ test(
         defaultBranch: "main",
         owner: { login: "test" },
       };
+      const creation = {
+        nameWithOwner: repo.nameWithOwner,
+        profile: null,
+        requestId: "create",
+        createVisibility: "private",
+      };
       const [one, two] = await Promise.all([
+        service.launchWorkspace(creation, async () => repo),
         service.launchWorkspace(
           { nameWithOwner: repo.nameWithOwner, profile: null },
-          repo,
-        ),
-        service.launchWorkspace(
-          { nameWithOwner: repo.nameWithOwner, profile: null },
-          repo,
+          async () => repo,
         ),
       ]);
       assert.notEqual(one.workspaceId, two.workspaceId);
@@ -1324,12 +1348,53 @@ test(
         labels.map((session) => session.title),
         ["codex", "codex2", "claude", "terminal", "codex"],
       );
-      const [third, fourth] = await Promise.all([
-        service.describeSessions([summary("f", "codex")]),
-        service.describeSessions([summary("g", "codex")]),
-      ]);
-      assert.deepEqual([third[0].title, fourth[0].title], ["codex3", "codex4"]);
+      // The resolver runs inside the Git queue. Reads, label backfill and
+      // rename must finish while that queue is held. Leave Git available
+      // for the registry to verify the checkout being renamed.
+      await assert.rejects(
+        service.launchWorkspace(
+          {
+            nameWithOwner: repo.nameWithOwner,
+            profile: null,
+            baseRef: "missing",
+          },
+          async () => {
+            const [existing, third, fourth] = await Promise.all([
+              service.describeSessions(originals),
+              service.describeSessions([summary("f", "codex")]),
+              service.describeSessions([summary("g", "codex")]),
+              service.renameWorkspace(one.workspaceId, "Renamed"),
+            ]);
+            assert.equal(existing[0].title, "codex");
+            assert.deepEqual([third[0].title, fourth[0].title].sort(), [
+              "codex3",
+              "codex4",
+            ]);
+            return repo;
+          },
+        ),
+        /Requested branch does not exist/,
+      );
       const reloaded = new WorkspaceService(logger);
+      const repeatedCreation = async () =>
+        assert.fail("Repeated remote repository creation");
+      assert.deepEqual(
+        await reloaded.launchWorkspace(creation, repeatedCreation),
+        one,
+      );
+      await assert.rejects(
+        reloaded.launchWorkspace(
+          { ...creation, createVisibility: "public" },
+          repeatedCreation,
+        ),
+        /different request/,
+      );
+      const after = await reloaded.describeSessions([
+        summary("f", "codex"),
+        summary("g", "codex"),
+      ]);
+      assert.equal(after[0].workspaceName, "Renamed");
+      assert.deepEqual(after.map((s) => s.title).sort(), ["codex3", "codex4"]);
       assert.equal(
         (await reloaded.describeSessions([originals[1]]))[0].title,
         "codex2",
@@ -1359,17 +1424,6 @@ test(
         "claude2",
       );
 
-      await assert.rejects(
-        service.launchWorkspace(
-          {
-            nameWithOwner: repo.nameWithOwner,
-            profile: null,
-            baseRef: "missing",
-          },
-          repo,
-        ),
-        /Requested branch does not exist/,
-      );
       assert.equal((await service.listWorkspaces(100)).length, 2);
     } finally {
       for (const [name, original] of [

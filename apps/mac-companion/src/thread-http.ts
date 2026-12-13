@@ -12,11 +12,9 @@ import type { SDKSessionInfo } from "@anthropic-ai/claude-agent-sdk";
 import { validId } from "../../../packages/protocol/src/index.js";
 import {
   maxThreadImageBytes,
-  maxThreadImages,
   validThreadImageId,
   validThreadId,
   validThreadIcon,
-  validThreadModelOption,
   type ThreadCatalog,
   type ThreadIdentity,
   type ThreadItem,
@@ -41,6 +39,10 @@ import {
 } from "./thread-projection.js";
 import { ServiceError } from "./errors.js";
 import type { Logger } from "./logger.js";
+import {
+  parseThreadTurn,
+  threadCapabilities,
+} from "./session-service-protocol.js";
 import type { SessionServiceClient } from "./session-service-client.js";
 import type { WorkspaceService } from "./workspace.js";
 import { ThreadImages } from "./thread-images.js";
@@ -303,43 +305,26 @@ export function installThreadRoutes(
   logger: Logger,
   {
     home,
-    supportsLive,
+    capabilities,
     bindPreview,
-    supportsWriteAttach = supportsLive,
-    supportsViewerClose = supportsLive,
-    supportsModels = supportsLive,
-    supportsImages = supportsLive,
-    supportsWorktree = supportsLive,
-    supportsBranch = supportsLive,
-    supportsEnd = supportsLive,
-    supportsSteering = supportsLive,
   }: {
     home: string;
-    supportsLive: () => boolean;
+    capabilities: () => string[] | undefined;
     bindPreview?: ReturnType<typeof headsetCodexLaunch>;
-    supportsWriteAttach?: () => boolean;
-    supportsViewerClose?: () => boolean;
-    supportsModels?: () => boolean;
-    supportsImages?: () => boolean;
-    supportsWorktree?: () => boolean;
-    supportsBranch?: () => boolean;
-    supportsEnd?: () => boolean;
-    supportsSteering?: () => boolean;
   },
 ): void {
+  const supports = (feature: keyof typeof threadCapabilities) =>
+    capabilities()?.includes(threadCapabilities[feature]) === true;
   const history = new ThreadHistory(codex);
   async function liveSnapshot(
     threadID: string,
   ): Promise<ThreadSnapshot | undefined> {
-    const { update } = await sessions.request<{ update: ThreadUpdate | null }>(
-      `/live-codex/${threadID}`,
-    );
-    return update?.snapshot;
+    return (await sessions.liveThread(threadID))?.snapshot;
   }
   const uploads = new ThreadImages(home);
   const icons = new ThreadIconCache(codex);
   app.get("/api/threads/models", async (_req, res) => {
-    if (!supportsLive() || !supportsModels()) {
+    if (!supports("live") || !supports("models")) {
       res.json({ models: [] });
       return;
     }
@@ -376,7 +361,7 @@ export function installThreadRoutes(
           `${provider === "claude" ? "Claude Code" : "Codex"} history is unavailable on this Mac.`;
         return [];
       });
-    const canStartCodex = supportsLive();
+    const canStartCodex = supports("live");
     const [codexRows, claudeRows, projects, active] = await Promise.all([
       safe("codex", history.listCodex()),
       safe("claude", history.listClaude()),
@@ -451,7 +436,7 @@ export function installThreadRoutes(
     const viewer = req.query.viewer ?? "";
     if (viewer !== "" && !validThreadId(viewer))
       throw new ServiceError("Invalid thread viewer.", 400);
-    const canSend = target.provider === "codex" && supportsLive();
+    const canSend = target.provider === "codex" && supports("live");
     if (res.destroyed) return;
     if (canSend) {
       if (pending.size >= 64)
@@ -460,18 +445,14 @@ export function installThreadRoutes(
       res.once("close", () => controller.abort());
       pending.add(controller);
       try {
-        const { update } = await sessions.request<{
-          update: ThreadUpdate | null;
-        }>(
-          `/live-codex/${target.id}?${new URLSearchParams({ after, viewer })}`,
-          "GET",
-          undefined,
-          undefined,
+        const update = await sessions.liveThread(
+          target.id,
+          { after, viewer },
           controller.signal,
         );
         if (res.destroyed) return;
         if (update) {
-          res.json(publicUpdate(update, supportsImages()));
+          res.json(publicUpdate(update, supports("images")));
           return;
         }
       } catch (error) {
@@ -481,7 +462,7 @@ export function installThreadRoutes(
         pending.delete(controller);
       }
     }
-    const requiresAttach = canSend && supportsWriteAttach();
+    const requiresAttach = canSend && supports("writeAttach");
     const revision = `${instance}:${canSend}:${requiresAttach}`;
     if (after === `history:${revision}`) {
       res.json({});
@@ -493,7 +474,7 @@ export function installThreadRoutes(
       revision,
       requiresAttach,
     );
-    res.json(publicUpdate({ snapshot }, supportsImages()));
+    res.json(publicUpdate({ snapshot }, supports("images")));
   });
 
   app.get("/api/threads/:provider/:id/history", async (req, res) => {
@@ -542,7 +523,7 @@ export function installThreadRoutes(
   app.get("/api/threads/:provider/:id/context", async (req, res) => {
     const target = identity(req);
     const owned =
-      target.provider === "codex" && supportsLive()
+      target.provider === "codex" && supports("live")
         ? await liveSnapshot(target.id)
         : undefined;
     const thread =
@@ -560,7 +541,7 @@ export function installThreadRoutes(
     if (viewerId !== undefined && !validThreadId(viewerId))
       throw new ServiceError("Invalid thread viewer.", 400);
     requireLive();
-    if (!supportsWriteAttach())
+    if (!supports("writeAttach"))
       throw new ServiceError(
         "Restart the Mac session service to enable writing.",
         503,
@@ -593,7 +574,7 @@ export function installThreadRoutes(
       if (!validId(requestId))
         throw new ServiceError("Invalid branch request.", 400);
       requireLive();
-      if (!supportsBranch())
+      if (!supports("branch"))
         throw new ServiceError(
           "Restart the Mac session service to branch chats.",
           503,
@@ -607,7 +588,7 @@ export function installThreadRoutes(
           409,
         );
       const native = /\/branch-worktree\/?$/i.test(req.path);
-      if (native && !supportsWorktree())
+      if (native && !supports("worktree"))
         throw new ServiceError(
           "Branching into a worktree requires an updated session service. Restart it when you are ready to end existing terminals.",
           503,
@@ -628,7 +609,7 @@ export function installThreadRoutes(
     if (target.provider !== "codex") throw notFound();
     if (!validThreadId(viewerId))
       throw new ServiceError("Invalid thread viewer.", 400);
-    if (!supportsLive() || !supportsViewerClose()) {
+    if (!supports("live") || !supports("viewerClose")) {
       res.json({ ok: true });
       return;
     }
@@ -643,7 +624,7 @@ export function installThreadRoutes(
     const target = identity(req);
     if (target.provider !== "codex") throw notFound();
     requireLive();
-    if (!supportsEnd())
+    if (!supports("end"))
       throw new ServiceError(
         "Restart the Mac session service to end Codex sessions here.",
         503,
@@ -668,7 +649,7 @@ export function installThreadRoutes(
       const target = identity(req);
       if (target.provider !== "codex") throw notFound();
       requireLive();
-      if (!supportsImages())
+      if (!supports("images"))
         throw new ServiceError(
           "Restart the Mac session service to attach images.",
           503,
@@ -693,45 +674,23 @@ export function installThreadRoutes(
   );
   app.post("/api/threads/:provider/:id/turns", async (req, res) => {
     const thread = identity(req);
-    const {
-      requestId,
-      text,
-      model,
-      effort,
-      viewerId,
-      images = [],
-      allowSteering = false,
-    } = req.body ?? {};
-    if (
-      thread.provider !== "codex" ||
-      (viewerId !== undefined && !validThreadId(viewerId)) ||
-      !validId(requestId) ||
-      typeof text !== "string" ||
-      !Array.isArray(images) ||
-      typeof allowSteering !== "boolean" ||
-      (allowSteering &&
-        (images.length > 0 || model !== undefined || effort !== undefined)) ||
-      images.length > maxThreadImages ||
-      !images.every(validThreadImageId) ||
-      (!text.trim() && !images.length) ||
-      text.length > 16_000 ||
-      (model !== undefined && !validThreadModelOption(model)) ||
-      (effort !== undefined && !validThreadModelOption(effort))
-    )
+    const turn = parseThreadTurn(req.body, validThreadImageId);
+    if (thread.provider !== "codex" || !turn)
       throw new ServiceError("Invalid message.", 400);
-    if (images.length && !supportsImages())
+    const { images, model, effort, allowSteering } = turn;
+    if (images.length && !supports("images"))
       throw new ServiceError(
         "Restart the Mac session service to attach images.",
         503,
       );
-    if ((model || effort) && !supportsModels())
+    if ((model || effort) && !supports("models"))
       throw new ServiceError(
         "Restart the Mac session service to change models.",
         503,
       );
     requireLive();
     const snapshot = await liveSnapshot(thread.id);
-    const canSteer = allowSteering && supportsSteering();
+    const canSteer = allowSteering && supports("steering");
     if (allowSteering && snapshot?.busy && !canSteer)
       throw new ServiceError(
         "Restart the Mac session service to steer a running turn.",
@@ -739,16 +698,11 @@ export function installThreadRoutes(
       );
     const summary = snapshot?.thread ?? (await history.codexSummary(thread.id));
     res.json(
-      await sessions.request(`/live-codex/${thread.id}/turns`, "POST", {
-        requestId,
-        text,
-        thread: summary,
-        model,
-        effort,
-        viewerId,
-        ...(canSteer ? { allowSteering: true } : {}),
+      await sessions.sendTurn(summary, {
+        ...turn,
+        allowSteering: canSteer || undefined,
         images: await Promise.all(
-          images.map((id: string) => uploads.locate(thread.id, id)),
+          images.map((id) => uploads.locate(thread.id, id)),
         ),
       }),
     );
@@ -798,7 +752,7 @@ export function installThreadRoutes(
   app.post("/api/threads/:provider/:id/artifact", async (req, res) => {
     const target = identity(req);
     if (target.provider !== "codex") throw notFound();
-    const owned = supportsLive() ? await liveSnapshot(target.id) : undefined;
+    const owned = supports("live") ? await liveSnapshot(target.id) : undefined;
     const { reference, edits, turnId } = req.body ?? {};
     const viewed =
       typeof reference === "string"
@@ -922,7 +876,7 @@ export function installThreadRoutes(
   });
 
   function requireLive(): void {
-    if (!supportsLive())
+    if (!supports("live"))
       throw new ServiceError(
         "Restart the Mac session service to enable live Codex threads.",
         503,

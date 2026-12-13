@@ -72,7 +72,7 @@ final class LauncherState: ObservableObject {
     var isCreatingRepo: Bool { if case .createRepo = operation { return true }; return false }
     var isPruningMissingWorkspaces: Bool { operation == .pruneWorkspaces }
     @Published var feedback: LaunchFeedback?
-    var launchWindow: ((String, String, WorktreeAction) async throws -> Void)?
+    weak var gateway: WindowGateway?
     var isMutatingWorkspace: Bool { operation != nil }
     var filteredRepos: [RecentRepoSummary] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -170,17 +170,44 @@ final class LauncherState: ObservableObject {
         }
     }
 
+    enum WorkspaceSource: Hashable {
+        case repo(String)
+        case shared(String)
+        case create(String?, String, Bool)
+    }
+
+    func prepare(_ source: WorkspaceSource, hostID: String, target: LaunchTarget, requestID: String) async throws -> LaunchWorkspaceResponse {
+        let started = operation
+        let workspace: LaunchWorkspaceResponse
+        switch source {
+        case .shared(let id):
+            workspace = try await client.createSharedWorktree(hostID: hostID, workspaceID: id, requestID: requestID)
+        case .repo(let name):
+            workspace = try await client.launchWorkspace(hostID: hostID, nameWithOwner: name,
+                profile: target.workspaceProfile, requestID: requestID)
+        case .create(let owner, let name, let isPrivate):
+            workspace = try await client.createRepository(hostID: hostID, owner: owner, name: name,
+                isPrivate: isPrivate, profile: target.workspaceProfile, requestID: requestID)
+        }
+        try Task.checkCancellation()
+        guard operation == started, client.current?.id == hostID else { throw CancellationError() }
+        return workspace
+    }
+
+    private func launch(_ source: WorkspaceSource, hostID: String) async throws {
+        guard let gateway else { throw CancellationError() }
+        let workspace = try await gateway.launchProject(source, hostID: hostID, target: selectedTool)
+        didLaunch(workspace)
+    }
+
     func launch(_ repo: RecentRepoSummary) async {
-        let target = selectedTool
         await mutateWorkspace(.launchRepo(repo.id)) { hostID in
-            let workspace = try await client.launchWorkspace(hostID: hostID, nameWithOwner: repo.nameWithOwner, profile: target.workspaceProfile)
-            try await openWorkspace(workspace, hostID: hostID, target: target)
+            try await launch(.repo(repo.id), hostID: hostID)
         }
     }
 
     func createRepoAndLaunch(owner: String?, repoName: String, isPrivate: Bool) async -> Bool {
         guard !isMutatingWorkspace, client.isReady, let hostID = client.current?.id else { return false }
-        let target = selectedTool
         let creation = Operation.createRepo(UUID())
         operation = creation
         repoCreationError = nil
@@ -188,11 +215,8 @@ final class LauncherState: ObservableObject {
             if operation == creation { operation = nil }
         }
         do {
-            let workspace = try await client.createRepository(hostID: hostID, owner: owner, name: repoName, isPrivate: isPrivate, profile: target.workspaceProfile)
-            try Task.checkCancellation()
-            guard operation == creation else { return false }
+            try await launch(.create(owner, repoName, isPrivate), hostID: hostID)
             if let owner { UserDefaults.standard.set(owner, forKey: "newRepoOwnerLogin") }
-            try await openWorkspace(workspace, hostID: hostID, target: target)
             await loadWorkspaces(hostID: hostID)
             await loadRepositories(hostID: hostID)
             return true
@@ -210,21 +234,19 @@ final class LauncherState: ObservableObject {
 
     func launch(_ workspace: WorkspaceSummary, action: WorktreeAction) async {
         await mutateWorkspace(.reopenWorkspace(workspace.id)) { hostID in
+            guard let gateway else { throw CancellationError() }
             if case .open(let target) = action {
                 let result = try await client.reopenWorkspace(hostID: hostID, id: workspace.id, profile: target.workspaceProfile)
-                try await openWorkspace(result, hostID: hostID, target: target)
+                try Task.checkCancellation()
+                try await gateway.launchWorkspace(workspaceID: result.workspaceId, hostID: hostID, action: action)
+                didLaunch(result)
             } else {
-                guard let launchWindow else { throw CompanionError(message: "Window gateway is unavailable") }
-                try await launchWindow(workspace.id, hostID, action)
+                try await gateway.launchWorkspace(workspaceID: workspace.id, hostID: hostID, action: action)
             }
         }
     }
 
-    private func openWorkspace(_ workspace: LaunchWorkspaceResponse, hostID: String, target: LaunchTarget) async throws {
-        try Task.checkCancellation()
-        guard client.current?.id == hostID else { throw CancellationError() }
-        guard let launchWindow else { throw CompanionError(message: "Window gateway is unavailable") }
-        try await launchWindow(workspace.workspaceId, hostID, .open(target))
+    private func didLaunch(_ workspace: LaunchWorkspaceResponse) {
         feedback = LaunchFeedback(message: "\(workspace.repo.nameWithOwner) • \(workspace.branchName)", style: .success)
     }
 

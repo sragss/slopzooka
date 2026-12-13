@@ -1,3 +1,4 @@
+import { serialQueue, writeAtomicJSON } from "./storage.js";
 import { ServiceError } from "./errors.js";
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
@@ -8,14 +9,16 @@ import { promisify } from "node:util";
 
 import type { Logger } from "./logger.js";
 import type { RecentRepo } from "./github.js";
-import type {
-  SessionSummary,
-  TuiProfile,
+import {
+  validId,
+  type SessionSummary,
+  type TuiProfile,
 } from "../../../packages/protocol/src/index.js";
 import {
   WorktreeRegistry,
   checkoutIdentity,
   workspaceName,
+  publicWorkspace,
 } from "./worktree-registry.js";
 import {
   gitEnvironment,
@@ -45,6 +48,8 @@ export type LaunchWorkspaceRequest = {
   nameWithOwner: string;
   profile: TuiProfile | null;
   baseRef?: string;
+  requestId?: string;
+  createVisibility?: "private" | "public";
 };
 
 type CheckoutLocation = {
@@ -66,7 +71,10 @@ export type WorkspacePaths = {
   workspaceIndexPath: string;
 };
 
+type Preparation = { id: string; signature: string };
+
 export type WorkspaceRecord = CheckoutLocation & {
+  preparation?: Preparation & { wasCloned: boolean };
   name?: string;
   windowNames?: Record<string, string>;
   sourceWorkspaceId?: string;
@@ -77,20 +85,17 @@ export type WorkspaceRecord = CheckoutLocation & {
   archivedAt?: string | null;
 };
 
-export type WorkspaceSummary = WorkspaceRecord & {
+export type WorkspaceSummary = Omit<WorkspaceRecord, "preparation"> & {
   existsOnDisk: boolean;
   origin?: "codex" | "git" | "slopzooka";
   codexThreadId?: string;
   isPrimary?: boolean;
 };
 
-// One writer owns git and index mutations. Reads remain independent and see atomic snapshots.
-let mutationTail: Promise<unknown> = Promise.resolve();
-function mutate<T>(operation: () => Promise<T>): Promise<T> {
-  const result = mutationTail.then(operation, operation);
-  mutationTail = result.catch(() => undefined);
-  return result;
-}
+// Git operations serialize with one another. They only enter the index queue
+// to commit the new workspace against the latest names and archive state.
+const runGit = serialQueue();
+const mutate = serialQueue();
 
 export class WorkspaceService {
   private readonly registry: WorktreeRegistry;
@@ -129,49 +134,21 @@ export class WorkspaceService {
 
   // Durable labels are workspace metadata, independent of PTY and viewer lifetime.
   // Backfill older service sessions in creation order without restarting the service.
-  describeSessions(sessions: SessionSummary[]): Promise<SessionSummary[]> {
+  async describeSessions(
+    sessions: SessionSummary[],
+  ): Promise<SessionSummary[]> {
+    if (!sessions.length) return [];
+    const snapshot = describe(
+      sessions,
+      await readWorkspaceIndex(),
+      this.registry,
+    );
+    if (!snapshot.changed) return snapshot.sessions;
     return mutate(async () => {
       const records = await readWorkspaceIndex();
-      let changed = false;
-      const result = sessions.map((session) => {
-        const record = records.find(
-          (record) => record.workspaceId === session.workspaceId,
-        );
-        if (!record) {
-          const row = this.registry.cachedExternal(session.workspaceId);
-          return row
-            ? {
-                ...session,
-                projectName: row.repo.name,
-                workspaceName: row.name,
-              }
-            : session;
-        }
-        if (session.codexThreadId || session.claudeThreadId)
-          return {
-            ...session,
-            projectName: record.repo.name,
-            workspaceName: workspaceName(record),
-          };
-        const names: Record<string, string> = (record.windowNames =
-          Object.assign(Object.create(null), record.windowNames));
-        if (!names[session.id]) {
-          const tool = session.profile ?? "terminal";
-          const used = new Set(Object.values(names));
-          let ordinal = 1;
-          while (used.has(tool + (ordinal === 1 ? "" : ordinal))) ordinal += 1;
-          names[session.id] = tool + (ordinal === 1 ? "" : ordinal);
-          changed = true;
-        }
-        return {
-          ...session,
-          title: names[session.id]!,
-          projectName: record.repo.name,
-          workspaceName: workspaceName(record),
-        };
-      });
-      if (changed) await writeWorkspaceIndex(records);
-      return result;
+      const latest = describe(sessions, records, this.registry);
+      if (latest.changed) await writeWorkspaceIndex(records);
+      return latest.sessions;
     });
   }
 
@@ -184,16 +161,46 @@ export class WorkspaceService {
     return [...repos.values()];
   }
 
+  // Check and commit under the same Git queue. A retry can arrive while
+  // the original is still running, or after the companion has restarted.
+  private prepare(
+    requestId: unknown,
+    fields: (string | null | undefined)[],
+    create: (preparation?: Preparation) => Promise<LaunchWorkspaceResult>,
+  ) {
+    return runGit(async () => {
+      if (requestId === undefined) return create();
+      if (!validId(requestId)) throw new ServiceError("Invalid requestId", 400);
+      const signature = JSON.stringify(fields);
+      const previous = (await readWorkspaceIndex()).find(
+        (record) => record.preparation?.id === requestId,
+      );
+      if (!previous?.preparation) return create({ id: requestId, signature });
+      if (previous.preparation.signature !== signature)
+        throw new ServiceError(
+          "Launch requestId already used for a different request",
+          409,
+        );
+      const { record } = await this.registry.resolve(
+        previous.workspaceId,
+        true,
+      );
+      return launchResult(record, previous.preparation.wasCloned);
+    });
+  }
+
   createLocalRepo(
     name: string,
     profile: TuiProfile | null,
+    requestId?: string,
   ): Promise<LaunchWorkspaceResult> {
     if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(name))
       throw new ServiceError(
         "Use a repo name of up to 80 letters, digits or dashes.",
         400,
       );
-    return mutate(async () => {
+    const fields = ["local", name, profile];
+    return this.prepare(requestId, fields, async (preparation) => {
       // The prefix cannot be a GitHub owner and is reserved for Mac-local repos.
       const repo: LocalRepo = {
         source: "local",
@@ -248,6 +255,8 @@ export class WorkspaceService {
             branchName: "main",
           },
           { name, profile },
+          false,
+          preparation,
         );
       } catch (error) {
         // Only this call could have reserved the directory. Keep any concurrent user files.
@@ -267,7 +276,7 @@ export class WorkspaceService {
     sourceId: string,
     requestId: string,
   ): Promise<LaunchWorkspaceResult> {
-    return mutate(async () => {
+    return runGit(async () => {
       if (
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
           requestId,
@@ -325,13 +334,22 @@ export class WorkspaceService {
 
   launchWorkspace(
     input: LaunchWorkspaceRequest,
-    repo: TrackedRepo,
+    resolveRepo: () => Promise<TrackedRepo>,
   ): Promise<LaunchWorkspaceResult> {
-    return mutate(() => this.launch(input, repo));
+    const { requestId, nameWithOwner, profile, baseRef, createVisibility } =
+      input;
+    return this.prepare(
+      requestId,
+      ["launch", nameWithOwner, profile, baseRef, createVisibility],
+      async (preparation) =>
+        this.launch(input, await resolveRepo(), preparation),
+    );
   }
+
   private async launch(
     input: LaunchWorkspaceRequest,
     repo: TrackedRepo,
+    preparation?: Preparation,
   ): Promise<LaunchWorkspaceResult> {
     const localCheckoutPath = repoCheckoutPath(repo);
     let wasCloned = false;
@@ -388,6 +406,7 @@ export class WorkspaceService {
       },
       { profile: input.profile ?? null },
       wasCloned,
+      preparation,
     );
   }
 
@@ -397,15 +416,20 @@ export class WorkspaceService {
     location: CheckoutLocation,
     metadata: Pick<WorkspaceRecord, "profile" | "name" | "sourceWorkspaceId">,
     wasCloned = false,
+    preparation?: Preparation,
   ): Promise<LaunchWorkspaceResult> {
     const now = new Date().toISOString();
-    await upsertWorkspaceRecord({
-      ...location,
-      ...metadata,
-      checkoutIdentity: await checkoutIdentity(location.worktreePath),
-      createdAt: now,
-      updatedAt: now,
-    });
+    const identity = await checkoutIdentity(location.worktreePath);
+    await mutate(() =>
+      upsertWorkspaceRecord({
+        ...location,
+        ...metadata,
+        checkoutIdentity: identity,
+        preparation: preparation && { ...preparation, wasCloned },
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
     this.invalidateDiscovery();
     return { ...location, wasCloned };
   }
@@ -529,19 +553,26 @@ export class WorkspaceService {
     requireGit = false,
   ): Promise<WorkspaceSummary> {
     const { record } = await this.registry.resolve(workspaceId, requireGit);
-    return { ...record, name: workspaceName(record), existsOnDisk: true };
+    return {
+      ...publicWorkspace(record),
+      name: workspaceName(record),
+      existsOnDisk: true,
+    };
   }
 }
 
 // Keep first launches, reopened checkouts and retries on the same public shape.
-function launchResult({
-  workspaceId,
-  repo,
-  localCheckoutPath,
-  worktreePath,
-  branchName,
-  baseRef,
-}: WorkspaceRecord): LaunchWorkspaceResult {
+function launchResult(
+  {
+    workspaceId,
+    repo,
+    localCheckoutPath,
+    worktreePath,
+    branchName,
+    baseRef,
+  }: WorkspaceRecord,
+  wasCloned = false,
+): LaunchWorkspaceResult {
   return {
     workspaceId,
     repo,
@@ -549,8 +580,50 @@ function launchResult({
     worktreePath,
     branchName,
     baseRef,
-    wasCloned: false,
+    wasCloned,
   };
+}
+
+// Assign missing labels only on the supplied snapshot. Concurrent writers
+// repeat this projection against the latest index inside the mutation queue.
+function describe(
+  sessions: SessionSummary[],
+  records: WorkspaceRecord[],
+  registry: WorktreeRegistry,
+) {
+  const byId = new Map(records.map((record) => [record.workspaceId, record]));
+  let changed = false;
+  const described = sessions.map((session) => {
+    const record = byId.get(session.workspaceId);
+    if (!record) {
+      const row = registry.cachedExternal(session.workspaceId);
+      return row
+        ? { ...session, projectName: row.repo.name, workspaceName: row.name }
+        : session;
+    }
+    let title = session.title;
+    if (!session.codexThreadId && !session.claudeThreadId) {
+      const names = record.windowNames ?? {};
+      if (Object.hasOwn(names, session.id)) title = names[session.id]!;
+      else {
+        const tool = session.profile ?? "terminal";
+        const used = new Set(Object.values(names));
+        let ordinal = 1;
+        title = tool;
+        while (used.has(title)) title = tool + ++ordinal;
+        // Computed keys keep even "__proto__" a normal session ID.
+        record.windowNames = { ...names, [session.id]: title };
+        changed = true;
+      }
+    }
+    return {
+      ...session,
+      title,
+      projectName: record.repo.name,
+      workspaceName: workspaceName(record),
+    };
+  });
+  return { sessions: described, changed };
 }
 
 export function workspacePaths(): WorkspacePaths {
@@ -602,9 +675,9 @@ async function upsertWorkspaceRecord(record: WorkspaceRecord): Promise<void> {
 
 async function writeWorkspaceIndex(records: WorkspaceRecord[]): Promise<void> {
   await fs.mkdir(WORKSPACES_ROOT, { recursive: true });
-  const tempPath = `${WORKSPACE_INDEX_PATH}.${crypto.randomUUID()}.tmp`;
-  await fs.writeFile(tempPath, JSON.stringify(records, null, 2) + "\n", "utf8");
-  await fs.rename(tempPath, WORKSPACE_INDEX_PATH);
+  if (!records.every(isWorkspaceRecord))
+    throw new Error("Invalid worktree index");
+  await writeAtomicJSON(WORKSPACE_INDEX_PATH, records, "pretty-newline");
 }
 
 async function ensureLocalCheckout(
@@ -816,6 +889,10 @@ function isWorkspaceRecord(value: unknown): value is WorkspaceRecord {
 
   const candidate = value as Partial<WorkspaceRecord>;
   return (
+    (candidate.preparation === undefined ||
+      (validId(candidate.preparation?.id) &&
+        typeof candidate.preparation.signature === "string" &&
+        typeof candidate.preparation.wasCloned === "boolean")) &&
     typeof candidate.workspaceId === "string" &&
     typeof candidate.localCheckoutPath === "string" &&
     typeof candidate.worktreePath === "string" &&

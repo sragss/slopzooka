@@ -78,6 +78,12 @@ and leave uncommitted edits in the original folder. **Hide in SlopZooka**
 only hides the row. See [Worktrees on the Mac](mac-companion.md#worktrees)
 for discovery, CLI requirements and ownership.
 
+If a launch loses its reply, retry the same project and tool on the same Mac.
+With both apps updated, the launcher reuses the launch ID even if you opened
+another project in between. If you finish a Codex launch through **Threads**,
+the next tap in **Repos** starts a fresh launch. After restarting the headset
+app, check **Running** and **Worktrees** first. **New Shell** always starts a separate session.
+
 **Threads** is a launcher tab for local Codex and Claude Code conversations. Tap
 a thread to read it. **Pinned** and **Recent** show five threads each. Choose
 **Show more** to reveal the next five in that section. Search covers all threads

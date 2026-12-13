@@ -25,6 +25,27 @@ const contract = JSON.parse(
 );
 const [terminal, preview, thread] = contract.windows;
 
+test("merged preview owners must fit before replacing any client's layout", async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "slz-layout-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const owners = (prefix: string) =>
+    Array.from({ length: 65 }, (_, i) => prefix + i);
+  let running = owners("first");
+  const store = new WindowLayoutStore(home, async () => new Set(running));
+  const write = (revision: number) =>
+    store.put(client, revision, [{ ...preview, ownerSessionIds: running }]);
+  const first = await write(0);
+  const other = await store.put(otherClient, 0, [terminal]);
+  const file = path.join(home, "window-layouts.json");
+  const before = await fs.readFile(file);
+  running = owners("second");
+  await assert.rejects(write(first.revision), /Invalid or duplicate/);
+  assert.deepEqual(await fs.readFile(file), before);
+  const restarted = new WindowLayoutStore(home);
+  assert.deepEqual(await restarted.get(client), first);
+  assert.deepEqual(await restarted.get(otherClient), other);
+});
+
 test("layouts survive restart, isolate clients, serialize conflicting edits, and reject corrupt stores", async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "slz-layout-"));
   try {

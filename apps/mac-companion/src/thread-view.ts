@@ -154,30 +154,128 @@ const key = (thread: ThreadIdentity) => `${thread.provider}/${thread.id}`;
 const same = (a: ThreadIdentity | undefined, b: ThreadIdentity) =>
   !!a && key(a) === key(b);
 
-let target: ThreadIdentity | undefined;
-interface ThreadViewer {
-  controller: AbortController;
-  id?: string;
+// A visit owns its requests and display state, even when reopening the same thread.
+class ThreadViewer {
+  readonly controller = new AbortController();
+  readonly turns = new Map<string, TurnView>();
+  writeError = "";
+  attaching = false;
+  detailsContext?: ThreadContext;
+  detailsGeneration = 0;
+  readonly id?: string;
   sentAt?: number;
   refresh?: () => void;
   questionReply?: { questionId: string; answers: string; requestId: string };
+
+  connected = false;
+  current?: ThreadSnapshot;
+  historyTurns: ThreadTurn[] = [];
+  historyCursor: string | undefined = "";
+  loadingHistory = false;
+
+  resumeID?: string;
+  requesting = false;
+  interrupting?: string;
+  pendingSend?: ThreadTurnOptions & {
+    requestId: string;
+    text: string;
+    images: DraftImage[];
+  };
+
+  constructor(readonly target?: ThreadIdentity) {
+    if (!native && target?.provider === "codex") this.id = requestId();
+  }
+
+  get active() {
+    return !this.controller.signal.aborted;
+  }
+
+  close() {
+    this.controller.abort();
+    if (!this.id || !this.target) return;
+    void fetch(`/api/threads/${key(this.target)}/viewer-close`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ viewerId: this.id }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+
+  refreshAfterAction() {
+    if (!this.active) return;
+    this.sentAt = performance.now();
+    this.refresh?.();
+  }
+
+  async request<T>(
+    action:
+      | "snapshot"
+      | "send"
+      | "attach"
+      | "branch"
+      | "approve"
+      | "interrupt"
+      | "context"
+      | "history"
+      | "answer-question",
+    args: Record<string, string>,
+  ): Promise<T> {
+    if (!this.target) throw new Error("No thread selected.");
+    const { signal } = this.controller;
+    if (native)
+      return JSON.parse(await native.postMessage({ action, ...args })) as T;
+    const path = "/api/threads/" + key(this.target);
+    switch (action) {
+      case "snapshot": {
+        const query = new URLSearchParams({ after: args.after ?? "" });
+        if (this.id) query.set("viewer", this.id);
+        return api<T>(`${path}?${query}`, undefined, signal);
+      }
+      case "context":
+        return api<T>(path + "/context", undefined, signal);
+      case "history":
+        return api<T>(
+          path +
+            "/history?" +
+            new URLSearchParams({ cursor: args.cursor ?? "" }),
+          undefined,
+          signal,
+        );
+      case "answer-question":
+        return api<T>(
+          path + "/questions",
+          {
+            questionId: args.questionId,
+            requestId: args.requestId,
+            answers: JSON.parse(args.answers ?? "[]"),
+            viewerId: this.id,
+          },
+          signal,
+        );
+      case "attach":
+        return api<T>(path + "/attach", { viewerId: this.id });
+      case "branch":
+        return api<T>(
+          path + (args.worktree === "true" ? "/branch-worktree" : "/branch"),
+          args,
+        );
+      case "send": {
+        const { images, ...fields } = args;
+        return api<T>(path + "/turns", {
+          ...fields,
+          viewerId: this.id,
+          ...(images ? { images: JSON.parse(images) } : {}),
+        });
+      }
+      case "interrupt":
+        return api<T>(path + "/interrupt", args);
+      case "approve":
+        return api<T>(path + "/approvals", args);
+    }
+  }
 }
-let viewer: ThreadViewer | undefined;
-let connected = false;
-let current: ThreadSnapshot | undefined;
-let historyTurns: ThreadTurn[] = [];
-let historyCursor: string | undefined = "";
-let loadingHistory = false;
+let viewer = new ThreadViewer();
 let catalog: ThreadCatalog | undefined;
-let requesting = false;
-let interrupting: string | undefined;
-let pendingSend:
-  | ({
-      requestId: string;
-      text: string;
-      images: DraftImage[];
-    } & ThreadTurnOptions)
-  | undefined;
 let pendingStart: { requestId: string; workspaceId: string } | undefined;
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -221,71 +319,6 @@ async function api<T>(
   if (!reply.ok)
     throw new Error(value.error || "The Mac could not complete this request.");
   return value;
-}
-
-async function threadRequest<T>(
-  thread: ThreadIdentity,
-  action:
-    | "snapshot"
-    | "send"
-    | "attach"
-    | "branch"
-    | "approve"
-    | "interrupt"
-    | "context"
-    | "history"
-    | "answer-question",
-  args: Record<string, string>,
-  signal?: AbortSignal,
-): Promise<T> {
-  if (native)
-    return JSON.parse(await native.postMessage({ action, ...args })) as T;
-  const path = "/api/threads/" + key(thread);
-  switch (action) {
-    case "snapshot": {
-      const query = new URLSearchParams({ after: args.after ?? "" });
-      if (viewer?.id) query.set("viewer", viewer.id);
-      return api<T>(`${path}?${query}`, undefined, signal);
-    }
-    case "context":
-      return api<T>(path + "/context");
-    case "history":
-      return api<T>(
-        path + "/history?" + new URLSearchParams({ cursor: args.cursor ?? "" }),
-        undefined,
-        signal,
-      );
-    case "answer-question":
-      return api<T>(
-        path + "/questions",
-        {
-          questionId: args.questionId,
-          requestId: args.requestId,
-          answers: JSON.parse(args.answers ?? "[]"),
-          viewerId: viewer?.id,
-        },
-        signal,
-      );
-    case "attach":
-      return api<T>(path + "/attach", { viewerId: viewer?.id });
-    case "branch":
-      return api<T>(
-        path + (args.worktree === "true" ? "/branch-worktree" : "/branch"),
-        args,
-      );
-    case "send": {
-      const { images, ...fields } = args;
-      return api<T>(path + "/turns", {
-        ...fields,
-        viewerId: viewer?.id,
-        ...(images ? { images: JSON.parse(images) } : {}),
-      });
-    }
-    case "interrupt":
-      return api<T>(path + "/interrupt", args);
-    case "approve":
-      return api<T>(path + "/approvals", args);
-  }
 }
 
 async function uploadImage(
@@ -353,7 +386,7 @@ function reportWindowControls(): void {
     action: "window-controls",
     status: connectionState,
     details: String(!detailPanel.hidden),
-    available: String(!!current),
+    available: String(!!viewer.current),
   };
   const report = JSON.stringify(fields);
   if (reportedControls === report) return;
@@ -437,7 +470,6 @@ type TurnView = {
   images: Map<string, ActivityView>;
   status: HTMLElement;
 };
-const turns = new Map<string, TurnView>();
 
 // Move only nodes whose relative order changed. Stable nodes keep selection,
 // explicit disclosures, and the scroll anchor during rapid snapshot updates.
@@ -453,8 +485,8 @@ function order(parent: HTMLElement, children: HTMLElement[]): void {
   }
 }
 function previewContext(turnId?: string): PreviewContext | undefined {
-  const identity = target;
-  const thread = current?.thread;
+  const identity = viewer.target;
+  const thread = viewer.current?.thread;
   return thread && identity
     ? {
         thread,
@@ -603,7 +635,7 @@ function updateElapsed(node: HTMLElement): void {
     : "Working";
 }
 window.setInterval(() => {
-  for (const { status } of turns.values())
+  for (const { status } of viewer.turns.values())
     if (status.isConnected) updateElapsed(status);
 }, 1000);
 
@@ -639,7 +671,7 @@ function activityView(
 }
 
 function renderTurn(turn: ThreadTurn, running: boolean): HTMLElement {
-  const view = turns.get(turn.id) ?? {
+  const view = viewer.turns.get(turn.id) ?? {
     id: turn.id,
     node: document.createElement("article"),
     items: new Map(),
@@ -647,7 +679,7 @@ function renderTurn(turn: ThreadTurn, running: boolean): HTMLElement {
     images: new Map(),
     status: document.createElement("p"),
   };
-  turns.set(turn.id, view);
+  viewer.turns.set(turn.id, view);
   view.node.className = "turn";
   const children: HTMLElement[] = [];
   const items = new Set(turn.items.map((item) => item.id));
@@ -840,7 +872,7 @@ function renderTurn(turn: ThreadTurn, running: boolean): HTMLElement {
     if (!usedImages.has(id)) view.images.delete(id);
   return view.node;
 }
-function approvalNodes(snapshot: ThreadSnapshot, thread: ThreadIdentity): void {
+function approvalNodes(snapshot: ThreadSnapshot, viewing: ThreadViewer): void {
   const holder = $("approvals");
   const existing = new Map(
     Array.from(holder.children).map((node) => [
@@ -870,15 +902,17 @@ function approvalNodes(snapshot: ThreadSnapshot, thread: ThreadIdentity): void {
         buttons.querySelectorAll("button").forEach((b) => {
           b.disabled = true;
         });
-        void threadRequest(thread, "approve", {
-          approvalId: approval.id,
-          decision: decision!,
-        }).catch((error) => {
-          if (same(target, thread)) $("message").textContent = message(error);
-          buttons.querySelectorAll("button").forEach((b) => {
-            b.disabled = false;
+        void viewing
+          .request("approve", {
+            approvalId: approval.id,
+            decision: decision!,
+          })
+          .catch((error) => {
+            if (viewing.active) $("message").textContent = message(error);
+            buttons.querySelectorAll("button").forEach((b) => {
+              b.disabled = false;
+            });
           });
-        });
       };
       buttons.append(button);
     }
@@ -889,95 +923,90 @@ function approvalNodes(snapshot: ThreadSnapshot, thread: ThreadIdentity): void {
 }
 
 function activeTurn(): ThreadTurn | undefined {
-  const turn = current?.turns.at(-1);
-  return current?.busy && turn?.state === "running" ? turn : undefined;
+  const turn = viewer.current?.turns.at(-1);
+  return viewer.current?.busy && turn?.state === "running" ? turn : undefined;
 }
 
-let writeError = "";
-let attaching = false;
 const branchRequests = new Map<string, string>();
 
-async function branchChat(worktree = false): Promise<void> {
-  const source = target;
-  if (!source || source.provider !== "codex") return;
-  const buttons = [
-    $<HTMLButtonElement>("branch-chat"),
-    $<HTMLButtonElement>("branch-worktree"),
-    $<HTMLButtonElement>("branch-saved-chat"),
-  ];
-  if (buttons.some((button) => button.disabled)) return;
+const branchButtons = [
+  $<HTMLButtonElement>("branch-chat"),
+  $<HTMLButtonElement>("branch-worktree"),
+  $<HTMLButtonElement>("branch-saved-chat"),
+];
+async function branchChat(worktree: boolean): Promise<void> {
+  const viewing = viewer;
+  const source = viewing.target;
+  if (
+    source?.provider !== "codex" ||
+    branchButtons.some((button) => button.disabled)
+  )
+    return;
   const sourceKey = key(source) + (worktree ? "/worktree" : "");
   const request = branchRequests.get(sourceKey) ?? requestId();
   branchRequests.set(sourceKey, request);
-  for (const button of buttons) button.disabled = true;
+  for (const button of branchButtons) button.disabled = true;
   $("message").textContent = "";
   try {
-    const result = await threadRequest<{ thread?: ThreadSummary }>(
-      source,
-      "branch",
-      { requestId: request, ...(worktree ? { worktree: "true" } : {}) },
-    );
-    branchRequests.delete(sourceKey);
-    if (!native && result.thread && same(target, source)) {
-      open(result.thread);
+    const result = await viewing.request<{ thread?: ThreadSummary }>("branch", {
+      requestId: request,
+      ...(worktree ? { worktree: "true" } : {}),
+    });
+    if (branchRequests.get(sourceKey) === request)
+      branchRequests.delete(sourceKey);
+    if (!native && result.thread) {
+      if (viewing.active) open(result.thread);
       void loadCatalog();
     }
   } catch (error) {
-    if (same(target, source)) $("message").textContent = message(error);
+    if (viewing.active) $("message").textContent = message(error);
   } finally {
-    for (const button of buttons) button.disabled = false;
+    if (viewing.active)
+      for (const button of branchButtons) button.disabled = false;
   }
 }
 
-$("branch-worktree").onclick = () => {
-  void branchChat(true);
-};
-$("branch-chat").onclick = () => {
-  void branchChat();
-};
-$("branch-saved-chat").onclick = () => {
-  void branchChat();
-};
+for (const button of branchButtons)
+  button.onclick = () => void branchChat(button.id === "branch-worktree");
 $("enable-writing").onclick = () => {
-  const source = target;
-  if (!source || !current?.canEnableWriting || attaching) return;
   const viewing = viewer;
-  attaching = true;
-  writeError = "";
+  if (!viewing.current?.canEnableWriting || viewing.attaching) return;
+  viewing.attaching = true;
+  viewing.writeError = "";
   syncComposer();
-  void threadRequest(source, "attach", {})
-    .then(() => refreshAfterAction(viewing))
+  void viewing
+    .request("attach", {})
+    .then(() => viewing.refreshAfterAction())
     .catch((error) => {
-      if (viewer === viewing) writeError = message(error);
+      if (viewing.active) viewing.writeError = message(error);
     })
     .finally(() => {
-      if (viewer !== viewing) return;
-      attaching = false;
+      if (!viewing.active) return;
+      viewing.attaching = false;
       syncComposer();
     });
 };
 
-function refreshAfterAction(viewing: ThreadViewer | undefined): void {
-  if (!viewing || viewer !== viewing) return;
-  viewing.sentAt = performance.now();
-  viewing.refresh?.();
-}
-
 function syncComposer(): void {
-  const thread = target;
-  const questionReply = viewer?.questionReply;
+  const viewing = viewer;
+  const {
+    current,
+    connected,
+    attaching,
+    writeError,
+    requesting,
+    questionReply,
+  } = viewing;
   if (
-    viewer &&
     questionReply &&
     !current?.questions?.some(({ id }) => id === questionReply.questionId)
   )
-    viewer.questionReply = undefined;
+    viewing.questionReply = undefined;
   questionCard.update(
     current?.questions ?? [],
     connected && !!current?.canSend,
     async (questionId, answers) => {
-      const viewing = viewer;
-      if (!thread || !viewing) return;
+      if (!viewing.active) return;
       const encoded = JSON.stringify(answers);
       const prior = viewing.questionReply;
       const reply =
@@ -985,14 +1014,9 @@ function syncComposer(): void {
           ? prior
           : { questionId, answers: encoded, requestId: requestId() };
       viewing.questionReply = reply;
-      await threadRequest(
-        thread,
-        "answer-question",
-        reply,
-        viewing.controller.signal,
-      );
+      await viewing.request("answer-question", reply);
       if (viewing.questionReply === reply) viewing.questionReply = undefined;
-      refreshAfterAction(viewing);
+      viewing.refreshAfterAction();
     },
   );
   const locked = !!current && !current.canSend;
@@ -1032,33 +1056,30 @@ function syncComposer(): void {
     !connected ||
     !current?.canSend ||
     (active
-      ? interrupting === active.id
+      ? viewing.interrupting === active.id
       : requesting ||
         !!current?.busy ||
         (!input.value.trim() && !draftImages.list().length));
 }
 
 send.onclick = () => {
-  const thread = target;
+  const viewing = viewer;
   const turn = activeTurn();
-  if (!thread || !turn || send.disabled) return;
-  interrupting = turn.id;
+  if (!turn || send.disabled) return;
+  viewing.interrupting = turn.id;
   syncComposer();
   $("message").textContent = "";
-  void threadRequest(thread, "interrupt", { turnId: turn.id }).catch(
-    (error) => {
-      if (!same(target, thread) || interrupting !== turn.id) return;
-      interrupting = undefined;
-      $("message").textContent = message(error);
-      syncComposer();
-    },
-  );
+  void viewing.request("interrupt", { turnId: turn.id }).catch((error) => {
+    if (!viewing.active || viewing.interrupting !== turn.id) return;
+    viewing.interrupting = undefined;
+    $("message").textContent = message(error);
+    syncComposer();
+  });
 };
 
 const detailsToggle = $<HTMLButtonElement>("toggle-details");
 const detailPanel = $("thread-details");
-let detailsContext: ThreadContext | undefined;
-let detailsGeneration = 0;
+
 const details = threadDetails(
   $("details-body"),
   turnList,
@@ -1076,24 +1097,21 @@ const details = threadDetails(
   },
 );
 function syncDetails(): void {
-  if (!detailPanel.hidden && current) details.render(current, detailsContext);
+  if (!detailPanel.hidden && viewer.current)
+    details.render(viewer.current, viewer.detailsContext);
 }
 function refreshDetails(): void {
-  const thread = target;
-  if (!thread || detailPanel.hidden) return;
-  const generation = ++detailsGeneration;
-  void threadRequest<ThreadContext>(thread, "context", {}).then(
-    (context) => {
-      if (generation !== detailsGeneration) return;
-      detailsContext = context;
+  const viewing = viewer;
+  if (!viewing.target || detailPanel.hidden) return;
+  const generation = ++viewing.detailsGeneration;
+  void viewing
+    .request<ThreadContext>("context", {})
+    .catch(() => ({}))
+    .then((context) => {
+      if (!viewing.active || generation !== viewing.detailsGeneration) return;
+      viewing.detailsContext = context;
       syncDetails();
-    },
-    () => {
-      if (generation !== detailsGeneration) return;
-      detailsContext = {};
-      syncDetails();
-    },
-  );
+    });
 }
 function showDetails(open: boolean): void {
   const atEnd = nearEnd();
@@ -1107,7 +1125,7 @@ function showDetails(open: boolean): void {
 }
 detailsToggle.onclick = () => showDetails(detailPanel.hidden);
 window.addEventListener("slz-toggle-thread-details", () => {
-  if (native && current) showDetails(detailPanel.hidden);
+  if (native && viewer.current) showDetails(detailPanel.hidden);
 });
 document.addEventListener("keydown", (event) => {
   if (
@@ -1120,7 +1138,8 @@ document.addEventListener("keydown", (event) => {
   (native ? scroll : detailsToggle).focus();
 });
 
-function render(snapshot: ThreadSnapshot, thread: ThreadIdentity): void {
+function render(snapshot: ThreadSnapshot): void {
+  const { current, historyTurns } = viewer;
   const atEnd = !current || nearEnd();
   const finished = current?.busy && !snapshot.busy;
   const firstRecent =
@@ -1132,16 +1151,16 @@ function render(snapshot: ThreadSnapshot, thread: ThreadIdentity): void {
     );
     const prefix = visible.slice(0, boundary);
     const ids = new Set(prefix.map((turn) => turn.id));
-    historyTurns = [
+    viewer.historyTurns = [
       ...prefix,
       ...historyTurns.filter((turn) => !ids.has(turn.id)),
     ];
   }
-  current = snapshot;
+  viewer.current = snapshot;
   $("branch-worktree").hidden = $("branch-chat").hidden =
     !!native || snapshot.thread.provider !== "codex";
   detailsToggle.hidden = !!native;
-  if (activeTurn()?.id !== interrupting) interrupting = undefined;
+  if (activeTurn()?.id !== viewer.interrupting) viewer.interrupting = undefined;
   $("title").textContent = snapshot.thread.title;
   $("provider").textContent = providerName(snapshot.thread.provider);
   const project = $("project");
@@ -1150,13 +1169,13 @@ function render(snapshot: ThreadSnapshot, thread: ThreadIdentity): void {
   project.title = snapshot.thread.cwd;
   status(snapshotStatus(snapshot));
   renderTimeline();
-  if (snapshot.canSend) writeError = "";
+  if (snapshot.canSend) viewer.writeError = "";
   composer.hidden = false;
   composerControls.setThread(snapshot.thread);
   syncComposer();
   resume.hidden =
     !!native || !snapshot.thread.canResumeTerminal || snapshot.busy;
-  approvalNodes(snapshot, thread);
+  approvalNodes(snapshot, viewer);
   if (atEnd) follow();
   $("jump").hidden = nearEnd();
   syncDetails();
@@ -1182,6 +1201,7 @@ function render(snapshot: ThreadSnapshot, thread: ThreadIdentity): void {
 }
 
 function renderTimeline(): void {
+  const { historyTurns, current, historyCursor, loadingHistory } = viewer;
   const timeline = visibleThreadTimeline(historyTurns, current?.turns ?? []);
   const liveID = activeTurn()?.id;
   order(
@@ -1205,27 +1225,26 @@ function renderTimeline(): void {
 }
 
 $<HTMLButtonElement>("load-older").onclick = () => {
-  const thread = target;
-  const signal = viewer?.controller.signal;
+  const viewing = viewer;
   if (
-    !thread ||
-    !signal ||
-    historyCursor === undefined ||
-    loadingHistory ||
+    !viewing.target ||
+    viewing.historyCursor === undefined ||
+    viewing.loadingHistory ||
     $("load-older").hidden
   )
     return;
-  loadingHistory = true;
+  viewing.loadingHistory = true;
   $("message").textContent = "";
   renderTimeline();
   void (async () => {
-    let cursor: string | undefined = historyCursor;
+    let cursor: string | undefined = viewing.historyCursor;
     const itemKey = (turn: ThreadTurn, item: ThreadItem) =>
       `${turn.id}/${item.id}`;
     const existing = new Set(
-      visibleThreadTimeline(historyTurns, current?.turns ?? []).flatMap(
-        (turn) => turn.items.map((item) => itemKey(turn, item)),
-      ),
+      visibleThreadTimeline(
+        viewing.historyTurns,
+        viewing.current?.turns ?? [],
+      ).flatMap((turn) => turn.items.map((item) => itemKey(turn, item))),
     );
     const pages: ThreadTurn[][] = [];
     for (
@@ -1233,13 +1252,10 @@ $<HTMLButtonElement>("load-older").onclick = () => {
       pageNumber < 6 && cursor !== undefined;
       pageNumber++
     ) {
-      const page: ThreadHistoryPage = await threadRequest(
-        thread,
-        "history",
-        { cursor },
-        signal,
-      );
-      if (signal.aborted) return;
+      const page: ThreadHistoryPage = await viewing.request("history", {
+        cursor,
+      });
+      if (!viewing.active) return;
       pages.push(page.turns);
       if (page.nextCursor === cursor)
         throw new Error("Could not move to the previous page.");
@@ -1257,50 +1273,44 @@ $<HTMLButtonElement>("load-older").onclick = () => {
     ).find((item) => item.getBoundingClientRect().bottom > top);
     const offset = anchor?.getBoundingClientRect().top;
     for (const page of pages)
-      historyTurns = prependThreadHistory(page, historyTurns);
-    historyCursor = cursor;
+      viewing.historyTurns = prependThreadHistory(page, viewing.historyTurns);
+    viewing.historyCursor = cursor;
     renderTimeline();
     if (anchor?.isConnected && offset !== undefined)
       scroll.scrollTop += anchor.getBoundingClientRect().top - offset;
   })()
     .catch((error: unknown) => {
-      if (!signal.aborted) $("message").textContent = message(error);
+      if (viewing.active) $("message").textContent = message(error);
     })
     .finally(() => {
-      if (signal.aborted) return;
-      loadingHistory = false;
+      if (!viewing.active) return;
+      viewing.loadingHistory = false;
       renderTimeline();
     });
 };
 
-async function watch(
-  thread: ThreadIdentity,
-  viewing: ThreadViewer,
-): Promise<void> {
+async function watch(viewing: ThreadViewer): Promise<void> {
   const { signal } = viewing.controller;
   let revision = "";
   let failures = 0;
   while (!signal.aborted) {
     const start = performance.now();
     try {
-      const update = await threadRequest<ThreadUpdate>(
-        thread,
-        "snapshot",
-        { after: revision },
-        signal,
-      );
+      const update = await viewing.request<ThreadUpdate>("snapshot", {
+        after: revision,
+      });
       if (signal.aborted) return;
-      connected = true;
+      viewing.connected = true;
       turnList.removeAttribute("data-stale");
       if (update.snapshot) {
-        if (failures && !current) $("message").textContent = "";
-        render(update.snapshot, thread);
+        if (failures && !viewing.current) $("message").textContent = "";
+        render(update.snapshot);
         revision = update.snapshot.revision;
-      } else if (current) {
+      } else if (viewing.current) {
         syncComposer();
-        status(snapshotStatus(current));
+        status(snapshotStatus(viewing.current));
       }
-      if (current?.thread.provider === "claude") return;
+      if (viewing.current?.thread.provider === "claude") return;
       if (failures && !detailPanel.hidden) refreshDetails();
       failures = 0;
       const interval = revision.startsWith("history:")
@@ -1327,8 +1337,9 @@ async function watch(
       });
     } catch (error) {
       if (signal.aborted) return;
-      if (failures === 0 && !current) $("message").textContent = message(error);
-      connected = false;
+      if (failures === 0 && !viewing.current)
+        $("message").textContent = message(error);
+      viewing.connected = false;
       status("reconnecting");
       turnList.setAttribute("data-stale", "");
       syncComposer();
@@ -1338,55 +1349,25 @@ async function watch(
   }
 }
 
-function closeViewer(): void {
-  const closing = viewer;
-  viewer = undefined;
-  closing?.controller.abort();
-  const viewerId = closing?.id;
-  if (!viewerId || target?.provider !== "codex") return;
-  void fetch(`/api/threads/${key(target)}/viewer-close`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ viewerId }),
-    keepalive: true,
-  }).catch(() => {});
-}
-
 function open(thread: ThreadIdentity): void {
-  if (same(target, thread)) return;
+  if (same(viewer.target, thread)) return;
   if (!native) $("thread-empty").hidden = true;
-  closeViewer();
-  const controller = new AbortController();
-  viewer = {
-    controller,
-    id: !native && thread.provider === "codex" ? requestId() : undefined,
-  };
-  target = thread;
-  current = undefined;
+  viewer.close();
+  viewer = new ThreadViewer(thread);
   $("branch-worktree").hidden = $("branch-chat").hidden = true;
-  historyTurns = [];
-  historyCursor = "";
-  loadingHistory = false;
+  for (const button of branchButtons) button.disabled = false;
+  resume.disabled = false;
   $("load-older").hidden = true;
   questionCard.reset();
-  detailsGeneration++;
-  detailsContext = undefined;
   showDetails(false);
   details.reset();
   detailsToggle.hidden = true;
-  connected = false;
   turnList.removeAttribute("data-stale");
-  requesting = false;
-  interrupting = undefined;
-  pendingSend = undefined;
   draftImages.remove(draftImages.list());
-  writeError = "";
-  attaching = false;
   composerControls.setThread(undefined);
   syncComposer();
   input.value = "";
   clearPreviews(turnList);
-  turns.clear();
   for (const id of ["turns", "approvals", "message", "provider"])
     $(id).replaceChildren();
   $("title").textContent = "";
@@ -1399,26 +1380,26 @@ function open(thread: ThreadIdentity): void {
     window.history.replaceState(null, "", url);
     renderCatalog();
   }
-  void watch(thread, viewer);
+  void watch(viewer);
 }
 
 composer.onsubmit = (event) => {
   event.preventDefault();
-  const thread = target;
+  const thread = viewer.target;
   const text = input.value.trim();
   const images = draftImages.list();
   if (
     !thread ||
-    !current?.canSend ||
-    current?.busy ||
-    requesting ||
+    !viewer.current?.canSend ||
+    viewer.current?.busy ||
+    viewer.requesting ||
     send.disabled ||
     (!text && !images.length)
   )
     return;
   const viewing = viewer;
-  const signal = viewing?.controller.signal;
-  const stillHere = () => !signal?.aborted && same(target, thread);
+  const { signal } = viewing.controller;
+  const { pendingSend } = viewing;
   const settings = composerControls.selection();
   const payload =
     pendingSend?.text === text &&
@@ -1434,34 +1415,34 @@ composer.onsubmit = (event) => {
     ...(payload.model ? { model: payload.model } : {}),
     ...(payload.effort ? { effort: payload.effort } : {}),
   };
-  pendingSend = payload;
-  requesting = true;
+  viewing.pendingSend = payload;
+  viewing.requesting = true;
   syncComposer();
   $("message").textContent = "";
   void (async () => {
     const ids: string[] = [];
     for (const image of payload.images) {
       ids.push(await uploadImage(thread, image, signal));
-      if (!stillHere()) return;
+      if (!viewing.active) return;
     }
-    return threadRequest(thread, "send", {
+    return viewing.request("send", {
       ...fields,
       ...(ids.length ? { images: JSON.stringify(ids) } : {}),
     });
   })()
     .then((reply) => {
-      if (!stillHere() || !reply) return;
+      if (!viewing.active || !reply) return;
       if (input.value.trim() === text) input.value = "";
       draftImages.remove(payload.images);
-      pendingSend = undefined;
-      refreshAfterAction(viewing);
+      viewing.pendingSend = undefined;
+      viewing.refreshAfterAction();
     })
     .catch((error) => {
-      if (stillHere()) $("message").textContent = message(error);
+      if (viewing.active) $("message").textContent = message(error);
     })
     .finally(() => {
-      if (stillHere()) {
-        requesting = false;
+      if (viewing.active) {
+        viewing.requesting = false;
         syncComposer();
       }
     });
@@ -1470,7 +1451,7 @@ input.oninput = syncComposer;
 input.onkeydown = (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
-    if (!current?.busy) composer.requestSubmit();
+    if (!viewer.current?.busy) composer.requestSubmit();
   }
 };
 
@@ -1503,7 +1484,8 @@ function renderCatalog(): void {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "thread-row";
-        if (same(target, row)) button.setAttribute("aria-current", "true");
+        if (same(viewer.target, row))
+          button.setAttribute("aria-current", "true");
         const label = document.createElement("b");
         label.textContent = row.title;
         const detail = document.createElement("small");
@@ -1589,7 +1571,7 @@ function bindDashboard(): void {
   toggle.hidden = false;
   toggle.onclick = () => showCatalog(panel.hidden);
   compact.addEventListener("change", () =>
-    showCatalog(!compact.matches || !target),
+    showCatalog(!compact.matches || !viewer.target),
   );
   panel.addEventListener("click", (event) => {
     if (compact.matches && (event.target as Element).closest(".thread-row")) {
@@ -1611,12 +1593,13 @@ function bindDashboard(): void {
       pendingStart?.workspaceId === workspaceId
         ? pendingStart
         : { workspaceId, requestId: requestId() };
+    const viewing = viewer;
     pendingStart = payload;
     button.disabled = true;
     void api<{ thread: ThreadSummary }>("/api/threads/codex", payload)
       .then((result) => {
         pendingStart = undefined;
-        open(result.thread);
+        if (viewing.active) open(result.thread);
         void loadCatalog();
       })
       .catch((error) => {
@@ -1627,22 +1610,24 @@ function bindDashboard(): void {
       });
   };
   resume.onclick = () => {
-    if (!target) return;
-    const thread = target;
+    const viewing = viewer;
+    const thread = viewing.target;
+    if (!thread) return;
     resume.disabled = true;
     void api<{ session: { id: string } }>(
       "/api/threads/" + key(thread) + "/resume",
-      { sessionId: requestId() },
+      { sessionId: (viewing.resumeID ??= requestId()) },
     )
       .then((result) => {
-        location.href =
-          "/terminal?sessionId=" + encodeURIComponent(result.session.id);
+        if (viewing.active)
+          location.href =
+            "/terminal?sessionId=" + encodeURIComponent(result.session.id);
       })
       .catch((error) => {
-        if (same(target, thread)) $("message").textContent = message(error);
+        if (viewing.active) $("message").textContent = message(error);
       })
       .finally(() => {
-        resume.disabled = false;
+        if (viewing.active) resume.disabled = false;
       });
   };
   if (initialThread) open(initialThread);
@@ -1658,5 +1643,5 @@ if (native) {
 }
 window.addEventListener("pagehide", (event) => {
   // Native close comes from WindowGateway. A suspended page can still return.
-  if (!native && !event.persisted) closeViewer();
+  if (!native && !event.persisted) viewer.close();
 });

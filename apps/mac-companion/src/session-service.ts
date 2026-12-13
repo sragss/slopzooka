@@ -4,18 +4,7 @@ import {
 } from "../../../packages/protocol/src/diagnostics.js";
 import { CodexWorkers, WORKER_CAPABILITY } from "./codex-workers.js";
 import { installWorkerRoutes } from "./worker-http.js";
-import {
-  LiveCodex,
-  installLiveCodexRoutes,
-  LIVE_CODEX_CAPABILITY,
-  CODEX_BRANCH_CAPABILITY,
-  CODEX_END_CAPABILITY,
-  CODEX_STEER_CAPABILITY,
-  CODEX_WRITE_ATTACH_CAPABILITY,
-  CODEX_VIEWER_CLOSE_CAPABILITY,
-  CODEX_MODEL_CAPABILITY,
-  CODEX_IMAGE_CAPABILITY,
-} from "./codex-live.js";
+import { LiveCodex, installLiveCodexRoutes } from "./codex-live.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import http from "node:http";
@@ -34,7 +23,7 @@ import {
 } from "../../../packages/protocol/src/index.js";
 import {
   SESSION_SERVICE_VERSION,
-  CODEX_WORKTREE_CAPABILITY,
+  threadCapabilities,
   CODEX_RESUME_CAPABILITY,
   PREVIEW_ROUTE_CAPABILITY,
   CLAUDE_RESUME_CAPABILITY,
@@ -132,19 +121,11 @@ async function main() {
       capabilities: [
         "rename-session",
         "diagnostics-v1",
-        CODEX_WORKTREE_CAPABILITY,
         CODEX_RESUME_CAPABILITY,
         PREVIEW_ROUTE_CAPABILITY,
         WORKER_CAPABILITY,
         CLAUDE_RESUME_CAPABILITY,
-        LIVE_CODEX_CAPABILITY,
-        CODEX_BRANCH_CAPABILITY,
-        CODEX_END_CAPABILITY,
-        CODEX_STEER_CAPABILITY,
-        CODEX_WRITE_ATTACH_CAPABILITY,
-        CODEX_VIEWER_CLOSE_CAPABILITY,
-        CODEX_MODEL_CAPABILITY,
-        CODEX_IMAGE_CAPABILITY,
+        ...Object.values(threadCapabilities),
       ],
       logFilePath: diagnostics.store.file,
     } satisfies ServiceInfo),

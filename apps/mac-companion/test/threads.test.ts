@@ -18,9 +18,14 @@ import { Pairing } from "../src/auth.js";
 import { CodexThreads } from "../src/codex-threads.js";
 import { ServiceError } from "../src/errors.js";
 import { createDiagnostics } from "../src/logger.js";
+import {
+  SESSION_SERVICE_MAX_RESPONSE_BYTES,
+  threadCapabilities,
+} from "../src/session-service-protocol.js";
 import { SessionServiceClient } from "../src/session-service-client.js";
 import { installThreadRoutes } from "../src/thread-http.js";
 import {
+  boundedLiveSnapshot,
   boundedTurns,
   codexItem,
   projectBrowserCompletion,
@@ -179,6 +184,64 @@ test("only unwrap a generated image list backed by typed prompt images", () => {
   );
   assert.equal(prompt("/tmp/other.png", "\n" + text)?.text, "\n" + text);
   assert.equal(prompt("/tmp/other.png")?.text, text);
+});
+
+test("a live service reply fits with escaped multilingual questions, approvals and partial history", () => {
+  const questions = Array.from({ length: 6 }, (_, i) => ({
+    id: "group-" + i,
+    questions: Array.from({ length: 8 }, (_, j) => ({
+      id: String(j),
+      title: "漢".repeat(580),
+      allowOther: true,
+      options: Array.from({ length: 8 }, (_, k) => ({
+        label: k + '字"'.repeat(96),
+      })),
+    })),
+  }));
+  const turns: ThreadTurn[] = [
+    {
+      id: "live",
+      state: "running",
+      items: questions.map((group) => ({
+        id: group.id,
+        kind: "answer",
+        text: "choose",
+        questions: group.questions,
+      })),
+    },
+  ];
+  const approvals = [
+    { id: "approval", title: "Allow?", detail: "\n".repeat(2000) },
+  ];
+  const thread: ThreadSummary = {
+    provider: "codex",
+    id: randomUUID(),
+    title: "Live",
+    cwd: "/tmp",
+    updatedAt: 1,
+    canResumeTerminal: false,
+  };
+  const pending = [...questions];
+  while (pending.length) {
+    const snapshot = boundedLiveSnapshot({
+      thread,
+      revision: "1",
+      turns,
+      questions: pending,
+      approvals,
+      busy: true,
+      canSend: true,
+    });
+    assert.ok(
+      Buffer.byteLength(JSON.stringify({ update: { snapshot } })) <=
+        SESSION_SERVICE_MAX_RESPONSE_BYTES,
+    );
+    assert.deepEqual(snapshot.approvals, approvals);
+    assert.deepEqual(snapshot.questions?.[0], pending[0]);
+    assert.equal(snapshot.turns[0]?.partial, true);
+    assert.ok(snapshot.turns[0]?.items.length);
+    pending.shift();
+  }
 });
 
 test("activity cannot displace prompts and final answers in the recent page", () => {
@@ -342,7 +405,7 @@ test(
           sessions,
           new WorkspaceService(diagnostics.logger("workspaces")),
           diagnostics.logger("threads"),
-          { home, supportsLive: () => true },
+          { home, capabilities: () => Object.values(threadCapabilities) },
         );
         app.use(
           (
@@ -599,6 +662,17 @@ test(
         /thread\/queue\/add/,
       );
 
+      const retry = await first.request(lockedRoute + "/turns", {
+        requestId: randomUUID(),
+        text: "Retry acquiring writer",
+      });
+      assert.equal(retry.status, 409);
+      assert.match((await retry.json()).error, /open in another Codex app/i);
+      assert.equal(
+        (await (await first.request(lockedRoute)).json()).snapshot.busy,
+        false,
+      );
+
       const branchRequest = { requestId: randomUUID() };
       const [branch, retryBranch] = await Promise.all([
         first.request(lockedRoute + "/branch", branchRequest),
@@ -823,6 +897,19 @@ test(
         effort: "high",
         images: [imageId],
       };
+      // Crossing the image boundary in either direction must fail before sending.
+      assert.equal(
+        (
+          await first.request(route + "/turns", {
+            ...payload,
+            images: [path.join(cwd, "fixture.png")],
+          })
+        ).status,
+        400,
+      );
+      await assert.rejects(sessions.sendTurn(thread, payload), {
+        statusCode: 400,
+      });
       const replies = await Promise.all([
         first.request(route + "/turns", payload),
         first.request(route + "/turns", payload),
