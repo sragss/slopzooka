@@ -1348,56 +1348,33 @@ test(
         labels.map((session) => session.title),
         ["codex", "codex2", "claude", "terminal", "codex"],
       );
-      // Hold an unrelated clone. Both projection and label backfill must
-      // finish before releasing Git, including a concurrent index rename.
-      const stub = path.join(home, "git");
-      const started = path.join(home, "started");
-      const release = path.join(home, "release");
-      await fs.writeFile(
-        stub,
-        `#!/bin/sh
-# The registry still needs Git to verify the checkout being renamed.
-if [ "$1" != clone ]; then exec /usr/bin/git "$@"; fi
-touch "${started}"
-while [ ! -e "${release}" ]; do sleep 0.02; done
-exit 1
-`,
-        { mode: 0o700 },
-      );
-      const originalPath = process.env.PATH;
-      process.env.PATH = home + path.delimiter + originalPath;
-      const clone = assert.rejects(
+      // The resolver runs inside the Git queue. Reads, label backfill and
+      // rename must finish while that queue is held. Leave Git available
+      // for the registry to verify the checkout being renamed.
+      await assert.rejects(
         service.launchWorkspace(
-          { nameWithOwner: "test/other", profile: null },
-          async () => ({ ...repo, name: "other", nameWithOwner: "test/other" }),
+          {
+            nameWithOwner: repo.nameWithOwner,
+            profile: null,
+            baseRef: "missing",
+          },
+          async () => {
+            const [existing, third, fourth] = await Promise.all([
+              service.describeSessions(originals),
+              service.describeSessions([summary("f", "codex")]),
+              service.describeSessions([summary("g", "codex")]),
+              service.renameWorkspace(one.workspaceId, "Renamed"),
+            ]);
+            assert.equal(existing[0].title, "codex");
+            assert.deepEqual([third[0].title, fourth[0].title].sort(), [
+              "codex3",
+              "codex4",
+            ]);
+            return repo;
+          },
         ),
+        /Requested branch does not exist/,
       );
-      try {
-        await until(() =>
-          fs.access(started).then(
-            () => true,
-            () => false,
-          ),
-        );
-        const reads = Promise.all([
-          service.describeSessions(originals),
-          service.describeSessions([summary("f", "codex")]),
-          service.describeSessions([summary("g", "codex")]),
-          service.renameWorkspace(one.workspaceId, "Renamed"),
-        ]);
-        const result = await Promise.race([reads, delay(2000)]);
-        assert.ok(result, "Session metadata waited for Git");
-        const [existing, third, fourth] = result;
-        assert.equal(existing[0].title, "codex");
-        assert.deepEqual([third[0].title, fourth[0].title].sort(), [
-          "codex3",
-          "codex4",
-        ]);
-      } finally {
-        process.env.PATH = originalPath;
-        await fs.writeFile(release, "");
-        await clone;
-      }
       const reloaded = new WorkspaceService(logger);
       const repeatedCreation = async () =>
         assert.fail("Repeated remote repository creation");
@@ -1447,17 +1424,6 @@ exit 1
         "claude2",
       );
 
-      await assert.rejects(
-        service.launchWorkspace(
-          {
-            nameWithOwner: repo.nameWithOwner,
-            profile: null,
-            baseRef: "missing",
-          },
-          async () => repo,
-        ),
-        /Requested branch does not exist/,
-      );
       assert.equal((await service.listWorkspaces(100)).length, 2);
     } finally {
       for (const [name, original] of [
