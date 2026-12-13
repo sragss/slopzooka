@@ -13,6 +13,7 @@ struct ContentView: View {
     @State private var widgetProject: LauncherWidgetProject?
     @State private var createRepoTask: Task<Void, Never>?
     @FocusState private var projectSearchFocused: Bool
+    @State private var collapsedRepos: Set<String> = []
 
     var body: some View {
         Group {
@@ -55,6 +56,7 @@ struct ContentView: View {
             }
         }
         .onChange(of: section) { _, _ in state.searchText = "" }
+        .onChange(of: state.catalogHostID) { _, _ in collapsedRepos.removeAll() }
         .onChange(of: state.selectedTool) { _, _ in
             state.persistSelectedTool()
         }
@@ -135,11 +137,24 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 36).padding(.vertical, 24)
                 Divider()
-                ScrollView {
-                    launcherMode.frame(maxWidth: .infinity, alignment: .topLeading)
-                        .padding(.horizontal, 36).padding(.vertical, 20)
+                if section == .worktrees || (section == .repos && !widgetNeedsConnection) {
+                    launchControls.padding(.horizontal, 36).padding(.top, 20)
                 }
-                .scrollIndicators(.hidden)
+                if section == .worktrees {
+                    searchField("Search repos, worktrees, branches or paths")
+                        .padding(.horizontal, 36).padding(.top, 12)
+                }
+                ScrollViewReader { reader in
+                    ScrollView {
+                        launcherMode.frame(maxWidth: .infinity, alignment: .topLeading)
+                            .padding(.horizontal, 36).padding(.vertical, 20)
+                            .id(section)
+                    }
+                    .scrollIndicators(.hidden)
+                    .onChange(of: state.searchText) { _, _ in
+                        if section == .worktrees { reader.scrollTo(section, anchor: .top) }
+                    }
+                }
             }
         }
     }
@@ -169,7 +184,7 @@ struct ContentView: View {
             if let feedback = state.feedback { feedbackBanner(feedback) }
             switch section {
             case .repos:
-                if let widgetProject, widgetProject.hostID != client.current?.id {
+                if let widgetProject, widgetNeedsConnection {
                     widgetProjectHeading(widgetProject)
                     compactEmptyView("Connect to the Mac you selected this project from.")
                     Button("Connection Settings") { activeSheet = .connection }
@@ -177,7 +192,8 @@ struct ContentView: View {
                     projectsContent
                 }
             case .worktrees:
-                worktreesContent
+                quickWorkspaceContent(state.filteredWorkspaces, emptyMessage:
+                    state.worktreeSearchTerms.isEmpty ? "Your worktrees will appear here." : "No matching worktrees.")
             case .threads:
                 if let hostID = state.catalogHostID {
                     searchField("Search threads or repos")
@@ -194,53 +210,56 @@ struct ContentView: View {
         }
     }
 
-    private var worktreesContent: some View {
-        let exitedTerminals = windows.terminalSessions.filter {
-            !$0.isRunning && windows.reference(for: $0.id)?.hostID == state.catalogHostID
-        }
-        return VStack(alignment: .leading, spacing: 20) {
-            HStack {
-                toolPicker
-                Spacer()
-                if !exitedTerminals.isEmpty {
-                    Menu("Exited Terminals", systemImage: "terminal") {
-                        ForEach(exitedTerminals) { session in
-                            Button(session.payload.displayTitle) {
-                                do { try windows.open(id: session.id) }
-                                catch { state.feedback = LaunchFeedback(message: error.localizedDescription, style: .error) }
-                            }
-                        }
-                    }
-                    .disabled(!client.isReady)
-                }
-                Menu("Manage Worktrees", systemImage: "ellipsis") {
-                    Button("Hide Missing Worktrees") { Task { await state.pruneMissingWorkspaces() } }
-                }
-                .disabled(!client.isReady || state.isMutatingWorkspace)
+    private var widgetNeedsConnection: Bool {
+        guard let widgetProject else { return false }
+        return widgetProject.hostID != client.current?.id
+    }
+
+    private var launchControls: some View {
+        HStack {
+            Picker("Open with", selection: $state.selectedTool) {
+                ForEach(LaunchTarget.allCases) { target in Text(target.title).tag(target) }
             }
-            searchField("Search worktrees or branches")
-            quickWorkspaceContent(matchingWorkspaces, emptyMessage:
-                state.searchText.isEmpty ? "Your worktrees will appear here." : "No matching worktrees.")
-        }
-    }
-
-    private var toolPicker: some View {
-        Picker("Open with", selection: $state.selectedTool) {
-            ForEach(LaunchTarget.allCases) { target in Text(target.title).tag(target) }
-        }.pickerStyle(.menu)
-    }
-
-    private var projectsContent: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack {
-                toolPicker
-                Spacer()
+            .pickerStyle(.menu)
+            .disabled(state.isMutatingWorkspace)
+            Spacer()
+            if section == .repos {
                 Button("New Repo…", systemImage: "plus") {
                     state.repoCreationError = nil
                     activeSheet = .newRepo
                 }
                 .disabled(!client.isReady || state.isMutatingWorkspace)
+            } else {
+                let exitedTerminals = windows.terminalSessions.filter {
+                    !$0.isRunning && windows.reference(for: $0.id)?.hostID == state.catalogHostID
+                }
+                Button("Refresh", systemImage: "arrow.clockwise") {
+                    guard let hostID = state.catalogHostID else { return }
+                    Task { await state.loadWorkspaces(hostID: hostID) }
+                }
+                .disabled(!client.isReady || state.isMutatingWorkspace || state.workspaceState.requestID != nil)
+                Menu("More", systemImage: "ellipsis") {
+                    if !exitedTerminals.isEmpty {
+                        Menu("Exited Terminals", systemImage: "terminal") {
+                            ForEach(exitedTerminals) { session in
+                                Button(session.payload.displayTitle) {
+                                    do { try windows.open(id: session.id) }
+                                    catch { state.feedback = LaunchFeedback(message: error.localizedDescription, style: .error) }
+                                }
+                            }
+                        }
+                    }
+                    Button("Hide Missing Worktrees") { Task { await state.pruneMissingWorkspaces() } }
+                }
+                .labelStyle(.iconOnly)
+                .accessibilityLabel("More worktree actions")
+                .disabled(!client.isReady || state.isMutatingWorkspace)
             }
+        }
+    }
+
+    private var projectsContent: some View {
+        VStack(alignment: .leading, spacing: 20) {
             if let widgetProject {
                 widgetProjectHeading(widgetProject)
             } else {
@@ -274,10 +293,20 @@ struct ContentView: View {
                 .focused($projectSearchFocused)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .hoverEffectDisabled()
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-                .frame(width: 44, height: 44)
-                .accessibilityHidden(true)
+            if state.searchText.isEmpty {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .accessibilityHidden(true)
+            } else {
+                Button {
+                    state.searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
         }
         .padding(.leading, 18)
         .padding(.trailing, 6)
@@ -312,20 +341,31 @@ struct ContentView: View {
         return state.recentRepos.filter { widgetProject.matches(hostID: client.current?.id, repository: $0.nameWithOwner) }
     }
 
-    private var matchingWorkspaces: [WorkspaceSummary] {
-        let query = state.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return state.recentWorkspaces.filter {
-            query.isEmpty || $0.repo.nameWithOwner.localizedCaseInsensitiveContains(query)
-                || $0.branchName.localizedCaseInsensitiveContains(query)
-                || ($0.name?.localizedCaseInsensitiveContains(query) ?? false)
+    @ViewBuilder
+    private func worktreeHeading(_ repo: String, count: Int, canCollapse: Bool) -> some View {
+        let collapsed = collapsedRepos.contains(repo)
+        let heading = HStack(spacing: 10) {
+            if canCollapse {
+                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                    .font(.footnote).frame(width: 16).accessibilityHidden(true)
+            }
+            Text(repo).font(.headline).lineLimit(1).truncationMode(.middle)
+            Text(count, format: .number).font(.caption).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
         }
-    }
-
-    private func sectionHeading(_ title: String, count: Int) -> some View {
-        HStack {
-            Text(title).font(.headline)
-            Spacer()
-            if count > 0 { Text(count, format: .number).font(.caption).foregroundStyle(.secondary) }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(repo), \(count) \(count == 1 ? "worktree" : "worktrees")")
+        .accessibilityAddTraits(.isHeader)
+        if canCollapse {
+            Button {
+                if collapsed { collapsedRepos.remove(repo) } else { collapsedRepos.insert(repo) }
+            } label: { heading }
+            .buttonStyle(.plain)
+            .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+        } else {
+            heading
         }
     }
 
@@ -342,15 +382,22 @@ struct ContentView: View {
             } else {
                 let groups = Dictionary(grouping: workspaces) { $0.repo.nameWithOwner }
                 let order = orderedWorktreeRepos(in: groups)
-                let sessions = windows.terminalSessions.filter { windows.reference(for: $0.id)?.hostID == state.catalogHostID }
+                let sessions = state.catalogHostID.map { windows.runningTerminals(hostID: $0) } ?? []
                 let sessionsByWorktree = Dictionary(grouping: sessions, by: \.payload.workspaceId)
-                LazyVStack(alignment: .leading, spacing: 24) {
+                let canCollapse = section == .worktrees && state.worktreeSearchTerms.isEmpty
+                LazyVStack(alignment: .leading, spacing: 10, pinnedViews: [.sectionHeaders]) {
                     ForEach(order, id: \.self) { repo in
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(repo).font(.headline).accessibilityAddTraits(.isHeader)
-                            ForEach(groups[repo] ?? []) { workspace in
-                                workspaceRow(workspace, sessionCount: sessionsByWorktree[workspace.id]?.count ?? 0)
+                        let rows = groups[repo] ?? []
+                        Section {
+                            if !canCollapse || !collapsedRepos.contains(repo) {
+                                ForEach(rows) { workspace in
+                                    workspaceRow(workspace, sessionCount: sessionsByWorktree[workspace.id]?.count ?? 0)
+                                }
                             }
+                        } header: {
+                            worktreeHeading(repo, count: rows.count, canCollapse: canCollapse)
+                                .padding(.horizontal, 12)
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
                         }
                     }
                 }
@@ -366,36 +413,52 @@ struct ContentView: View {
 
     @ViewBuilder
     private func workspaceRow(_ workspace: WorkspaceSummary, sessionCount: Int) -> some View {
-        if client.isReady {
-            HStack(spacing: 0) {
+        let tool = state.selectedTool
+        let name = workspace.name ?? workspace.branchName
+        let row = WorkspaceRowView(workspace: workspace, selectedTool: tool,
+                                   isBusy: state.busyWorkspaceID == workspace.id,
+                                   sessionCount: sessionCount, lastKnown: !client.isReady)
+        HStack(spacing: 0) {
+            if client.isReady {
                 Button {
                     projectSearchFocused = false
-                    Task { await state.reopen(workspace) }
+                    Task { await state.launch(workspace, action: .open(tool)) }
                 } label: {
-                    WorkspaceRowView(workspace: workspace, selectedTool: state.selectedTool,
-                                     hostID: state.catalogHostID, isBusy: state.busyWorkspaceID == workspace.id, sessionCount: sessionCount)
+                    row.hoverEffect(.highlight)
                 }
                 .buttonStyle(.plain)
-                .hoverEffectDisabled()
-                .disabled(state.isMutatingWorkspace)
-                Menu {
-                    Button(workspace.existsOnDisk ? "Archive Worktree" : "Hide Missing Worktree", role: .destructive) {
+                .disabled(!workspace.existsOnDisk)
+                if let threadID = workspace.codexThreadId, let hostID = state.catalogHostID {
+                    Button {
+                        do { try windows.openThread(ThreadWindowTarget(hostID: hostID, provider: .codex, threadID: threadID)) }
+                        catch { state.feedback = LaunchFeedback(message: error.localizedDescription, style: .error) }
+                    } label: {
+                        Image(systemName: "bubble.left").frame(width: 48, height: 48)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open saved Codex chat for \(name)")
+                    .help("Open saved Codex chat")
+                }
+                LauncherRowMenu(title: "More actions for \(name)") {
+                    if workspace.existsOnDisk {
+                        Button("New Shared Worktree · \(tool.title)", systemImage: "arrow.branch") {
+                            Task { await state.launch(workspace, action: .shared(tool)) }
+                        }
+                        Button("New Codex Worktree · CLI", systemImage: "arrow.triangle.branch") {
+                            Task { await state.launch(workspace, action: .nativeCodex) }
+                        }
+                        Divider()
+                    }
+                    Button("Hide in SlopZooka", systemImage: "eye.slash") {
                         Task { await state.archive(workspace) }
                     }
-                } label: {
-                    Image(systemName: "ellipsis").frame(width: 48, height: 48)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Options for \(workspace.name ?? workspace.branchName)")
-                .padding(.trailing, 8)
-                .disabled(state.isMutatingWorkspace)
+            } else {
+                row
             }
-            .modifier(LauncherRowSurface())
-        } else {
-            WorkspaceRowView(workspace: workspace, selectedTool: state.selectedTool, hostID: state.catalogHostID, isBusy: false,
-                             sessionCount: sessionCount, lastKnown: true)
-                .modifier(LauncherRowSurface(interactive: false))
         }
+        .disabled(state.isMutatingWorkspace)
+        .modifier(LauncherRowSurface(interactive: false))
     }
 
     @ViewBuilder
@@ -425,7 +488,7 @@ struct ContentView: View {
                                     repo: repo,
                                     hostID: state.catalogHostID,
                                     isBusy: state.busyRepoID == repo.id,
-                                    isSelectedToolTerminal: state.selectedTool == .terminal
+                                    selectedTool: state.selectedTool
                                 )
                             }
                             .buttonStyle(.plain)

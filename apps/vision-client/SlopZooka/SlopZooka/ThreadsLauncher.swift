@@ -106,16 +106,18 @@ struct ThreadsLauncher: View {
                         .buttonStyle(.plain)
                         LauncherRowMenu(title: "Thread actions") {
                             if thread.provider == .codex {
-                                Button("Branch Chat", systemImage: "arrow.branch") {
-                                    Task {
-                                        do {
-                                            try await windows.branchThread(ThreadWindowTarget(
-                                                hostID: hostID, provider: thread.provider, threadID: thread.id))
-                                            await load()
-                                        } catch { message = error.localizedDescription }
+                                ForEach([false, true], id: \.self) { worktree in
+                                    Button(worktree ? "Branch in New Worktree" : "Branch Chat", systemImage: "arrow.branch") {
+                                        Task {
+                                            do {
+                                                try await windows.branchThread(ThreadWindowTarget(
+                                                    hostID: hostID, provider: thread.provider, threadID: thread.id), worktree: worktree)
+                                                await load()
+                                            } catch { message = error.localizedDescription }
+                                        }
                                     }
+                                    .disabled(!thread.canResumeTerminal)
                                 }
-                                .disabled(!thread.canResumeTerminal)
                             }
                             Button("Resume in Terminal", systemImage: "terminal") {
                                 Task {

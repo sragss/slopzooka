@@ -22,7 +22,7 @@ async function processes(): Promise<ProcessRecord[]> {
   });
 }
 
-/** Use only after the real writer acquisition reports a conflict. */
+/** Check writer identity without taking, modifying or releasing its lock. */
 export async function fileOpenInProcessTree(
   file: string,
   roots: ReadonlySet<number>,

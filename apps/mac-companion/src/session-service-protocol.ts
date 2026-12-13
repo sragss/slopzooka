@@ -26,6 +26,7 @@ export type SessionLaunch = {
   profile: TuiProfile | null;
   id: string;
   environment: Record<string, string>;
+  codexWorktree?: boolean;
   previewMcp?: { command: string; args: string[] };
   codexResume?: ThreadResume;
   claudeResume?: ThreadResume;
@@ -45,6 +46,7 @@ export function codexPreviewOverrides(
 }
 
 export const PREVIEW_ROUTE_CAPABILITY = "codex-preview-route-v1";
+export const CODEX_WORKTREE_CAPABILITY = "codex-worktree-v1";
 export const CODEX_RESUME_CAPABILITY = "codex-resume-v1";
 export const CLAUDE_RESUME_CAPABILITY = "claude-resume-v1";
 export const validCodexThreadId = validThreadId;

@@ -697,8 +697,8 @@ final class CompanionClient: NSObject, ObservableObject {
         try await request(hostID: hostID, path: "/api/threads/codex", method: "POST",
             body: Self.json(["workspaceId": workspaceID, "requestId": requestID]))
     }
-    func branchThread(_ source: ThreadWindowTarget, requestID: String) async throws -> ThreadCreated {
-        try await request(hostID: source.hostID, path: source.apiPath + "/branch", method: "POST",
+    func branchThread(_ source: ThreadWindowTarget, requestID: String, worktree: Bool = false) async throws -> ThreadCreated {
+        try await request(hostID: source.hostID, path: source.apiPath + (worktree ? "/branch-worktree" : "/branch"), method: "POST",
             body: Self.json(["requestId": requestID]), timeout: 40)
     }
     func attachThreadWriter(_ target: ThreadWindowTarget, viewerID: UUID) async throws {
@@ -820,10 +820,14 @@ final class CompanionClient: NSObject, ObservableObject {
     }
 
     func workspaces(hostID: String) async throws -> RecentWorkspacesResponse {
-        try await request(hostID: hostID, path: "/api/workspaces?limit=100")
+        try await request(hostID: hostID, path: "/api/workspaces?limit=100&all=1&refresh=1")
     }
     func owners(hostID: String) async throws -> AvailableOwnersResponse {
         try await request(hostID: hostID, path: "/api/owners")
+    }
+    func createSharedWorktree(hostID: String, workspaceID: String, requestID: String) async throws -> LaunchWorkspaceResponse {
+        try await request(hostID: hostID, path: "/api/workspaces/\(workspaceID)/shared-worktree", method: "POST",
+            body: Self.json(["requestId": requestID]))
     }
     func launchWorkspace(hostID: String, nameWithOwner: String, profile: String?) async throws -> LaunchWorkspaceResponse {
         try await request(hostID: hostID, path: "/api/workspaces/launch", method: "POST",
@@ -847,8 +851,10 @@ final class CompanionClient: NSObject, ObservableObject {
     func pruneMissingWorkspaces(hostID: String) async throws -> PruneMissingWorkspacesResponse {
         try await request(hostID: hostID, path: "/api/workspaces/prune-missing", method: "POST")
     }
-    func launchSession(hostID: String, workspaceID: String, sessionID: String, profile: String?) async throws -> CreatedSessionResponse {
-        try await request(hostID: hostID, path: "/api/workspaces/\(workspaceID)/sessions", method: "POST",
+    func launchSession(hostID: String, workspaceID: String, sessionID: String, profile: String?,
+                       codexWorktree: Bool = false) async throws -> CreatedSessionResponse {
+        let action = codexWorktree ? "codex-worktree" : "sessions"
+        return try await request(hostID: hostID, path: "/api/workspaces/\(workspaceID)/\(action)", method: "POST",
             body: Self.json(["sessionId": sessionID, "profile": profile as Any? ?? NSNull()]))
     }
     func renameWorkspace(hostID: String, id: String, name: String) async throws {

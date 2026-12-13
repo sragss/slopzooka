@@ -1,6 +1,19 @@
 import Combine
 import SwiftUI
 
+enum WorktreeAction: Hashable {
+    case open(LaunchTarget)
+    case shared(LaunchTarget)
+    case nativeCodex
+
+    var target: LaunchTarget {
+        switch self {
+        case .open(let tool), .shared(let tool): tool
+        case .nativeCodex: .codex
+        }
+    }
+}
+
 @MainActor
 final class LauncherState: ObservableObject {
     let client: CompanionClient
@@ -59,13 +72,28 @@ final class LauncherState: ObservableObject {
     var isCreatingRepo: Bool { if case .createRepo = operation { return true }; return false }
     var isPruningMissingWorkspaces: Bool { operation == .pruneWorkspaces }
     @Published var feedback: LaunchFeedback?
-    var launchWindow: ((String, String, LaunchTarget) async throws -> Void)?
+    var launchWindow: ((String, String, WorktreeAction) async throws -> Void)?
     var isMutatingWorkspace: Bool { operation != nil }
     var filteredRepos: [RecentRepoSummary] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         return query.isEmpty
             ? recentRepos : recentRepos.filter { $0.nameWithOwner.localizedCaseInsensitiveContains(query) }
     }
+    var worktreeSearchTerms: [String] {
+        searchText.split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    var filteredWorkspaces: [WorkspaceSummary] {
+        let terms = worktreeSearchTerms
+        guard !terms.isEmpty else { return recentWorkspaces }
+        return recentWorkspaces.filter { workspace in
+            let fields = [workspace.repo.nameWithOwner, workspace.name, workspace.originTitle,
+                          workspace.branchName, workspace.worktreePath]
+            let text = fields.compactMap { $0 }.joined(separator: " ")
+            return terms.allSatisfy { text.localizedCaseInsensitiveContains($0) }
+        }
+    }
+
     func threadRepository(_ thread: ThreadSummary) -> String? {
         if let repository = thread.repository { return repository }
         // Worktree and checkout paths are Mac paths. Match on directory boundaries.
@@ -180,11 +208,15 @@ final class LauncherState: ObservableObject {
         feedback = LaunchFeedback(message: "Stopped waiting. The repo may still finish creating on your Mac; check your repos before trying again.", style: .neutral)
     }
 
-    func reopen(_ workspace: WorkspaceSummary) async {
-        let target = selectedTool
+    func launch(_ workspace: WorkspaceSummary, action: WorktreeAction) async {
         await mutateWorkspace(.reopenWorkspace(workspace.id)) { hostID in
-            let result = try await client.reopenWorkspace(hostID: hostID, id: workspace.id, profile: target.workspaceProfile)
-            try await openWorkspace(result, hostID: hostID, target: target)
+            if case .open(let target) = action {
+                let result = try await client.reopenWorkspace(hostID: hostID, id: workspace.id, profile: target.workspaceProfile)
+                try await openWorkspace(result, hostID: hostID, target: target)
+            } else {
+                guard let launchWindow else { throw CompanionError(message: "Window gateway is unavailable") }
+                try await launchWindow(workspace.id, hostID, action)
+            }
         }
     }
 
@@ -192,7 +224,7 @@ final class LauncherState: ObservableObject {
         try Task.checkCancellation()
         guard client.current?.id == hostID else { throw CancellationError() }
         guard let launchWindow else { throw CompanionError(message: "Window gateway is unavailable") }
-        try await launchWindow(workspace.workspaceId, hostID, target)
+        try await launchWindow(workspace.workspaceId, hostID, .open(target))
         feedback = LaunchFeedback(message: "\(workspace.repo.nameWithOwner) • \(workspace.branchName)", style: .success)
     }
 

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
+import { gitEnvironment } from "./git-worktrees.js";
 import type { ThreadContext } from "../../../packages/protocol/src/threads.js";
 
 const execute = promisify(execFile);
@@ -25,10 +26,7 @@ async function readContext(cwd: string): Promise<ThreadContext> {
       timeout: 2600,
       maxBuffer: 512 * 1024,
       env: {
-        ...process.env,
-        GIT_DIR: undefined,
-        GIT_WORK_TREE: undefined,
-        GIT_INDEX_FILE: undefined,
+        ...gitEnvironment(),
         GIT_OPTIONAL_LOCKS: "0",
       },
     }).then(({ stdout }) => stdout);

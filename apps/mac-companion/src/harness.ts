@@ -1,16 +1,18 @@
 import "./dashboard.css";
+import { symbol } from "./dashboard-symbols.js";
+import {
+  hasDuplicateWorktreeTitle,
+  worktreeGroups,
+  worktreeOrigin,
+  worktreeTitle,
+  type Workspace,
+} from "./worktree-list.js";
+import { WorktreeLauncher } from "./worktree-launch.js";
 import { browserLog, loggedFetch, flushBrowserLogs } from "./browser-logger.js";
 import type { SessionSummary } from "../../../packages/protocol/src/index.js";
 import type { Frontend } from "./frontend-discovery.js";
 const log = browserLog("harness");
 
-type Workspace = {
-  workspaceId: string;
-  repo: { nameWithOwner: string };
-  branchName: string;
-  name?: string;
-  existsOnDisk: boolean;
-};
 const sections = {
   sessions: "Terminals",
   workspaces: "Worktrees",
@@ -28,6 +30,61 @@ let section: Section = "sessions";
 let paired = false;
 let refreshing = false;
 let busy = 0;
+const collapsedRepos = new Set<string>();
+const tools = [
+  { value: "", title: "Terminal", open: "Open Terminal" },
+  { value: "claude", title: "Claude Code", open: "Open in Claude Code" },
+  { value: "opencode", title: "OpenCode", open: "Open in OpenCode" },
+  { value: "codex", title: "Codex CLI", open: "Open Codex CLI" },
+  { value: "thread", title: "Codex Chat", open: "New Codex Chat" },
+] as const;
+type Tool = (typeof tools)[number];
+
+const appIcon = new Image(36, 36);
+appIcon.src = "/favicon.png";
+appIcon.alt = "";
+document.querySelector(".brand svg")?.replaceWith(appIcon);
+document
+  .querySelector(".threads-link [aria-hidden]")
+  ?.replaceWith(symbol("chat"));
+document
+  .querySelector('[data-section="workspaces"] svg')
+  ?.replaceWith(symbol("branch"));
+$("report-bug").prepend(symbol("report"));
+$("report-bug").title = "Report a bug";
+$("add-url").prepend(symbol("plus"));
+
+// The picker stays mounted across searches and background catalog updates.
+const toolLabel = document.createElement("label");
+toolLabel.className = "worktree-tool";
+const toolPicker = document.createElement("select");
+toolPicker.className = "button";
+for (const tool of tools) toolPicker.append(new Option(tool.title, tool.value));
+toolPicker.onchange = () => render("workspaces", true);
+const pickerTitle = document.createElement("span");
+pickerTitle.textContent = "Open with";
+toolLabel.append(pickerTitle, toolPicker);
+$("refresh").before(toolLabel);
+const toolbar = document.querySelector<HTMLElement>("#dashboard .toolbar")!;
+const filterRow = document.querySelector<HTMLElement>(
+  "#dashboard .filter-row",
+)!;
+
+toolbar.append(filterRow);
+// The tools can wrap at narrow widths. Pin the repository just below them.
+new ResizeObserver(() => {
+  $("workspaces").style.setProperty(
+    "--toolbar-height",
+    toolbar.offsetHeight + "px",
+  );
+}).observe(toolbar);
+
+const newWorktree = document.createElement("dialog");
+newWorktree.className = "new-worktree";
+newWorktree.setAttribute("aria-labelledby", "new-worktree-title");
+newWorktree.setAttribute("aria-describedby", "new-worktree-source");
+document.body.append(newWorktree);
+const worktreeLauncher = new WorktreeLauncher(api);
 const data: {
   sessions: SessionSummary[];
   workspaces: Workspace[];
@@ -72,6 +129,7 @@ function gate(authorized: boolean) {
   $("dashboard").hidden = !authorized;
   if (!authorized) {
     $<HTMLDialogElement>("add-dialog").close();
+    newWorktree.close();
     connection("Pairing required");
     for (const key of Object.keys(sections)) $(key + "-count").textContent = "";
   }
@@ -127,7 +185,7 @@ function row(title: string, detail: string) {
   const actions = document.createElement("div");
   actions.className = "row-actions";
   li.append(copy, actions);
-  return { li, actions };
+  return { li, copy, actions };
 }
 function action(
   parent: HTMLElement,
@@ -160,6 +218,7 @@ function action(
     }
   };
   parent.append(button);
+  return button;
 }
 // Reserve the new tab during the click, before awaiting network requests.
 async function openResult(resolve: () => Promise<string>) {
@@ -239,6 +298,168 @@ function workspaceFrontends(actions: HTMLElement, workspaceId: string) {
   };
   actions.append(picker);
 }
+
+function worktreeSource(source: Workspace) {
+  const details = document.createElement("details");
+  details.className = "worktree-source";
+  const summary = document.createElement("summary");
+  summary.id = "new-worktree-source";
+  const name = document.createElement("span");
+  name.textContent = "From " + worktreeTitle(source);
+  summary.append(name);
+  const branch = document.createElement("div");
+  branch.append(symbol("branch"), source.branchName);
+  const path = document.createElement("div");
+  const folder = document.createElement("span");
+  for (const [index, part] of source.worktreePath.split("/").entries()) {
+    if (index) folder.append("/", document.createElement("wbr"));
+    folder.append(part);
+  }
+  path.append(symbol("folder"), folder);
+  details.append(summary, branch, path);
+  // A filtered list can hide another clone with the same display name.
+  details.open = hasDuplicateWorktreeTitle(source, data.workspaces);
+  return details;
+}
+
+function chooseWorktree(source: Workspace, tool: Tool) {
+  const heading = document.createElement("h2");
+  heading.id = "new-worktree-title";
+  heading.textContent = "New worktree";
+  const choices = document.createElement("fieldset");
+  choices.className = "worktree-choices";
+  choices.setAttribute("aria-label", "Worktree type");
+  function choice(title: string, description: string) {
+    const label = document.createElement("label");
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "worktree-type";
+    const detail = document.createElement("span");
+    detail.textContent = description;
+    label.append(radio, title, detail);
+    choices.append(label);
+    return radio;
+  }
+  const shared = choice("Shared Git", "Opens a new branch in " + tool.title);
+  shared.checked = true;
+  shared.autofocus = true;
+  const native = choice("Managed by Codex", "Opens in Codex CLI");
+  const actions = document.createElement("div");
+  actions.className = "dialog-actions";
+  const cancel = document.createElement("button");
+  cancel.textContent = "Cancel";
+  cancel.onclick = () => newWorktree.close();
+  actions.append(cancel);
+  action(actions, "Create & Open", async () => {
+    const mode = native.checked ? "native" : "shared";
+    newWorktree.close();
+    await openResult(() =>
+      worktreeLauncher.launch(source.workspaceId, mode, tool.value),
+    );
+  }).classList.add("primary");
+  newWorktree.replaceChildren(
+    heading,
+    worktreeSource(source),
+    choices,
+    actions,
+  );
+  newWorktree.showModal();
+}
+
+function worktreeGroup(
+  repo: string,
+  rows: Workspace[],
+  tool: Tool,
+  searching: boolean,
+) {
+  const group = document.createElement("li");
+  group.className = "worktree-group";
+  const heading = document.createElement("h2");
+  const count = document.createElement("span");
+  count.className = "worktree-count";
+  count.textContent = String(rows.length);
+  const label =
+    repo +
+    ", " +
+    rows.length +
+    (rows.length === 1 ? " worktree" : " worktrees");
+  const list = document.createElement("ul");
+  list.className = "rows";
+  list.setAttribute("aria-label", repo);
+  if (searching) {
+    // Search reveals matches without changing the user's collapsed groups.
+    heading.append(symbol("folder"), repo, count);
+    heading.setAttribute("aria-label", label);
+  } else {
+    const toggle = document.createElement("button");
+    toggle.append(symbol("folder"), repo, count);
+    toggle.setAttribute("aria-label", label);
+    const update = () => {
+      list.hidden = collapsedRepos.has(repo);
+      toggle.setAttribute("aria-expanded", String(!list.hidden));
+    };
+    toggle.onclick = () => {
+      if (list.hidden) collapsedRepos.delete(repo);
+      else collapsedRepos.add(repo);
+      update();
+      if (list.hidden) heading.scrollIntoView({ block: "nearest" });
+    };
+    update();
+    heading.append(toggle);
+  }
+  for (const row of rows) list.append(worktreeRow(row, tool));
+  group.append(heading, list);
+  return group;
+}
+
+function worktreeRow(w: Workspace, tool: Tool) {
+  const title = worktreeTitle(w);
+  const detail = [worktreeOrigin(w), w.name ? w.branchName : null]
+    .filter(Boolean)
+    .join(" · ");
+  const r = row(w.name ?? w.branchName, detail);
+  const path = document.createElement("span");
+  path.className = "row-detail worktree-path";
+  path.id = "worktree-path-" + w.workspaceId;
+  path.textContent = w.worktreePath;
+  r.copy.append(path);
+  if (w.codexThreadId) {
+    const link = document.createElement("a");
+    link.href = "/thread/?thread=codex/" + encodeURIComponent(w.codexThreadId);
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.append(symbol("chat"), "Open saved chat");
+    const desktop = document.createElement("a");
+    desktop.href = "codex://threads/" + encodeURIComponent(w.codexThreadId);
+    desktop.append("Open in Codex Desktop", symbol("external"));
+    const links = document.createElement("div");
+    links.className = "worktree-links";
+    links.append(link, desktop);
+    r.copy.append(links);
+  }
+  if (!w.existsOnDisk) {
+    r.li.classList.add("unavailable");
+    r.actions.textContent = "Unavailable";
+    return r.li;
+  }
+  const open = action(r.actions, tool.open, () =>
+    openResult(() =>
+      worktreeLauncher.launch(w.workspaceId, "open", tool.value),
+    ),
+  );
+  open.className = "primary";
+  open.setAttribute("aria-describedby", path.id);
+  open.setAttribute("aria-label", tool.open + " · " + title);
+  const create = document.createElement("button");
+  create.append(symbol("plus"), "New worktree…");
+  create.setAttribute("aria-label", "New worktree from " + title);
+  create.setAttribute("aria-haspopup", "dialog");
+  create.setAttribute("aria-describedby", path.id);
+  create.onclick = () => chooseWorktree(w, tool);
+  r.actions.append(create);
+  workspaceFrontends(r.actions, w.workspaceId);
+  return r.li;
+}
 function render(key: Section, force = false) {
   const query = $("filter") as HTMLInputElement;
   const term = key === section ? query.value.trim().toLowerCase() : "";
@@ -260,16 +481,19 @@ function render(key: Section, force = false) {
         )
       )
         continue;
-      const title = [s.projectName, s.workspaceName, s.name ?? s.title]
+      const detail = [
+        s.projectName,
+        s.workspaceName,
+        s.status === "running" ? "Running" : "Ended",
+      ]
         .filter(Boolean)
-        .join(" / ");
-      const r = row(
-        title,
-        `${s.name ?? s.title} · ${s.status === "running" ? "Running" : "Ended"}`,
-      );
+        .join(" · ");
+      const r = row(s.name ?? s.title, detail);
+      r.li.prepend(symbol("terminal"));
+      r.li.dataset.status = s.status;
       r.li.title = s.cwd;
       const link = document.createElement("a");
-      link.className = "button";
+      link.className = "button primary";
       link.textContent = "Open";
       link.href = `/terminal?sessionId=${encodeURIComponent(s.id)}`;
       link.target = "_blank";
@@ -297,31 +521,12 @@ function render(key: Section, force = false) {
       );
       list.append(r.li);
     }
-  if (key === "workspaces")
-    for (const w of data.workspaces) {
-      if (!matches(`${w.repo.nameWithOwner} ${w.name ?? ""} ${w.branchName}`))
-        continue;
-      const r = row(
-        w.repo.nameWithOwner,
-        w.existsOnDisk ? (w.name ?? w.branchName) : "Folder unavailable",
-      );
-      action(
-        r.actions,
-        "New shell",
-        () =>
-          openResult(async () => {
-            const { session } = await api(
-              `/api/workspaces/${encodeURIComponent(w.workspaceId)}/sessions`,
-              { sessionId: crypto.randomUUID(), profile: null },
-            );
-            return `/terminal?sessionId=${encodeURIComponent(session.id)}`;
-          }),
-        false,
-        !w.existsOnDisk,
-      );
-      workspaceFrontends(r.actions, w.workspaceId);
-      list.append(r.li);
+  if (key === "workspaces") {
+    const tool = tools[toolPicker.selectedIndex]!;
+    for (const [repo, rows] of worktreeGroups(data.workspaces, term)) {
+      list.append(worktreeGroup(repo, rows, tool, !!term));
     }
+  }
   const services = document.createElement("ul");
   services.className = "rows";
   if (key === "frontends")
@@ -340,13 +545,15 @@ function render(key: Section, force = false) {
         f.title ?? f.hostname,
         `${f.project && f.source !== "local" ? f.project + " · " : ""}${f.title && f.title !== f.hostname ? f.hostname + " · " : ""}${statuses[f.status] ?? f.status}`,
       );
+      r.li.prepend(symbol("globe"));
+      r.li.dataset.status = f.status;
       action(
         r.actions,
         "Open",
         () => openFrontend(f),
         false,
         f.status === "stopped",
-      );
+      ).classList.add("primary");
       if (f.source === "manual")
         action(
           r.actions,
@@ -366,7 +573,8 @@ function render(key: Section, force = false) {
     const hints = {
       sessions:
         "Open a worktree to start a shell, or launch an agent from Vision Pro.",
-      workspaces: "Open a repo from Vision Pro to get started.",
+      workspaces:
+        "Open a repo in SlopZooka, Codex, or Claude Code, then refresh.",
       frontends: "Start a web app on your Mac or add a URL.",
     };
     const empty = document.createElement("li");
@@ -376,6 +584,15 @@ function render(key: Section, force = false) {
       ? "No matches"
       : `No ${sections[key].toLowerCase()} yet`;
     empty.append(
+      symbol(
+        term
+          ? "search"
+          : key === "workspaces"
+            ? "branch"
+            : key === "sessions"
+              ? "terminal"
+              : "globe",
+      ),
       title,
       document.createTextNode(term ? "Try a different search." : hints[key]),
     );
@@ -402,9 +619,14 @@ function navigate() {
   log.info("navigation.changed", { section });
   $("page-title").textContent = sections[section];
   $("add-url").hidden = section !== "frontends";
+  toolLabel.hidden = section !== "workspaces";
+  newWorktree.close();
   const filter = $<HTMLInputElement>("filter");
   filter.value = "";
-  filter.placeholder = `Filter ${sections[section].toLowerCase()}`;
+  filter.placeholder =
+    section === "workspaces"
+      ? "Search repos, branches or paths"
+      : `Search ${sections[section].toLowerCase()}`;
   filter.setAttribute("aria-label", filter.placeholder);
   for (const key of Object.keys(sections) as Section[]) {
     $(key + "-panel").hidden = key !== section;
@@ -414,13 +636,21 @@ function navigate() {
   }
   render(section);
 }
-async function refresh() {
+async function refresh(force = false) {
   if (!paired || refreshing || busy) return;
   refreshing = true;
   $<HTMLButtonElement>("refresh").disabled = true;
   const keys = Object.keys(sections) as Section[];
   const results = await Promise.allSettled(
-    keys.map((key) => api(`/api/${key}`)),
+    keys.map((key) =>
+      api(
+        "/api/" +
+          key +
+          (key === "workspaces"
+            ? "?limit=100&all=1" + (force ? "&refresh=1" : "")
+            : ""),
+      ),
+    ),
   );
   if (paired) {
     results.forEach((result, i) => {
@@ -465,12 +695,21 @@ $("report-bug").onclick = (event) => {
 };
 $("refresh").onclick = () => {
   log.info("refresh.requested");
-  void refresh();
+  void refresh(true);
 };
 $("dismiss-notice").onclick = () => {
   $("notice").hidden = true;
 };
-$("filter").oninput = () => render(section);
+$("filter").oninput = () => {
+  render(section);
+  if (
+    section === "workspaces" &&
+    $("workspaces").getBoundingClientRect().top <
+      toolbar.getBoundingClientRect().bottom
+  ) {
+    $("workspaces").scrollIntoView({ block: "start" });
+  }
+};
 window.addEventListener("hashchange", navigate);
 navigate();
 $<HTMLFormElement>("pair").onsubmit = async (event) => {

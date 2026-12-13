@@ -1,3 +1,112 @@
+// src/dashboard-symbols.ts
+var paths = {
+  chat: "M7 4h10a4 4 0 0 1 4 4v5a4 4 0 0 1-4 4h-5l-5.5 3.5V17A4 4 0 0 1 3 13V8a4 4 0 0 1 4-4Z M8 9h8 M8 12.5h5",
+  branch: "M7 8v8m0-2h7a3 3 0 0 0 3-3V8 M5 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M5 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M15 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
+  folder: "M2.5 8V6.5A2.5 2.5 0 0 1 5 4h4l2.5 2.5H19A2.5 2.5 0 0 1 21.5 9v8a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 17V8Z M2.5 9.5h19",
+  terminal: "M5 4.5h14a2.5 2.5 0 0 1 2.5 2.5v10a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 17V7A2.5 2.5 0 0 1 5 4.5Z M7 9l3 3-3 3m6 0h4",
+  globe: "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0 M3 12h18 M8 12a4 9 0 1 0 8 0 4 9 0 1 0-8 0",
+  report: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 7.5v5.8m0 3.2v.1",
+  external: "M6 18 18 6 M7 6h11v11",
+  plus: "M5 12h14M12 5v14",
+  search: "M3 10a7 7 0 1 0 14 0 7 7 0 1 0-14 0 M15 15l6 6"
+};
+function symbol(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", paths[name]);
+  svg.append(path);
+  return svg;
+}
+
+// src/worktree-list.ts
+function worktreeTitle(w) {
+  return [w.repo.nameWithOwner, w.name ?? w.branchName].join(" / ");
+}
+function hasDuplicateWorktreeTitle(source, catalog) {
+  const title = worktreeTitle(source);
+  return catalog.some(
+    (w) => w.workspaceId !== source.workspaceId && worktreeTitle(w) === title
+  );
+}
+function worktreeOrigin(w) {
+  return w.origin === "codex" ? "Codex" : w.origin === "git" ? "Git" : "SlopZooka";
+}
+function worktreeGroups(workspaces, query) {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const groups = /* @__PURE__ */ new Map();
+  for (const w of workspaces) {
+    const repo = w.repo.nameWithOwner;
+    if (terms.length) {
+      const text = [
+        repo,
+        w.name,
+        worktreeOrigin(w),
+        w.branchName,
+        w.worktreePath
+      ].join(" ").toLowerCase();
+      if (!terms.every((term) => text.includes(term))) continue;
+    }
+    const group = groups.get(repo);
+    if (group) group.push(w);
+    else groups.set(repo, [w]);
+  }
+  return groups;
+}
+
+// ../../packages/protocol/src/index.ts
+var validProfile = (value) => value === null || value === "codex" || value === "claude" || value === "opencode";
+
+// src/worktree-launch.ts
+function workspaceRoute(workspaceId, action2) {
+  return "/api/workspaces/" + encodeURIComponent(workspaceId) + "/" + action2;
+}
+var WorktreeLauncher = class {
+  constructor(post) {
+    this.post = post;
+  }
+  pending = /* @__PURE__ */ new Map();
+  async launch(source, mode, selection) {
+    const tool = mode === "native" ? "codex" : selection || null;
+    if (tool !== "thread" && !validProfile(tool))
+      throw new Error("Unknown worktree tool.");
+    const key = JSON.stringify([source, mode, tool]);
+    const requestId = this.pending.get(key) ?? crypto.randomUUID();
+    this.pending.set(key, requestId);
+    let workspaceId = source;
+    if (mode === "shared") {
+      const created = await this.post(
+        workspaceRoute(source, "shared-worktree"),
+        { requestId }
+      );
+      workspaceId = created.workspaceId;
+    }
+    const url = await this.open(
+      workspaceId,
+      tool,
+      mode === "native",
+      requestId
+    );
+    if (this.pending.get(key) === requestId) this.pending.delete(key);
+    return url;
+  }
+  async open(workspaceId, tool, native, requestId) {
+    if (tool === "thread") {
+      const { thread } = await this.post(
+        "/api/threads/codex",
+        { workspaceId, requestId }
+      );
+      return "/thread/?thread=codex/" + encodeURIComponent(thread.id);
+    }
+    const { session } = await this.post(
+      workspaceRoute(workspaceId, native ? "codex-worktree" : "sessions"),
+      { sessionId: requestId, profile: tool }
+    );
+    return "/terminal?sessionId=" + encodeURIComponent(session.id);
+  }
+};
+
 // ../../packages/protocol/src/diagnostics.ts
 var DIAGNOSTICS_VERSION = 1;
 var MAX_LOG_EVENT_BYTES = 8 * 1024;
@@ -181,7 +290,7 @@ var browserLog = eventLogger(
     bytes += length;
   },
   {
-    buildId: true ? "98bc83ccaa2799de3ff3785fcce4c150af171f9e579f3ef2e7ac33ea5ff34dd8" : "unknown"
+    buildId: true ? "b667ec557523d79ea7b1f2433bb4543f2e2513af2b50e4073a5c055c14d5436f" : "unknown"
   }
 );
 var log = browserLog("diagnostics");
@@ -290,6 +399,50 @@ var section = "sessions";
 var paired = false;
 var refreshing = false;
 var busy = 0;
+var collapsedRepos = /* @__PURE__ */ new Set();
+var tools = [
+  { value: "", title: "Terminal", open: "Open Terminal" },
+  { value: "claude", title: "Claude Code", open: "Open in Claude Code" },
+  { value: "opencode", title: "OpenCode", open: "Open in OpenCode" },
+  { value: "codex", title: "Codex CLI", open: "Open Codex CLI" },
+  { value: "thread", title: "Codex Chat", open: "New Codex Chat" }
+];
+var appIcon = new Image(36, 36);
+appIcon.src = "/favicon.png";
+appIcon.alt = "";
+document.querySelector(".brand svg")?.replaceWith(appIcon);
+document.querySelector(".threads-link [aria-hidden]")?.replaceWith(symbol("chat"));
+document.querySelector('[data-section="workspaces"] svg')?.replaceWith(symbol("branch"));
+$("report-bug").prepend(symbol("report"));
+$("report-bug").title = "Report a bug";
+$("add-url").prepend(symbol("plus"));
+var toolLabel = document.createElement("label");
+toolLabel.className = "worktree-tool";
+var toolPicker = document.createElement("select");
+toolPicker.className = "button";
+for (const tool of tools) toolPicker.append(new Option(tool.title, tool.value));
+toolPicker.onchange = () => render("workspaces", true);
+var pickerTitle = document.createElement("span");
+pickerTitle.textContent = "Open with";
+toolLabel.append(pickerTitle, toolPicker);
+$("refresh").before(toolLabel);
+var toolbar = document.querySelector("#dashboard .toolbar");
+var filterRow = document.querySelector(
+  "#dashboard .filter-row"
+);
+toolbar.append(filterRow);
+new ResizeObserver(() => {
+  $("workspaces").style.setProperty(
+    "--toolbar-height",
+    toolbar.offsetHeight + "px"
+  );
+}).observe(toolbar);
+var newWorktree = document.createElement("dialog");
+newWorktree.className = "new-worktree";
+newWorktree.setAttribute("aria-labelledby", "new-worktree-title");
+newWorktree.setAttribute("aria-describedby", "new-worktree-source");
+document.body.append(newWorktree);
+var worktreeLauncher = new WorktreeLauncher(api);
 var data = { sessions: [], workspaces: [], frontends: [] };
 var signatures = /* @__PURE__ */ new Map();
 var showServices = false;
@@ -328,6 +481,7 @@ function gate(authorized) {
   $("dashboard").hidden = !authorized;
   if (!authorized) {
     $("add-dialog").close();
+    newWorktree.close();
     connection("Pairing required");
     for (const key of Object.keys(sections)) $(key + "-count").textContent = "";
   }
@@ -380,7 +534,7 @@ function row(title, detail) {
   const actions = document.createElement("div");
   actions.className = "row-actions";
   li.append(copy, actions);
-  return { li, actions };
+  return { li, copy, actions };
 }
 function action(parent, title, run, quiet = false, disabled = false) {
   const button = document.createElement("button");
@@ -407,6 +561,7 @@ function action(parent, title, run, quiet = false, disabled = false) {
     }
   };
   parent.append(button);
+  return button;
 }
 async function openResult(resolve) {
   const tab = window.open("about:blank", "_blank");
@@ -480,6 +635,153 @@ function workspaceFrontends(actions, workspaceId) {
   };
   actions.append(picker);
 }
+function worktreeSource(source) {
+  const details = document.createElement("details");
+  details.className = "worktree-source";
+  const summary = document.createElement("summary");
+  summary.id = "new-worktree-source";
+  const name = document.createElement("span");
+  name.textContent = "From " + worktreeTitle(source);
+  summary.append(name);
+  const branch = document.createElement("div");
+  branch.append(symbol("branch"), source.branchName);
+  const path = document.createElement("div");
+  const folder = document.createElement("span");
+  for (const [index, part] of source.worktreePath.split("/").entries()) {
+    if (index) folder.append("/", document.createElement("wbr"));
+    folder.append(part);
+  }
+  path.append(symbol("folder"), folder);
+  details.append(summary, branch, path);
+  details.open = hasDuplicateWorktreeTitle(source, data.workspaces);
+  return details;
+}
+function chooseWorktree(source, tool) {
+  const heading = document.createElement("h2");
+  heading.id = "new-worktree-title";
+  heading.textContent = "New worktree";
+  const choices = document.createElement("fieldset");
+  choices.className = "worktree-choices";
+  choices.setAttribute("aria-label", "Worktree type");
+  function choice(title, description) {
+    const label = document.createElement("label");
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "worktree-type";
+    const detail = document.createElement("span");
+    detail.textContent = description;
+    label.append(radio, title, detail);
+    choices.append(label);
+    return radio;
+  }
+  const shared = choice("Shared Git", "Opens a new branch in " + tool.title);
+  shared.checked = true;
+  shared.autofocus = true;
+  const native = choice("Managed by Codex", "Opens in Codex CLI");
+  const actions = document.createElement("div");
+  actions.className = "dialog-actions";
+  const cancel = document.createElement("button");
+  cancel.textContent = "Cancel";
+  cancel.onclick = () => newWorktree.close();
+  actions.append(cancel);
+  action(actions, "Create & Open", async () => {
+    const mode = native.checked ? "native" : "shared";
+    newWorktree.close();
+    await openResult(
+      () => worktreeLauncher.launch(source.workspaceId, mode, tool.value)
+    );
+  }).classList.add("primary");
+  newWorktree.replaceChildren(
+    heading,
+    worktreeSource(source),
+    choices,
+    actions
+  );
+  newWorktree.showModal();
+}
+function worktreeGroup(repo, rows, tool, searching) {
+  const group = document.createElement("li");
+  group.className = "worktree-group";
+  const heading = document.createElement("h2");
+  const count = document.createElement("span");
+  count.className = "worktree-count";
+  count.textContent = String(rows.length);
+  const label = repo + ", " + rows.length + (rows.length === 1 ? " worktree" : " worktrees");
+  const list = document.createElement("ul");
+  list.className = "rows";
+  list.setAttribute("aria-label", repo);
+  if (searching) {
+    heading.append(symbol("folder"), repo, count);
+    heading.setAttribute("aria-label", label);
+  } else {
+    const toggle = document.createElement("button");
+    toggle.append(symbol("folder"), repo, count);
+    toggle.setAttribute("aria-label", label);
+    const update = () => {
+      list.hidden = collapsedRepos.has(repo);
+      toggle.setAttribute("aria-expanded", String(!list.hidden));
+    };
+    toggle.onclick = () => {
+      if (list.hidden) collapsedRepos.delete(repo);
+      else collapsedRepos.add(repo);
+      update();
+      if (list.hidden) heading.scrollIntoView({ block: "nearest" });
+    };
+    update();
+    heading.append(toggle);
+  }
+  for (const row2 of rows) list.append(worktreeRow(row2, tool));
+  group.append(heading, list);
+  return group;
+}
+function worktreeRow(w, tool) {
+  const title = worktreeTitle(w);
+  const detail = [worktreeOrigin(w), w.name ? w.branchName : null].filter(Boolean).join(" \xB7 ");
+  const r = row(w.name ?? w.branchName, detail);
+  const path = document.createElement("span");
+  path.className = "row-detail worktree-path";
+  path.id = "worktree-path-" + w.workspaceId;
+  path.textContent = w.worktreePath;
+  r.copy.append(path);
+  if (w.codexThreadId) {
+    const link = document.createElement("a");
+    link.href = "/thread/?thread=codex/" + encodeURIComponent(w.codexThreadId);
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.append(symbol("chat"), "Open saved chat");
+    const desktop = document.createElement("a");
+    desktop.href = "codex://threads/" + encodeURIComponent(w.codexThreadId);
+    desktop.append("Open in Codex Desktop", symbol("external"));
+    const links = document.createElement("div");
+    links.className = "worktree-links";
+    links.append(link, desktop);
+    r.copy.append(links);
+  }
+  if (!w.existsOnDisk) {
+    r.li.classList.add("unavailable");
+    r.actions.textContent = "Unavailable";
+    return r.li;
+  }
+  const open = action(
+    r.actions,
+    tool.open,
+    () => openResult(
+      () => worktreeLauncher.launch(w.workspaceId, "open", tool.value)
+    )
+  );
+  open.className = "primary";
+  open.setAttribute("aria-describedby", path.id);
+  open.setAttribute("aria-label", tool.open + " \xB7 " + title);
+  const create = document.createElement("button");
+  create.append(symbol("plus"), "New worktree\u2026");
+  create.setAttribute("aria-label", "New worktree from " + title);
+  create.setAttribute("aria-haspopup", "dialog");
+  create.setAttribute("aria-describedby", path.id);
+  create.onclick = () => chooseWorktree(w, tool);
+  r.actions.append(create);
+  workspaceFrontends(r.actions, w.workspaceId);
+  return r.li;
+}
 function render(key, force = false) {
   const query = $("filter");
   const term = key === section ? query.value.trim().toLowerCase() : "";
@@ -499,14 +801,17 @@ function render(key, force = false) {
         `${s.name ?? ""} ${s.title} ${s.projectName ?? ""} ${s.workspaceName ?? ""} ${s.cwd} ${s.status}`
       ))
         continue;
-      const title = [s.projectName, s.workspaceName, s.name ?? s.title].filter(Boolean).join(" / ");
-      const r = row(
-        title,
-        `${s.name ?? s.title} \xB7 ${s.status === "running" ? "Running" : "Ended"}`
-      );
+      const detail = [
+        s.projectName,
+        s.workspaceName,
+        s.status === "running" ? "Running" : "Ended"
+      ].filter(Boolean).join(" \xB7 ");
+      const r = row(s.name ?? s.title, detail);
+      r.li.prepend(symbol("terminal"));
+      r.li.dataset.status = s.status;
       r.li.title = s.cwd;
       const link = document.createElement("a");
-      link.className = "button";
+      link.className = "button primary";
       link.textContent = "Open";
       link.href = `/terminal?sessionId=${encodeURIComponent(s.id)}`;
       link.target = "_blank";
@@ -531,30 +836,12 @@ function render(key, force = false) {
       );
       list.append(r.li);
     }
-  if (key === "workspaces")
-    for (const w of data.workspaces) {
-      if (!matches(`${w.repo.nameWithOwner} ${w.name ?? ""} ${w.branchName}`))
-        continue;
-      const r = row(
-        w.repo.nameWithOwner,
-        w.existsOnDisk ? w.name ?? w.branchName : "Folder unavailable"
-      );
-      action(
-        r.actions,
-        "New shell",
-        () => openResult(async () => {
-          const { session } = await api(
-            `/api/workspaces/${encodeURIComponent(w.workspaceId)}/sessions`,
-            { sessionId: crypto.randomUUID(), profile: null }
-          );
-          return `/terminal?sessionId=${encodeURIComponent(session.id)}`;
-        }),
-        false,
-        !w.existsOnDisk
-      );
-      workspaceFrontends(r.actions, w.workspaceId);
-      list.append(r.li);
+  if (key === "workspaces") {
+    const tool = tools[toolPicker.selectedIndex];
+    for (const [repo, rows] of worktreeGroups(data.workspaces, term)) {
+      list.append(worktreeGroup(repo, rows, tool, !!term));
     }
+  }
   const services = document.createElement("ul");
   services.className = "rows";
   if (key === "frontends")
@@ -571,13 +858,15 @@ function render(key, force = false) {
         f.title ?? f.hostname,
         `${f.project && f.source !== "local" ? f.project + " \xB7 " : ""}${f.title && f.title !== f.hostname ? f.hostname + " \xB7 " : ""}${statuses[f.status] ?? f.status}`
       );
+      r.li.prepend(symbol("globe"));
+      r.li.dataset.status = f.status;
       action(
         r.actions,
         "Open",
         () => openFrontend(f),
         false,
         f.status === "stopped"
-      );
+      ).classList.add("primary");
       if (f.source === "manual")
         action(
           r.actions,
@@ -596,7 +885,7 @@ function render(key, force = false) {
   if (!list.children.length) {
     const hints = {
       sessions: "Open a worktree to start a shell, or launch an agent from Vision Pro.",
-      workspaces: "Open a repo from Vision Pro to get started.",
+      workspaces: "Open a repo in SlopZooka, Codex, or Claude Code, then refresh.",
       frontends: "Start a web app on your Mac or add a URL."
     };
     const empty = document.createElement("li");
@@ -604,6 +893,9 @@ function render(key, force = false) {
     const title = document.createElement("strong");
     title.textContent = term ? "No matches" : `No ${sections[key].toLowerCase()} yet`;
     empty.append(
+      symbol(
+        term ? "search" : key === "workspaces" ? "branch" : key === "sessions" ? "terminal" : "globe"
+      ),
       title,
       document.createTextNode(term ? "Try a different search." : hints[key])
     );
@@ -630,9 +922,11 @@ function navigate() {
   log2.info("navigation.changed", { section });
   $("page-title").textContent = sections[section];
   $("add-url").hidden = section !== "frontends";
+  toolLabel.hidden = section !== "workspaces";
+  newWorktree.close();
   const filter = $("filter");
   filter.value = "";
-  filter.placeholder = `Filter ${sections[section].toLowerCase()}`;
+  filter.placeholder = section === "workspaces" ? "Search repos, branches or paths" : `Search ${sections[section].toLowerCase()}`;
   filter.setAttribute("aria-label", filter.placeholder);
   for (const key of Object.keys(sections)) {
     $(key + "-panel").hidden = key !== section;
@@ -642,13 +936,17 @@ function navigate() {
   }
   render(section);
 }
-async function refresh() {
+async function refresh(force = false) {
   if (!paired || refreshing || busy) return;
   refreshing = true;
   $("refresh").disabled = true;
   const keys = Object.keys(sections);
   const results = await Promise.allSettled(
-    keys.map((key) => api(`/api/${key}`))
+    keys.map(
+      (key) => api(
+        "/api/" + key + (key === "workspaces" ? "?limit=100&all=1" + (force ? "&refresh=1" : "") : "")
+      )
+    )
   );
   if (paired) {
     results.forEach((result, i) => {
@@ -691,12 +989,17 @@ $("report-bug").onclick = (event) => {
 };
 $("refresh").onclick = () => {
   log2.info("refresh.requested");
-  void refresh();
+  void refresh(true);
 };
 $("dismiss-notice").onclick = () => {
   $("notice").hidden = true;
 };
-$("filter").oninput = () => render(section);
+$("filter").oninput = () => {
+  render(section);
+  if (section === "workspaces" && $("workspaces").getBoundingClientRect().top < toolbar.getBoundingClientRect().bottom) {
+    $("workspaces").scrollIntoView({ block: "start" });
+  }
+};
 window.addEventListener("hashchange", navigate);
 navigate();
 $("pair").onsubmit = async (event) => {

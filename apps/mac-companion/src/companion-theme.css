@@ -1,0 +1,51 @@
+/* The companion and desktop Threads rail share a graphite and silver palette.
+   Neutral surfaces keep focus, selection and connection states distinct. */
+:root {
+  --slz-page: #f3f5f8;
+  --slz-sidebar: #e9edf3c9;
+  --slz-surface: #ffffffde;
+  --slz-glass: #f3f5f8f5;
+  --slz-sheet: #fafbfc;
+  --slz-control: #ffffffed;
+  --slz-text: #1c1e23;
+  --slz-secondary: #5b616b;
+  --slz-separator: #27354e1a;
+  --slz-border: #28395421;
+  --slz-edge: #ffffffeb;
+  --slz-fill: #3443620d;
+  --slz-hover: #33405b12;
+  --slz-selected: #ffffffcf;
+  --slz-primary: #363a43;
+  --slz-on-primary: #fff;
+  --slz-tint: #0069b4;
+  --slz-danger: #bd2637;
+  --slz-warning: #91500e;
+  --slz-shadow: 0 1px 2px #17264108, 0 5px 18px #17264105;
+  --slz-raised: inset 0 1px var(--slz-edge), 0 1px 3px #1d2e4912;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --slz-page: #1b1d21;
+    --slz-sidebar: #23262dcc;
+    --slz-surface: #30333ac9;
+    --slz-glass: #1b1d21f5;
+    --slz-sheet: #2c2e34;
+    --slz-control: #ffffff14;
+    --slz-text: #f5f6f8;
+    --slz-secondary: #b6bbc5;
+    --slz-separator: #ffffff17;
+    --slz-border: #ffffff1a;
+    --slz-edge: #ffffff10;
+    --slz-fill: #c8d6ff12;
+    --slz-hover: #d2e1ff17;
+    --slz-selected: #ffffff20;
+    --slz-primary: #e4e7ee;
+    --slz-on-primary: #202329;
+    --slz-tint: #77ceff;
+    --slz-danger: #ff8c91;
+    --slz-warning: #ffc16e;
+    --slz-shadow: 0 2px 8px #00000010;
+    --slz-raised: inset 0 1px var(--slz-edge), 0 1px 3px #00000014;
+  }
+}

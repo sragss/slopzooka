@@ -20,7 +20,8 @@ import {
   string,
   type RpcObject,
 } from "./codex-connection.js";
-import { codexRepository, type CodexThreads } from "./codex-threads.js";
+import type { CodexThreads } from "./codex-threads.js";
+import { githubRepository } from "./git-worktrees.js";
 import { asyncQuestions, questionReply } from "./thread-questions.js";
 
 export const threadTextLimit = 24_000;
@@ -53,7 +54,7 @@ export function codexSummary(row: RpcObject): ThreadSummary | undefined {
     title: threadTitle(string(row.name) || string(row.preview), "Codex thread"),
     updatedAt: Number.isFinite(updatedAt) ? updatedAt * 1000 : 0,
     canResumeTerminal: false,
-    repository: codexRepository(object(row.gitInfo).originUrl),
+    repository: githubRepository(object(row.gitInfo).originUrl),
     model: string(row.model) || undefined,
     effort: string(row.reasoningEffort) || undefined,
   };

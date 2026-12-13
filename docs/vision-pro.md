@@ -50,12 +50,33 @@ Drag a bottom corner to resize the launcher. The list uses the extra space as yo
 
 The app uses a graphite and silver palette. Listening indicators and app icons use soft silver; native controls and the Mac companion dashboard use graphite shades to keep button labels readable. The microphone uses native visionOS glass with a neutral icon when idle and a silver waveform while listening. Motion and status text distinguish listening from idle.
 
-The sidebar separates **Repos**, **Worktrees**, and **Threads** from **Frontends**, and remembers your last selection. Worktrees are grouped by repository. The tool picker selects what opens when you use a repo or worktree row. Use **Worktrees → Reopen Terminal** to return to an existing terminal session. The **Settings** sidebar item contains app preferences.
+The sidebar remembers your last selection. Use **Settings** for app preferences.
 
-In **Open with**, choose **Codex** to start a new chat in a native Threads
-window, or **Codex CLI** to run Codex in a terminal. Both start in the chosen worktree.
+- **Repos** creates a new worktree when you tap a repo marked **New Worktree**.
+- **Worktrees** opens the selected tool in an existing checkout, including any
+  uncommitted edits. The action on each row shows what will open.
+- **Running** returns to an existing terminal or active Codex session.
 
-Repo, worktree, and Threads rows use the repository’s GitHub owner avatar when available.
+The **Open with** picker stays above the list while you scroll. Choose
+**Terminal**, **Claude Code**, **OpenCode**, **Codex CLI** or **Codex Chat**.
+**New Codex Chat** starts a fresh conversation in that worktree. Tap the
+speech bubble beside a worktree to open its saved Codex chat when available.
+
+Tap a repository heading to collapse or expand its worktrees. The heading
+and search field stay visible as you scroll. Combine words from the repo,
+worktree name, origin, branch or Mac path to narrow the list. Search
+includes collapsed groups. Tap **Clear search** to restore the groups you
+had open.
+
+Tap **Refresh** after changes in other apps. **Unavailable** means the Mac
+could not verify the original checkout. The row stays visible with
+launching disabled.
+
+Use the row’s **…** menu for **New Shared Worktree** with the selected tool
+or **New Codex Worktree** with Codex CLI. Both start at the current commit
+and leave uncommitted edits in the original folder. **Hide in SlopZooka**
+only hides the row. See [Worktrees on the Mac](mac-companion.md#worktrees)
+for discovery, CLI requirements and ownership.
 
 **Threads** is a launcher tab for local Codex and Claude Code conversations. Tap
 a thread to read it. **Pinned** and **Recent** show five threads each. Choose
@@ -70,8 +91,10 @@ Direct connection.
 Open a saved Codex thread to browse its transcript. Use **Enable Writing** to
 continue the original when its writer is available. If Codex Desktop or a
 terminal holds it, use **Branch Chat** above the composer to continue the saved
-history in a new live thread. Desktop can hold a writer even when another chat
-is selected.
+history in a new live thread. To isolate the files too, choose **Branch in
+New Worktree** in the thread menu or window toolbar. The fork opens with saved
+history and its own Codex checkout. Desktop can hold a writer even when
+another chat is selected.
 
 In a writable Codex window, hold the large microphone beside the composer to dictate a prompt.
 Release to send after two seconds. Hold again to add words or tap **×** to
@@ -101,8 +124,8 @@ message transcript.
 Use the row menu's **Resume in Terminal** to continue a Claude Code conversation
 with its installed CLI in the original folder. This also works for saved Codex
 threads that are available to the terminal. Missing folders still allow reading
-saved history. The **Open with** picker under Repos and Worktrees continues to choose the
-CLI for repository and workspace launches.
+saved history. Resuming a thread uses its original CLI regardless of the
+**Open with** selection in Repos and Worktrees.
 
 Each thread opens in its own window. The native **Details** button in the
 upper-right window ornament shows the repository, outputs, sources, and current
@@ -228,7 +251,7 @@ the selected Mac. The list includes terminals with closed windows and Codex
 threads that still hold a native writer, even between turns. Tap a row to
 reopen its existing window or session. For a writer held in Codex CLI, use
 its terminal row. To read retained output from an exited process, use
-**Exited Terminals** in **Worktrees**.
+**Worktrees → … → Exited Terminals**.
 
 Use **… → End Session** in **Running** to stop a terminal and its attached
 dev servers, or to interrupt a Codex turn and end its live session. A Codex

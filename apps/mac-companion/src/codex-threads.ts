@@ -1,14 +1,11 @@
-import { execFile } from "node:child_process";
 import path from "node:path";
 import { stat } from "node:fs/promises";
-import { promisify } from "node:util";
+import { githubRepository } from "./git-worktrees.js";
 import { ServiceError } from "./errors.js";
 import type { Logger } from "./logger.js";
 import { validCodexThreadId } from "./session-service-protocol.js";
 
 import { CodexConnection, type RpcObject } from "./codex-connection.js";
-
-const execFileAsync = promisify(execFile);
 
 export type CodexThread = {
   id: string;
@@ -18,28 +15,6 @@ export type CodexThread = {
   available: boolean;
   repository?: string;
 };
-
-export function codexRepository(origin: unknown): string | undefined {
-  return typeof origin === "string"
-    ? /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([a-z\d-]+\/[a-z\d_.-]+?)\/?$/i
-        .exec(origin)?.[1]
-        ?.replace(/\.git$/i, "")
-    : undefined;
-}
-
-export async function checkoutRepository(
-  directory: string,
-): Promise<string | undefined> {
-  const result = await execFileAsync(
-    "git",
-    ["-C", directory, "config", "--local", "--get", "remote.origin.url"],
-    {
-      timeout: 1500,
-      maxBuffer: 4096,
-    },
-  ).catch(() => undefined);
-  return codexRepository(result?.stdout.trim());
-}
 
 /** Metadata only. Codex owns its history format, indexing, and migrations. */
 export class CodexThreads {
@@ -184,7 +159,7 @@ export class CodexThreads {
       (text) => typeof text === "string" && text.trim(),
     ) as string | undefined;
     const origin = thread.gitInfo?.originUrl;
-    const repository = codexRepository(origin);
+    const repository = githubRepository(origin);
     return {
       id: thread.id,
       title:
@@ -208,9 +183,17 @@ export class CodexThreads {
 
   async withReader<T>(
     operation: (connection: CodexConnection) => Promise<T>,
+    experimental = false,
   ): Promise<T> {
     if (this.stopped || this.children.size >= 4) throw this.unavailable();
-    const connection = new CodexConnection(this.environment, this.timeoutMs);
+    const connection = new CodexConnection(
+      this.environment,
+      experimental ? 3000 : this.timeoutMs,
+      undefined,
+      undefined,
+      [],
+      experimental,
+    );
     this.children.add(connection);
     try {
       return await operation(connection);

@@ -12,6 +12,7 @@ import { resolveLogDir } from "./log-store.js";
 import type { ServerMessage } from "../../../packages/protocol/src/index.js";
 import {
   SESSION_SERVICE_VERSION,
+  CODEX_WORKTREE_CAPABILITY,
   CODEX_RESUME_CAPABILITY,
   PREVIEW_ROUTE_CAPABILITY,
   CLAUDE_RESUME_CAPABILITY,
@@ -169,9 +170,17 @@ export class SessionServiceClient {
         ? CLAUDE_RESUME_CAPABILITY
         : undefined;
     const capabilities =
-      resumeCapability || launch.previewMcp
+      resumeCapability || launch.previewMcp || launch.codexWorktree
         ? (await this.info()).capabilities
         : undefined;
+    if (
+      launch.codexWorktree &&
+      !capabilities?.includes(CODEX_WORKTREE_CAPABILITY)
+    )
+      throw new ServiceError(
+        "Native worktrees require an updated session service. Restart it when you are ready to end existing terminals.",
+        503,
+      );
     if (launch.previewMcp && !capabilities?.includes(PREVIEW_ROUTE_CAPABILITY))
       throw new ServiceError(
         "This headset Codex launch needs an updated session service for preview routing. Restart it from the Mac menu when you are ready to end existing terminals.",

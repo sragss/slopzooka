@@ -25,7 +25,8 @@ import {
   type ThreadTurn,
   type ThreadUpdate,
 } from "../../../packages/protocol/src/threads.js";
-import { CodexThreads, checkoutRepository } from "./codex-threads.js";
+import { CodexThreads } from "./codex-threads.js";
+import { checkoutRepository } from "./git-worktrees.js";
 import { entries, object, string } from "./codex-connection.js";
 import {
   boundedTurns,
@@ -308,6 +309,7 @@ export function installThreadRoutes(
     supportsViewerClose = supportsLive,
     supportsModels = supportsLive,
     supportsImages = supportsLive,
+    supportsWorktree = supportsLive,
     supportsBranch = supportsLive,
     supportsEnd = supportsLive,
     supportsSteering = supportsLive,
@@ -319,6 +321,7 @@ export function installThreadRoutes(
     supportsViewerClose?: () => boolean;
     supportsModels?: () => boolean;
     supportsImages?: () => boolean;
+    supportsWorktree?: () => boolean;
     supportsBranch?: () => boolean;
     supportsEnd?: () => boolean;
     supportsSteering?: () => boolean;
@@ -432,9 +435,13 @@ export function installThreadRoutes(
     const cwd = await realpath(workspace.worktreePath).catch(() => {
       throw new ServiceError("The project folder is missing.", 409);
     });
-    res
-      .status(201)
-      .json(await sessions.request("/live-codex", "POST", { requestId, cwd }));
+    res.status(201).json(
+      await sessions.request("/live-codex", "POST", {
+        requestId,
+        cwd,
+        projectId: await workspaces.projectForDirectory(cwd),
+      }),
+    );
   });
 
   const pending = new Set<AbortController>();
@@ -574,37 +581,47 @@ export function installThreadRoutes(
       ),
     );
   });
-  app.post("/api/threads/:provider/:id/branch", async (req, res) => {
-    const target = identity(req);
-    const { requestId } = req.body ?? {};
-    if (target.provider !== "codex") throw notFound();
-    if (!validId(requestId))
-      throw new ServiceError("Invalid branch request.", 400);
-    requireLive();
-    if (!supportsBranch())
-      throw new ServiceError(
-        "Restart the Mac session service to branch chats.",
-        503,
+  app.post(
+    [
+      "/api/threads/:provider/:id/branch",
+      "/api/threads/:provider/:id/branch-worktree",
+    ],
+    async (req, res) => {
+      const target = identity(req);
+      const { requestId } = req.body ?? {};
+      if (target.provider !== "codex") throw notFound();
+      if (!validId(requestId))
+        throw new ServiceError("Invalid branch request.", 400);
+      requireLive();
+      if (!supportsBranch())
+        throw new ServiceError(
+          "Restart the Mac session service to branch chats.",
+          503,
+        );
+      const source =
+        (await liveSnapshot(target.id))?.thread ??
+        (await history.codexSummary(target.id));
+      if (!(await directoryExists(source.cwd)))
+        throw new ServiceError(
+          "This thread’s folder is missing on the Mac.",
+          409,
+        );
+      const native = /\/branch-worktree\/?$/i.test(req.path);
+      if (native && !supportsWorktree())
+        throw new ServiceError(
+          "Branching into a worktree requires an updated session service. Restart it when you are ready to end existing terminals.",
+          503,
+        );
+      const result = await sessions.request(
+        "/live-codex/" + target.id + (native ? "/branch-worktree" : "/branch"),
+        "POST",
+        { requestId },
+        35_000,
       );
-    const source =
-      (await liveSnapshot(target.id))?.thread ??
-      (await history.codexSummary(target.id));
-    if (!(await directoryExists(source.cwd)))
-      throw new ServiceError(
-        "This thread’s folder is missing on the Mac.",
-        409,
-      );
-    res
-      .status(201)
-      .json(
-        await sessions.request(
-          `/live-codex/${target.id}/branch`,
-          "POST",
-          { requestId },
-          35_000,
-        ),
-      );
-  });
+      if (native) workspaces.invalidateDiscovery();
+      res.status(201).json(result);
+    },
+  );
   app.post("/api/threads/:provider/:id/viewer-close", async (req, res) => {
     const target = identity(req);
     const { viewerId } = req.body ?? {};

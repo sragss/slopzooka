@@ -78,20 +78,26 @@ final class WindowGateway: ObservableObject {
     private var closeRevision = 0
     // Retain uncertain launch intent so a retry uses the same server operation.
     private var threadResumeIDs: [String: String] = [:]
-    private var branchRequests: [ThreadWindowTarget: String] = [:]
+    private struct BranchRequest: Hashable {
+        let source: ThreadWindowTarget
+        let worktree: Bool
+    }
+    private var branchRequests: [BranchRequest: String] = [:]
+    private struct WorktreeRequest: Hashable {
+        let hostID: String
+        let sourceID: String
+        let action: WorktreeAction
+    }
+    private var worktreeRequests: [WorktreeRequest: String] = [:]
     private var branching: Set<ThreadWindowTarget> = []
 
     init(persistence: WindowPersistence? = nil, client: CompanionClient? = nil) {
         self.client = client ?? CompanionClient()
         self.launcher = LauncherState(client: self.client)
         self.persistence = persistence ?? WindowPersistence()
-        launcher.launchWindow = { [weak self] workspaceID, hostID, target in
+        launcher.launchWindow = { [weak self] sourceID, hostID, action in
             guard let self else { throw CancellationError() }
-            if target == .codexThread {
-                try await self.launchThread(workspaceID: workspaceID, hostID: hostID)
-            } else {
-                try await self.launchTerminal(workspaceID: workspaceID, hostID: hostID, profile: target.workspaceProfile)
-            }
+            try await self.launchWorktree(WorktreeRequest(hostID: hostID, sourceID: sourceID, action: action))
         }
         self.client.onRouteRetiring = { [weak self] hostID in
             guard let self else { return }
@@ -309,8 +315,12 @@ final class WindowGateway: ObservableObject {
         Task { await synchronize() }
     }
     func openThread(_ thread: ThreadSummary, hostID: String) throws {
-        guard UUID(uuidString: thread.id) != nil else { throw CompanionError(message: "Invalid thread identifier.") }
-        let target = thread.key
+        try openThread(ThreadWindowTarget(hostID: hostID, provider: thread.provider, threadID: thread.id))
+    }
+    func openThread(_ source: ThreadWindowTarget) throws {
+        guard UUID(uuidString: source.threadID) != nil else { throw CompanionError(message: "Invalid thread identifier.") }
+        let hostID = source.hostID
+        let target = "\(source.provider.rawValue):\(source.threadID)"
         let id = "\(hostID):thread:\(target)"
         remember(WindowReference(hostID: hostID, window: WindowRecord(id: id, kind: .thread, targetID: target)))
         try open(id: id)
@@ -321,15 +331,17 @@ final class WindowGateway: ObservableObject {
         guard client.current?.id == hostID else { throw CancellationError() }
         try openThread(response.thread, hostID: hostID)
     }
-    func branchThread(_ source: ThreadWindowTarget) async throws {
+    func branchThread(_ source: ThreadWindowTarget, worktree: Bool = false) async throws {
         guard branching.insert(source).inserted else { return }
         defer { branching.remove(source) }
-        let requestID = branchRequests[source] ?? UUID().uuidString
-        branchRequests[source] = requestID
-        let response = try await client.branchThread(source, requestID: requestID)
+        let key = BranchRequest(source: source, worktree: worktree)
+        let requestID = branchRequests[key] ?? UUID().uuidString
+        branchRequests[key] = requestID
+        let response = try await client.branchThread(source, requestID: requestID, worktree: worktree)
         try Task.checkCancellation()
         try openThread(response.thread, hostID: source.hostID)
-        branchRequests[source] = nil
+        branchRequests[key] = nil
+        if worktree { await launcher.loadWorkspaces(hostID: source.hostID) }
     }
     func threadTarget(for id: String) -> ThreadWindowTarget? {
         guard let reference = reference(for: id), reference.window.kind == .thread else { return nil }
@@ -451,9 +463,35 @@ final class WindowGateway: ObservableObject {
         guard let payload = terminalPayload(for: id), let reference = windows[id]?.reference else { return }
         try await launchTerminal(workspaceID: payload.workspaceId, hostID: reference.hostID, profile: nil)
     }
-    private func launchTerminal(workspaceID: String, hostID: String, profile: String?) async throws {
+    // A lost response at either step must reuse both the checkout and its
+    // terminal or thread. A different tool or source is a different intent.
+    private func launchWorktree(_ request: WorktreeRequest) async throws {
+        let hostID = request.hostID
+        guard client.current?.id == hostID else { throw CancellationError() }
+        let requestID = worktreeRequests[request] ?? UUID().uuidString
+        worktreeRequests[request] = requestID
+        var destination = request.sourceID
+        if case .shared = request.action {
+            let created = try await client.createSharedWorktree(hostID: hostID, workspaceID: destination, requestID: requestID)
+            try Task.checkCancellation()
+            guard client.current?.id == hostID else { throw CancellationError() }
+            destination = created.workspaceId
+        }
+        let target = request.action.target
+        if target == .codexThread {
+            try await launchThread(workspaceID: destination, hostID: hostID, requestID: requestID)
+        } else {
+            try await launchTerminal(workspaceID: destination, hostID: hostID, profile: target.workspaceProfile,
+                                     requestID: requestID, codexWorktree: request.action == .nativeCodex)
+        }
+        worktreeRequests[request] = nil
+    }
+
+    private func launchTerminal(workspaceID: String, hostID: String, profile: String?,
+                                requestID: String = UUID().uuidString, codexWorktree: Bool = false) async throws {
         try await log.operation("session.launch", ["workspaceId": workspaceID, "hostId": hostID]) {
-            let result = try await client.launchSession(hostID: hostID, workspaceID: workspaceID, sessionID: UUID().uuidString, profile: profile)
+            let result = try await client.launchSession(hostID: hostID, workspaceID: workspaceID,
+                                                        sessionID: requestID, profile: profile, codexWorktree: codexWorktree)
             try Task.checkCancellation()
             registerTerminal(result.session, hostID: hostID)
             try open(id: result.session.id)
@@ -533,6 +571,10 @@ final class WindowGateway: ObservableObject {
         guard windows[session.id]?.terminal != payload || windows[session.id]?.reference != reference
             || windows[session.id]?.terminalRunning != session.isRunning
             || windows[session.id]?.error != nil else { return }
+        if windows[session.id]?.terminal?.workspaceId.hasPrefix("pending-") == true,
+           session.workspaceId.hasPrefix("git-"), client.current?.id == hostID {
+            Task { await launcher.loadWorkspaces(hostID: hostID) }
+        }
         var next = windows[session.id] ?? WindowState()
         next.content = .terminal(payload)
         next.terminalRunning = session.isRunning
