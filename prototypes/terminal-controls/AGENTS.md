@@ -1,23 +1,23 @@
 # Terminal Controls Lab
 
-Use this standalone visionOS app for fast headset experiments with terminal
-chrome, menus, and dictation. Open `TerminalLab.xcodeproj`, select the
-`TerminalLab` scheme, and run on the simulator or a development Vision Pro.
-The separate bundle ID lets the lab and SlopZooka coexist. See the
-[run guide](README.md) for signing, launch arguments, and scenario controls.
+Follow the [repo visual workflow](../../AGENTS.md#visual-iteration) from the
+repo root. Pick the [launcher tab](../../CONTRIBUTING.md#native-launcher) or
+[dictation, submit or recovery state](../../CONTRIBUTING.md#terminal-dictation)
+that exercises the change. For state, view identity or transitions, also
+[verify the full build](../../CONTRIBUTING.md#native-reloads-and-verification)
+with `SLZ_LAB_RELOAD=0 pnpm lab review voice --check` using your experiment name.
 
-Start in the lab when experimenting with gaze targets, placement, or
-transitions. Change a fixture or view, rebuild just the lab, and use its separate
-controls window to compare states on the headset. The fixtures run without a
-companion, PTY, or live speech. Keep real windows, networking, and process
-lifecycle in the production app.
+Use the [manual lab](README.md#install-and-run) for animation timing, gaze and
+placement on a headset. Keep networking, real windows and process lifecycle
+in the production app.
 
-The lab is a workshop and may lag behind production. Check the current
-production view before judging parity. Link existing UI components where their
-dependencies fit the lab and keep the fixture code small. Once an experiment is
-approved, port the interaction through the production owners and verify the
-production entry point independently. For terminal windows, those owners are
-`TerminalWindowView`, `TerminalVoiceOverlay`, and `WindowGateway`.
+Edit [TerminalWindowSurface.swift](../../apps/vision-client/SlopZooka/SlopZooka/TerminalWindowSurface.swift)
+for the default toolbar, menu and window overlays. The app and the lab share
+this view, title editor, asset catalog and voice controls. Keep simulated
+content, manual toolbar variants and offline actions in the lab. Keep live
+WebView input and gateway calls in `TerminalWindowView`. Add probes to the
+visible targets, inside any outer offset or padding. Verify a layout check
+by deliberately breaking the layout and confirming that the restored view passes.
 
 Run XcodeGen with `xcodegen generate --spec prototypes/terminal-controls/project.yml`
 after adding or moving project files. Leave the lab out of production targets.

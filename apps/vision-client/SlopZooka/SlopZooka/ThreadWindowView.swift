@@ -20,10 +20,7 @@ struct ThreadWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if controls.status == .connecting {
-                        ProgressView()
-                            .controlSize(.large)
-                            .scaleEffect(1.35)
-                            .accessibilityLabel("Opening thread")
+                        WindowLoadView("Opening thread")
                             .allowsHitTesting(false)
                     } else if controls.needsApproval {
                         WindowAttentionBorder()
@@ -236,7 +233,7 @@ private struct ThreadWebViewer: UIViewRepresentable {
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "thread")
         configuration.setURLSchemeHandler(context.coordinator, forURLScheme: "slz-thread-preview")
         if target.provider == .codex {
-            let clearance = Int(WindowVoiceControlLayout.hitSize + WindowVoiceControlLayout.edgeInset) + 4
+            let clearance = WindowVoiceControlLayout.threadMicClearance
             configuration.userContentController.addUserScript(WKUserScript(
                 source: "window.slzThreadMicClearance = \(clearance);",
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))

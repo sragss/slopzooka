@@ -4,6 +4,7 @@ on:
     paths:
       - 'apps/vision-client/**'
       - 'apps/voice-ux-demo/**'
+      - 'prototypes/terminal-controls/**'
       - 'apps/shared/**'
       - 'packages/media/**'
       - 'packages/transport/**'
@@ -13,6 +14,7 @@ on:
     paths:
       - 'apps/vision-client/**'
       - 'apps/voice-ux-demo/**'
+      - 'prototypes/terminal-controls/**'
       - 'apps/shared/**'
       - 'packages/media/**'
       - 'packages/transport/**'
@@ -41,3 +43,9 @@ jobs:
             -scheme VoicePlayground -sdk xrsimulator -configuration Debug \
             -destination 'generic/platform=visionOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/slz-voice-playground" CODE_SIGNING_ALLOWED=NO build
+      - name: Build Terminal Lab simulator app
+        run: |
+          xcodebuild -project prototypes/terminal-controls/TerminalLab.xcodeproj \
+            -scheme TerminalLab -sdk xrsimulator -configuration Debug \
+            -destination 'generic/platform=visionOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/slz-terminal-lab" CODE_SIGNING_ALLOWED=NO build

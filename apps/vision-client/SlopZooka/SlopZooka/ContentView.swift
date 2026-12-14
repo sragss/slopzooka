@@ -4,7 +4,15 @@ struct ContentView: View {
     @EnvironmentObject private var windows: WindowGateway
     @EnvironmentObject private var state: LauncherState
     @EnvironmentObject private var client: CompanionClient
+    #if LAUNCHER_LAB
+    @State private var section: LauncherSection
+
+    init(labSection: LauncherSection) {
+        _section = State(initialValue: labSection)
+    }
+    #else
     @AppStorage("launcherSection") private var section: LauncherSection = .repos
+    #endif
     private enum Sheet: String, Identifiable {
         case settings, newRepo, connection
         var id: String { rawValue }
@@ -20,12 +28,15 @@ struct ContentView: View {
             if client.hasWorkspace {
                 workspace.frame(minWidth: 760, maxWidth: .infinity, minHeight: 500, maxHeight: .infinity)
             } else {
+                #if !LAUNCHER_LAB
                 MacConnectionFlow(isSetup: true)
                     .frame(maxWidth: 550)
                     .frame(minWidth: 550, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
+                #endif
             }
         }
-        .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 32))
+        .glassBackgroundEffect(in: AppCorners.panel)
+        #if !LAUNCHER_LAB
         .sheet(item: $activeSheet, onDismiss: {
             createRepoTask?.cancel()
             createRepoTask = nil
@@ -55,8 +66,10 @@ struct ContentView: View {
                 }
             }
         }
+        #endif
         .onChange(of: section) { _, _ in state.searchText = "" }
         .onChange(of: state.catalogHostID) { _, _ in collapsedRepos.removeAll() }
+        #if !LAUNCHER_LAB
         .onChange(of: state.selectedTool) { _, _ in
             state.persistSelectedTool()
         }
@@ -69,9 +82,10 @@ struct ContentView: View {
             AppLog("launcher-widget").info("shortcut.opened", ["hasProject": String(project != nil)])
         }
         .handlesExternalEvents(preferring: [LauncherWidgetProject.sceneMatch], allowing: [LauncherWidgetProject.sceneMatch])
+        #endif
     }
 
-    private enum LauncherSection: String, CaseIterable, Identifiable {
+    enum LauncherSection: String, CaseIterable, Identifiable {
         case threads = "Threads", running = "Running", repos = "Projects", worktrees = "Terminals", frontends = "Frontends"
         var id: Self { self }
         var title: String {
@@ -111,10 +125,16 @@ struct ContentView: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 24).frame(width: 230)
             .background(.black.opacity(0.12))
+            #if LAUNCHER_LAB
+            .labLauncherBounds("sidebar")
+            #endif
             Divider()
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     Text(section.title).font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                    #if LAUNCHER_LAB
+                    .labLauncherBounds("title")
+                    #endif
                     Spacer()
                     Button {
                         activeSheet = .connection
@@ -132,13 +152,22 @@ struct ContentView: View {
                         }
                         .font(.subheadline.weight(.medium))
                     }
+                    #if LAUNCHER_LAB
+                    .labLauncherBounds("connection")
+                    #endif
                     .buttonStyle(.bordered)
                     .accessibilityHint("Opens connection controls")
                 }
                 .padding(.horizontal, 36).padding(.vertical, 24)
+                #if LAUNCHER_LAB
+                .labLauncherBounds("header")
+                #endif
                 Divider()
                 if section == .worktrees || (section == .repos && !widgetNeedsConnection) {
                     launchControls.padding(.horizontal, 36).padding(.top, 20)
+                    #if LAUNCHER_LAB
+                    .labLauncherBounds("controls")
+                    #endif
                 }
                 if section == .worktrees {
                     searchField("Search repos, worktrees, branches or paths")
@@ -149,8 +178,14 @@ struct ContentView: View {
                         launcherMode.frame(maxWidth: .infinity, alignment: .topLeading)
                             .padding(.horizontal, 36).padding(.vertical, 20)
                             .id(section)
+                            #if LAUNCHER_LAB
+                            .labLauncherBounds(section.labContentKey)
+                            #endif
                     }
                     .scrollIndicators(.hidden)
+                    #if LAUNCHER_LAB
+                    .labLauncherBounds("viewport")
+                    #endif
                     .onChange(of: state.searchText) { _, _ in
                         if section == .worktrees { reader.scrollTo(section, anchor: .top) }
                     }
@@ -160,7 +195,7 @@ struct ContentView: View {
     }
 
     private func sidebarRow(_ title: String, icon: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 14)
+        let shape = AppCorners.surface
         return Button(action: action) {
             Label {
                 Text(title).font(.body.weight(selected ? .semibold : .regular))
@@ -311,17 +346,20 @@ struct ContentView: View {
         .padding(.leading, 18)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
-        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .contentShape([.interaction, .hoverEffect], AppCorners.surface)
+        #if LAUNCHER_LAB
+        .labLauncherBounds("search")
+        #endif
         .onTapGesture { projectSearchFocused = true }
         .background {
-            RoundedRectangle(cornerRadius: 16)
+            AppCorners.surface
                 .fill(.white)
                 .hoverEffect { effect, isActive, _ in
                     effect.opacity(isActive ? 0.16 : 0.08)
                 }
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 16)
+            AppCorners.surface
                 .strokeBorder(.white.opacity(projectSearchFocused ? 0.4 : 0.16), lineWidth: 1)
                 .allowsHitTesting(false)
         }
@@ -354,7 +392,9 @@ struct ContentView: View {
             Spacer(minLength: 0)
         }
         .frame(minHeight: 44)
-        .contentShape(Rectangle())
+        .padding(.horizontal, 12)
+        .background(.regularMaterial, in: AppCorners.compact)
+        .contentShape([.interaction, .hoverEffect], AppCorners.compact)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(repo), \(count) \(count == 1 ? "worktree" : "worktrees")")
         .accessibilityAddTraits(.isHeader)
@@ -396,8 +436,6 @@ struct ContentView: View {
                             }
                         } header: {
                             worktreeHeading(repo, count: rows.count, canCollapse: canCollapse)
-                                .padding(.horizontal, 12)
-                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
                         }
                     }
                 }
@@ -424,7 +462,7 @@ struct ContentView: View {
                     projectSearchFocused = false
                     Task { await state.launch(workspace, action: .open(tool)) }
                 } label: {
-                    row.hoverEffect(.highlight)
+                    row.launcherRowAction()
                 }
                 .buttonStyle(.plain)
                 .disabled(!workspace.existsOnDisk)
@@ -522,7 +560,7 @@ struct ContentView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(.thinMaterial, in: AppCorners.surface)
     }
 
     private func feedbackColor(for style: LaunchFeedback.Style) -> AnyShapeStyle {
@@ -569,6 +607,9 @@ struct ContentView: View {
         Text(message)
             .font(.footnote)
             .foregroundStyle(.secondary)
+            #if LAUNCHER_LAB
+            .labLauncherBounds("empty")
+            #endif
             .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
     }
 }

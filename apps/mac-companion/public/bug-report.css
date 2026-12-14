@@ -1,5 +1,9 @@
 /* src/companion-theme.css */
 :root {
+  --slz-radius-unit: 1px;
+  --slz-radius-surface: calc(20 * var(--slz-radius-unit));
+  --slz-radius-compact: calc(12 * var(--slz-radius-unit));
+  --slz-radius-small: calc(8 * var(--slz-radius-unit));
   --slz-page: #eef2f7;
   --slz-sidebar: #dce6f2c9;
   --slz-surface: #ffffffbd;
@@ -118,7 +122,6 @@
     sans-serif;
   --rail-width: clamp(218px, 21vw, 252px);
   --gutter: clamp(22px, 3.3vw, 48px);
-  --radius: 19px;
   --page: var(--slz-page);
   --text: var(--slz-text);
   --muted: var(--slz-secondary);
@@ -251,7 +254,7 @@ textarea {
   min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--slz-border);
-  border-radius: 12px;
+  border-radius: var(--slz-radius-compact);
   background: var(--slz-fill);
 }
 input::placeholder,
@@ -274,7 +277,7 @@ label {
   gap: 8px;
   overflow: auto;
   padding: 18px 12px 12px;
-  border-radius: 25px;
+  border-radius: var(--slz-radius-surface);
   background: var(--slz-reflection), var(--slz-sidebar);
   border: 1px solid var(--slz-edge);
   box-shadow:
@@ -474,12 +477,13 @@ main {
 .rows:not(#workspaces):not(:empty),
 .pairing-content,
 .report-page form {
-  border-radius: var(--radius);
+  border-radius: var(--slz-radius-surface);
   border: 1px solid var(--line);
   background: var(--slz-surface);
   box-shadow: inset 0 1px var(--slz-edge), var(--slz-shadow);
 }
 .row {
+  --row-radius: calc(var(--slz-radius-surface) - 1px);
   display: flex;
   align-items: center;
   position: relative;
@@ -488,12 +492,12 @@ main {
   padding: 16px 19px;
 }
 .row:first-child {
-  border-top-left-radius: var(--radius);
-  border-top-right-radius: var(--radius);
+  border-top-left-radius: var(--row-radius);
+  border-top-right-radius: var(--row-radius);
 }
 .row:last-child {
-  border-bottom-left-radius: var(--radius);
-  border-bottom-right-radius: var(--radius);
+  border-bottom-left-radius: var(--row-radius);
+  border-bottom-right-radius: var(--row-radius);
 }
 .row + .row::before {
   content: "";
@@ -508,7 +512,7 @@ main {
   width: 36px;
   height: 36px;
   padding: 7px;
-  border-radius: 11px;
+  border-radius: var(--slz-radius-compact);
   background: var(--slz-fill);
 }
 .row[data-status=running] > svg {
@@ -592,7 +596,7 @@ main {
   padding: 5px 6px;
   white-space: normal;
   border: 0;
-  border-radius: 13px;
+  border-radius: var(--slz-radius-compact);
   background: transparent;
   box-shadow: none;
 }
@@ -688,7 +692,7 @@ main {
   gap: 8px;
   margin-bottom: 14px;
   padding: 10px 14px;
-  border-radius: 13px;
+  border-radius: var(--slz-radius-compact);
   background: var(--slz-fill);
   color: var(--danger);
 }
@@ -746,7 +750,7 @@ dialog {
   border-left-color: color-mix(in srgb, var(--slz-edge), white 13%);
   background: var(--slz-reflection), var(--slz-frost);
   color: var(--text);
-  border-radius: 30px;
+  border-radius: var(--slz-radius-surface);
   box-shadow:
     inset 0 1px 4px #ffffff18,
     0 20px 64px #01061436,
@@ -845,7 +849,7 @@ dialog p {
   margin: 0;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--slz-radius-compact);
   background: var(--slz-well);
   box-shadow: inset 0 1px 2px #0508240d, 0 1px var(--slz-edge);
   overflow: hidden;
@@ -944,7 +948,6 @@ pre {
     margin: 10px;
     padding: 10px;
     gap: 12px 6px;
-    border-radius: 21px;
   }
   #dashboard section > .rows {
     scroll-margin-top: 310px;
@@ -1006,7 +1009,7 @@ pre {
     flex-direction: column;
     font-size: 11px;
     gap: 3px;
-    border-radius: 17px;
+    border-radius: var(--slz-radius-compact);
   }
   nav a svg {
     width: 21px;
@@ -1117,7 +1120,7 @@ pre {
   margin: 24px 0;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--slz-radius-compact);
   background: var(--slz-fill);
 }
 .report-page .diagnostics p {

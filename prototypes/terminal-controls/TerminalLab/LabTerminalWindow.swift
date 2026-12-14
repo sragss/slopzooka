@@ -5,39 +5,38 @@ struct LabTerminalWindow: View {
     @EnvironmentObject private var voice: TerminalVoiceController
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
-    @State private var showActions = false
+    @State private var menu = TerminalWindowMenu()
+    @State private var editingName: TerminalVoiceController.NameTarget?
+    @State private var showsScrollback = false
+    @State private var dragScrollback = true
     @State private var showFrontends = false
-    @State private var previewsExpanded = false
-    @State private var confirmEnd = false
-    @State private var afterActions: (() -> Void)?
     @State private var showReport = false
 
     var body: some View {
-        Group {
-            if lab.session == .recovery {
-                ContentUnavailableView {
-                    Label("Reconnect Window", systemImage: "network")
-                } description: {
-                    Text("Waiting for the Mac to restore this terminal.")
-                } actions: {
-                    Button("Retry", action: lab.reload)
-                    Button("Open Launcher") { openWindow(id: "launcher") }
-                    Button("Close Window", action: close)
+        // Keep the control channel mounted when the recovery view replaces the terminal.
+        ZStack {
+            if LabModel.codexWindow {
+                // As in ThreadWindowView, inherit the system glass and use thread delivery.
+                FixtureTerminalSurface()
+                    .modifier(TerminalVoiceOverlay(id: LabModel.terminalID, isAvailable: true, canRename: false, mode: .thread))
+                    .ignoresSafeArea()
+            } else if lab.session.showsRecovery {
+                let pairing = lab.session == .pairing
+                WindowRecoverySurface(detail: pairing ? "Open the launcher to pair with your Mac." : "Reconnecting to your Mac…",
+                                      active: !pairing, openLauncher: { openWindow(id: "launcher") }, close: close) {
+                    if !pairing { Button("Retry", systemImage: "arrow.clockwise", action: lab.reload) }
                 }
-                .glassBackgroundEffect()
+                .labTerminalBounds("recovery")
             } else {
                 terminal
-                    .ornament(attachmentAnchor: .scene(.top), contentAlignment: .bottom) {
-                        FixtureTerminalTitle()
-                            .frame(maxWidth: min(lab.size.width, 720))
-                            .padding(.bottom, 20)
-                    }
             }
         }
         .frame(width: lab.size.width, height: lab.size.height)
-        .ornament(attachmentAnchor: .scene(.bottom), contentAlignment: .top) {
+        .environment(\.labVoiceCheckpoint, lab.checkpoint)
+        .modifier(LabControlView())
+        .ornament(visibility: LabModel.codexWindow ? .hidden : .automatic, attachmentAnchor: .scene(.bottom), contentAlignment: .top) {
             VStack(spacing: 8) {
-                if lab.arrangement == .bottom && lab.session != .recovery {
+                if lab.arrangement == .bottom && !lab.session.showsRecovery {
                     inputGroup
                 }
                 // Keep lab navigation outside the evaluated terminal surface.
@@ -45,11 +44,6 @@ struct LabTerminalWindow: View {
                     .buttonStyle(.bordered)
             }
             .padding(.top, 8)
-        }
-        .confirmationDialog("End this session?", isPresented: $confirmEnd, titleVisibility: .visible) {
-            Button("End Session", role: .destructive, action: lab.end)
-        } message: {
-            Text("This stops the terminal and its attached dev servers and closes its session-owned previews. Close the window to keep them running.")
         }
         .sheet(isPresented: $showReport) { FixtureBugReport() }
         .onAppear {
@@ -63,9 +57,9 @@ struct LabTerminalWindow: View {
                 lab.stageVoice(preset)
             }
             if let index = arguments.firstIndex(of: "--popover"), arguments.indices.contains(index + 1) {
-                previewsExpanded = arguments[index + 1] == "frontends" && lab.arrangement == .split
-                showActions = arguments[index + 1] == "actions" || previewsExpanded
-                showFrontends = arguments[index + 1] == "frontends" && !previewsExpanded
+                menu.previewsExpanded = arguments[index + 1] == "frontends" && lab.arrangement == .split
+                menu.isPresented = arguments[index + 1] == "actions" || menu.previewsExpanded
+                showFrontends = arguments[index + 1] == "frontends" && !menu.previewsExpanded
             }
         }
         .onDisappear { lab.closeTerminal() }
@@ -73,99 +67,81 @@ struct LabTerminalWindow: View {
             if old == LabModel.terminalID && new == nil { lab.clearVoiceFixture() }
         }
         .onChange(of: lab.arrangement) { _, _ in
-            showActions = false
+            menu.isPresented = false
             showFrontends = false
         }
+        .onChange(of: lab.probeID) { _, _ in menu = TerminalWindowMenu() }
     }
 
     private var terminal: some View {
-        ZStack(alignment: .top) {
-            if lab.session == .invalid {
-                ContentUnavailableView(
-                    "Invalid Terminal URL",
-                    systemImage: "exclamationmark.triangle",
-                    description: Text("SlopZooka could not open the terminal surface.")
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .glassBackgroundEffect()
-            } else {
-                FixtureTerminalSurface()
+        @Bindable var lab = lab
+        return TerminalWindowSurface(
+            payload: lab.payload,
+            loadState: loadState, canUseKeyboard: lab.session.acceptsControls && editingName == nil,
+            canReceiveVoice: lab.session.acceptsControls, canRename: lab.canRename,
+            unread: lab.unread, editingName: $editingName,
+            zoomSteps: $lab.zoom, defaultZoomSteps: TerminalZoom.initialDefaultSteps,
+            showsScrollback: $showsScrollback, dragScrollback: $dragScrollback,
+            showDetails: $lab.showDetails, detailsExpanded: $lab.detailsExpanded, menu: $menu,
+            actions: TerminalWindowActions(
+                interrupt: lab.interrupt,
+                keyboard: { lab.focusedKeyboard = true },
+                sendKey: { lab.lastAction = "Fixture key " + $0.rawValue },
+                ask: { openWindow(id: "ask") },
+                launcher: { openWindow(id: "launcher") },
+                newShell: lab.openShell,
+                reload: lab.reload,
+                report: { showReport = true },
+                close: close,
+                end: lab.end,
+                readNotifications: { lab.unread = false },
+                rename: { lab.rename($0, target: $1) }
+            ),
+            voiceMode: lab.dictation == .hold ? .terminal : .coordinator,
+            alternateToolbar: alternateToolbar
+        ) { _ in
+            FixtureTerminalSurface()
+        } previews: {
+            FixtureFrontends { title in
+                menu.isPresented = false
+                openPreview(title)
             }
-            connectionNotice
-            VStack(alignment: .trailing, spacing: 10) {
-                HStack(spacing: 16) {
-                    if lab.arrangement == .split { actionsButton }
-                    else { frontendsButton }
-                    if let status = lab.session.status {
-                        Text(status)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(lab.session == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(.regularMaterial, in: Capsule())
-                    }
-                    Spacer(minLength: 0)
-                    HStack(spacing: 12) {
-                        if lab.arrangement != .split { actionsButton }
-                        switch lab.arrangement {
-                        case .split:
-                            glassIcon("Interrupt", "hand.raised.fill", action: lab.interrupt)
-                                .disabled(!lab.session.acceptsControls)
-                                .accessibilityHint("Send Escape to the terminal")
-                            stopButton
-                        case .current:
-                            keyboardButton
-                            interruptButton
-                            stopButton
-                        case .grouped: inputGroup
-                        case .overflow: interruptButton
-                        case .bottom: EmptyView()
-                        }
-                    }
-                }
-                if lab.showDetails { details }
-            }
-            .padding(14)
         }
-        .modifier(TerminalVoiceOverlay(id: LabModel.terminalID, isAvailable: lab.session.acceptsControls,
-                                       canRename: lab.canRename, mode: lab.dictation == .hold ? .terminal : .coordinator))
         .overlay(alignment: .bottomTrailing) {
             if lab.dictation == .review { ReviewDictationBar() }
         }
-        .overlay {
-            if lab.unread {
-                RoundedRectangle(cornerRadius: 18).strokeBorder(.orange, lineWidth: 5)
-                    .allowsHitTesting(false).accessibilityHidden(true)
-            }
-        }
-        .overlay(alignment: .bottomLeading) {
-            if lab.unread {
-                Label("Unread notification", systemImage: "bell.badge.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.orange)
-                    .padding(12)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(14)
-                    .allowsHitTesting(false)
-            }
-        }
-        .simultaneousGesture(TapGesture().onEnded { lab.unread = false })
     }
 
-    @ViewBuilder
-    private var connectionNotice: some View {
-        if lab.session == .disconnected || lab.session == .connecting {
-            VStack(spacing: 10) {
-                Text(lab.session == .disconnected ? "Lost companion connection." : "Connecting to your Mac…")
-                    .font(.headline)
-                if lab.session == .disconnected {
-                    Text("Reopen SlopZooka on your Mac.").font(.subheadline).foregroundStyle(.secondary)
-                }
-            }
-            .multilineTextAlignment(.center)
-            .padding(28)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .allowsHitTesting(false)
+    private var loadState: TerminalLoadState {
+        switch lab.session {
+        case .connected, .readOnly: .loaded
+        case .connecting, .recovery, .pairing: .idle
+        case .disconnected: .disconnected
+        case .failed: .failed("The terminal content could not be loaded.")
+        case .ended: .ended("Session ended")
+        case .invalid: .loaded
+        }
+    }
+
+    // Only the manually selected prototypes replace the production toolbar.
+    private var alternateToolbar: AlternateTerminalToolbar? {
+        guard lab.arrangement != .split else { return nil }
+        return AlternateTerminalToolbar(
+            leading: AnyView(frontendsButton), trailing: AnyView(alternateControls),
+            keyboardInMenu: lab.arrangement == .overflow,
+            endInMenu: lab.arrangement != .current
+        )
+    }
+
+    @ViewBuilder private var alternateControls: some View {
+        switch lab.arrangement {
+        case .current:
+            keyboardButton
+            interruptButton
+            stopButton
+        case .grouped: inputGroup
+        case .overflow: interruptButton
+        case .bottom, .split: EmptyView()
         }
     }
 
@@ -187,7 +163,7 @@ struct LabTerminalWindow: View {
     }
 
     private var stopButton: some View {
-        glassIcon("End session", "stop.fill", role: .destructive) { confirmEnd = true }
+        glassIcon("End session", "stop.fill", role: .destructive) { menu.confirmEnd = true }
             .accessibilityHint("Confirm before stopping the terminal and its attached dev servers")
     }
 
@@ -209,119 +185,6 @@ struct LabTerminalWindow: View {
         .buttonStyle(.borderless)
         .glassBackgroundEffect(in: Capsule())
         .disabled(!lab.session.acceptsControls)
-    }
-
-    private var actionsButton: some View {
-        glassIcon("Session actions", "ellipsis") { showActions.toggle() }
-            .popover(isPresented: $showActions, arrowEdge: .top) {
-                actionMenu.onDisappear {
-                    let action = afterActions
-                    afterActions = nil
-                    previewsExpanded = false
-                    action?()
-                }
-            }
-    }
-
-    private var actionMenu: some View {
-        @Bindable var lab = lab
-        return ScrollView {
-            VStack(spacing: 8) {
-                TerminalZoomControls(steps: $lab.zoom, defaultSteps: TerminalZoom.initialDefaultSteps)
-                Divider()
-                if lab.arrangement == .split {
-                    previewsMenuSection
-                    Divider()
-                    keyboardMenuRow
-                    launcherMenuRows
-                } else if lab.arrangement == .overflow {
-                    keyboardMenuRow
-                    Divider()
-                }
-                menuRow("New Shell", "terminal", action: lab.openShell)
-                menuRow("Reload Content", "arrow.clockwise", action: lab.reload)
-                if lab.arrangement != .split { launcherMenuRows }
-                menuRow("Session Details", "info.circle") {
-                    lab.showDetails.toggle()
-                    lab.detailsExpanded = lab.showDetails
-                }
-                menuRow("Report a Bug", "ladybug") { showReport = true }
-                Divider()
-                menuRow("Close Window", "xmark", action: close)
-                if lab.arrangement != .current && lab.arrangement != .split {
-                    menuRow("End Session", "stop.fill", role: .destructive) { confirmEnd = true }
-                }
-            }
-            .padding(12)
-        }
-        .frame(width: 400)
-        .frame(maxHeight: 690)
-        .defaultScrollAnchor(.top, for: .alignment)
-    }
-
-    private var keyboardMenuRow: some View {
-        menuRow("Show Terminal Keyboard", "keyboard") { lab.focusedKeyboard = true }
-            .disabled(!lab.session.acceptsControls)
-    }
-
-    private var launcherMenuRows: some View {
-        Group {
-            menuRow("Ask SlopZooka", "mic.badge.plus") { openWindow(id: "ask") }
-            menuRow("Open Launcher", "square.grid.2x2") { openWindow(id: "launcher") }
-        }
-    }
-
-    private var previewsMenuSection: some View {
-        DisclosureGroup(isExpanded: $previewsExpanded) {
-            FixtureFrontends { title in
-                dismissActions { openPreview(title) }
-            }
-            .padding(.top, 8)
-        } label: {
-            Label("Previews", systemImage: "globe")
-                .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-        }
-    }
-
-    private var details: some View {
-        @Bindable var lab = lab
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if lab.session == .failed {
-                    Text("The terminal content could not be loaded.").font(.footnote).foregroundStyle(.red)
-                }
-                DisclosureGroup(isExpanded: $lab.detailsExpanded) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        detail("Session", lab.payload.title)
-                        detail("Connected Host", "slopzooka-mac.local")
-                        detail("Terminal URL", "http://slopzooka-mac.local:7777/terminal?sessionId=fixture")
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Debug Log").font(.headline)
-                            Text("terminal.surface.attached  session=fixture").font(.caption2)
-                            Text(lab.lastAction).font(.caption2)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
-                        .padding(16)
-                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
-                    }
-                    .padding(.top, 8)
-                } label: {
-                    Label("Session Details", systemImage: "list.bullet.rectangle")
-                        .font(.subheadline.weight(.semibold))
-                }
-            }
-            .padding(14)
-        }
-        .frame(maxWidth: 520)
-        .frame(maxHeight: lab.detailsExpanded ? 410 : 82)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-    }
-
-    private func detail(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            Text(value).font(.caption2).foregroundStyle(.tertiary).textSelection(.enabled)
-        }
     }
 
     private var frontendsButton: some View {
@@ -380,22 +243,6 @@ struct LabTerminalWindow: View {
         }
         .buttonStyle(TerminalGlassControlStyle(shape: Circle()))
         .accessibilityLabel(label)
-    }
-
-    private func menuRow(_ title: String, _ symbol: String, role: ButtonRole? = nil,
-                         action: @escaping () -> Void) -> some View {
-        Button(role: role) {
-            dismissActions(then: action)
-        } label: {
-            Label(title, systemImage: symbol).frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-        }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.roundedRectangle(radius: 12))
-    }
-
-    private func dismissActions(then action: @escaping () -> Void) {
-        afterActions = action
-        showActions = false
     }
 
     private func close() {

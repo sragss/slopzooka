@@ -54,7 +54,7 @@ struct CoordinatorMarkdown: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(block.code ? 10 : 0)
-                .background(block.code ? Color.primary.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                .background(block.code ? Color.primary.opacity(0.06) : .clear, in: AppCorners.compact)
             }
         }
         .environment(\.openURL, OpenURLAction { url in

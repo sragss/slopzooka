@@ -9,6 +9,7 @@ included:
   - apps/vision-client/SlopZooka/SlopZooka
   - apps/voice-ux-demo/VoicePlayground
   - prototypes/terminal-controls/TerminalLab
+  - prototypes/terminal-controls/LauncherLab
 
 # Correctness checks only; formatting and size limits are intentionally omitted.
 only_rules:

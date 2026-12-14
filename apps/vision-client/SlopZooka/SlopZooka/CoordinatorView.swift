@@ -23,12 +23,13 @@ struct CoordinatorView: View {
     private var canSpeak: Bool { microphoneReady && !anotherDraft && state.canReceiveVoice(client: client) }
 
     var body: some View {
+        let windowShape = AppCorners.panel
         Group {
             if microphoneReady { askContent } else { permissionScreen }
         }
         .padding(24)
         .frame(minWidth: 380, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
-        .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 24))
+        .glassBackgroundEffect(in: windowShape)
         .ornament(attachmentAnchor: .scene(.bottomTrailing), contentAlignment: .bottomLeading) {
             VStack(spacing: 0) {
                 if state.canStop, let hostID = state.context?.hostID, let requestID = state.snapshot?.requestId {
@@ -47,6 +48,7 @@ struct CoordinatorView: View {
             .fixedSize()
         }
         .modifier(TerminalVoiceOverlay(id: CoordinatorState.sceneID, isAvailable: canSpeak, canRename: false, mode: .coordinator))
+        .containerShape(windowShape)
         .sheet(isPresented: $showingDetails) { details }
         .onAppear { selectInitialContext() }
         .onChange(of: client.current?.id) { _, _ in selectInitialContext() }
@@ -156,7 +158,7 @@ struct CoordinatorView: View {
                 ForEach(state.conversation) { turn in
                     VStack(alignment: .leading, spacing: 10) {
                         Text(turn.text).textSelection(.enabled)
-                            .padding(12).background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                            .padding(12).background(.white.opacity(0.08), in: AppCorners.compact)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                         if let reply = turn.reply { CoordinatorMarkdown(text: reply) }
                         if let result = turn.resultExcerpt {

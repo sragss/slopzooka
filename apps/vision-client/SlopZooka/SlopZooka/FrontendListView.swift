@@ -124,7 +124,7 @@ struct FrontendListView: View {
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .contentShape([.interaction, .hoverEffect], AppCorners.surface)
             }
             .buttonStyle(.plain)
             .disabled(hostID.map { client.frontendOpenError(id: frontend.id, hostID: $0) != nil } != false)
@@ -188,7 +188,7 @@ struct ScreenRecordingSetup: View {
             .disabled(action != nil || !client.pairedHostIDs.contains(hostID))
         }
         .padding(16)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(.thinMaterial, in: AppCorners.surface)
         .task(id: action) {
             if let action { await perform(action) }
         }

@@ -4,9 +4,9 @@ struct TerminalNameHeader: View {
     let payload: TerminalWindowPayload
     let isAvailable: Bool
     @Binding var editingName: TerminalVoiceController.NameTarget?
-    @EnvironmentObject private var windows: WindowGateway
+    let rename: (String, TerminalVoiceController.NameTarget) async throws -> Void
     @EnvironmentObject private var voice: TerminalVoiceController
-    private let outline = RoundedRectangle(cornerRadius: 24, style: .continuous)
+    private let outline = AppCorners.surface
 
     var body: some View {
         HStack(spacing: 0) {
@@ -53,7 +53,7 @@ struct TerminalNameHeader: View {
                     if presented { editingName = target }
                     else if editingName == target { editingName = nil }
                 },
-                save: { try await windows.rename(id: payload.id, name: $0, target: target) })
+                save: { try await rename($0, target) })
                 .padding(.trailing, 10)
         }
         .overlay(alignment: .leading) {

@@ -34,18 +34,14 @@ enum SessionState: String, CaseIterable, Identifiable {
     case failed = "Load failed"
     case ended = "Session ended"
     case recovery = "Reconnect window"
+    case pairing = "Pairing required"
     case invalid = "Invalid terminal URL"
     var id: Self { self }
 
+    var showsRecovery: Bool { self == .recovery || self == .pairing }
+
     // The WebView is still loaded while another client owns keyboard input.
     var acceptsControls: Bool { self == .connected || self == .readOnly }
-    var status: String? {
-        switch self {
-        case .failed: "Failed"
-        case .ended: "Session ended"
-        default: nil
-        }
-    }
 }
 
 enum FrontendFixture: String, CaseIterable, Identifiable {
@@ -84,19 +80,30 @@ enum VoiceScenario: String, CaseIterable, Identifiable {
     case preparing = "Preparing microphone"
     case listening = "Listening, empty"
     case partial = "Partial transcript"
+    case medium = "Seven lines"
     case long = "Long transcript"
     case countdown = "Release countdown"
     case denied = "Microphone denied"
     case retry = "Delivery error and Retry"
     var id: Self { self }
+
+    @MainActor var sampleText: String? {
+        switch self {
+        case .listening: ""
+        case .partial: FixtureSpeechCapture.partial
+        case .medium: FixtureSpeechCapture.medium
+        case .long: FixtureSpeechCapture.long
+        case .countdown, .retry: FixtureSpeechCapture.full
+        default: nil
+        }
+    }
 }
 
-/// This shape supplies the production title ornament with fixture data.
-struct TerminalWindowPayload {
-    let id = LabModel.terminalID
-    var projectName: String? = "slopzooka"
-    var workspaceName: String? = "terminal-controls"
-    var title = "Codex"
+// Only scripted captures hold an effect. Manual release keeps the real timing.
+struct VoiceCheckpoint: Equatable {
+    enum Effect { case countdown, submit }
+    let effect: Effect
+    let progress: Double
 }
 
 struct FixtureError: LocalizedError {
@@ -104,8 +111,23 @@ struct FixtureError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+struct LabTap: Equatable, Encodable {
+    let x, y: CGFloat
+}
+
 @MainActor @Observable
 final class LabModel {
+    // Constructed at the start of TerminalLabApp.init, before scene creation.
+    let initializedAt = ContinuousClock.now
+    static let codexWindow = ProcessInfo.processInfo.arguments.contains("--codex-window")
+    private(set) var checkpoint: VoiceCheckpoint?
+    var controlNonce: String?
+    var cancelRequest: String?
+    private(set) var activatedCancel: String?
+    var probeID: String?
+    var aim: LabTap?
+    var tap: LabTap?
+    var menuVisible = false
     nonisolated static let terminalID = "terminal-fixture"
     nonisolated static let reviewID = "review-fixture"
     var arrangement: Arrangement = .split
@@ -116,13 +138,21 @@ final class LabModel {
     var size: WindowSize = .standard
     var unread = false
     var zoom = TerminalZoom.initialDefaultSteps
-    var payload = TerminalWindowPayload()
+    private var terminalTitle = "Codex"
+    private var workspaceName = "terminal-controls"
+
+    var payload: TerminalWindowPayload {
+        TerminalWindowPayload(id: Self.terminalID, workspaceId: "fixture", title: terminalTitle,
+                              urlString: session == .invalid ? "https://[" : "https://terminal.example.invalid/fixture",
+                              projectName: "slopzooka", workspaceName: workspaceName)
+    }
     var showDetails = false
     var detailsExpanded = false
     var focusedKeyboard = false
     var terminalVisible = true
     var isShell = false
     var output: [String] = []
+    private(set) var deliveryAttempts = 0
     var lastAction = "Ready"
     private(set) var reviewReady = false
     private(set) var reviewDeliveryFailed = false
@@ -132,24 +162,43 @@ final class LabModel {
 
     @ObservationIgnored lazy var voice = TerminalVoiceController(
         capture: capture,
+        waitBeforeSend: { [weak self] in
+            // Park the real countdown until reset or Cancel. Skip the wait for
+            // the pulse, which still requires a successful fixture delivery.
+            if await self?.checkpoint?.effect == .submit { return }
+            repeat {
+                try await Task.sleep(for: .seconds(TerminalVoiceController.sendDelay))
+            } while await self?.checkpoint?.effect == .countdown
+        },
         isAvailable: { [weak self] _, mode in
             guard let self else { return false }
             return self.terminalVisible && (mode == .rename ? self.canRename : self.session.acceptsControls)
         },
-        rename: { [weak self] _, name, target in
-            switch target {
-            case .workspace: self?.payload.workspaceName = name
-            case .window: self?.payload.title = name
-            }
-            self?.lastAction = "Saved \(target.rawValue) name"
-        },
+        rename: { [weak self] _, name, target in self?.rename(name, target: target) },
         deliver: { [weak self] command in
             try await Task.sleep(for: .milliseconds(180))
             try self?.deliver(command.text, destination: command.destination)
         }
     )
 
-    var canRename: Bool { session != .recovery && session != .invalid }
+    var canRename: Bool { !session.showsRecovery && session != .invalid }
+
+    func rename(_ name: String, target: TerminalVoiceController.NameTarget) {
+        switch target {
+        case .workspace: workspaceName = name
+        case .window: terminalTitle = name
+        }
+        lastAction = "Saved \(target.rawValue) name"
+    }
+
+    // A request is consumed only by the mounted button, at most once. The
+    // driver also verifies that the action actually discarded the draft.
+    func activateCancel(_ id: String, trigger: () -> Void) {
+        guard cancelRequest == id else { return }
+        cancelRequest = nil
+        trigger()
+        activatedCancel = id
+    }
 
     func selectSession(_ state: SessionState) {
         reloadTask?.cancel()
@@ -188,7 +237,7 @@ final class LabModel {
             return
         }
         isShell = true
-        payload.title = "Shell"
+        terminalTitle = "Shell"
         output.removeAll()
         lastAction = "Opened a fixture shell"
     }
@@ -212,13 +261,17 @@ final class LabModel {
     }
 
     func stopVoice() {
+        checkpoint = nil
         voice.stop()
         clearVoiceFixture()
     }
 
+    // A delivery clears its draft before the window pulse finishes. Keep the
+    // capture checkpoint until the next explicit stop or scenario reset.
     func clearVoiceFixture() {
         capture.onFixtureReady = nil
         capture.fixture = .idle
+        capture.textOverride = nil
         rejectNextDelivery = false
         reviewReady = false
         reviewDeliveryFailed = false
@@ -258,11 +311,13 @@ final class LabModel {
         voice.resume()
     }
 
-    func stageVoice(_ scenario: VoiceScenario) {
+    func stageVoice(_ scenario: VoiceScenario, checkpoint: VoiceCheckpoint? = nil, text: String? = nil) {
         stopVoice()
+        self.checkpoint = checkpoint
         guard scenario != .idle else { return }
         if !session.acceptsControls { selectSession(.connected) }
         capture.fixture = scenario
+        capture.textOverride = text
         rejectNextDelivery = scenario == .retry
         if scenario == .countdown || scenario == .retry {
             capture.onFixtureReady = { [weak self] in
@@ -276,7 +331,7 @@ final class LabModel {
             }
         }
         if dictation == .review { startReview() }
-        else { voice.beginTerminalHold(Self.terminalID) }
+        else { voice.beginHold(Self.terminalID, mode: Self.codexWindow ? .thread : .terminal) }
     }
 
     func closeTerminal() {
@@ -287,28 +342,40 @@ final class LabModel {
     }
 
     func reset() {
+        cancelRequest = nil
+        activatedCancel = nil
+        probeID = nil
+        aim = nil
+        tap = nil
         stopVoice()
         selectSession(.connected)
         frontends = .available
         unread = false
         zoom = TerminalZoom.initialDefaultSteps
-        payload = TerminalWindowPayload()
+        terminalTitle = "Codex"
+        workspaceName = "terminal-controls"
         showDetails = false
         detailsExpanded = false
         focusedKeyboard = false
         isShell = false
         output.removeAll()
+        deliveryAttempts = 0
         lastAction = "Ready"
     }
 
     private func deliver(_ text: String, destination: TerminalVoiceCommand.Destination = .terminal) throws {
+        deliveryAttempts += 1
         guard session.acceptsControls else { throw FixtureError(message: "Terminal is not connected.") }
         if rejectNextDelivery {
             rejectNextDelivery = false
             throw FixtureError(message: "The Mac didn’t acknowledge delivery.")
         }
-        append(destination == .terminal ? "> " + text : "Ask SlopZooka: " + text)
-        lastAction = destination == .terminal ? "Delivered dictation" : "Sent coordinator request"
+        switch destination {
+        case .terminal: append("> " + text)
+        case .thread: append("You: " + text)
+        case .coordinator: append("Ask SlopZooka: " + text)
+        }
+        lastAction = destination == .coordinator ? "Sent coordinator request" : "Delivered dictation"
     }
 
     private func append(_ text: String) {
@@ -322,6 +389,7 @@ final class LabModel {
 final class FixtureSpeechCapture: SpeechCapturing {
     static let partial = "Run the terminal keyboard checks"
     static let full = "Run the terminal keyboard checks and tell me which cases still need a headset."
+    static let medium = "Check the launcher.\nOpen the actions menu.\nVerify the first row.\nResize the window.\nTry dictation.\nCheck the first line.\nCancel the draft."
     static let long = [
         full,
         "Open the actions popover and check the zoom reset, the spacing around each target, and whether the whole row highlights when I look at it.",
@@ -330,17 +398,21 @@ final class FixtureSpeechCapture: SpeechCapturing {
 
     private(set) var state: SpeechCaptureState = .idle
     private(set) var transcript = ""
-    private(set) var audioLevels = [0.30, 0.64, 0.91, 0.48, 0.24]
+    private static let initialLevels = [0.30, 0.64, 0.91, 0.48, 0.24]
+    private(set) var audioLevels = FixtureSpeechCapture.initialLevels
     var onUpdate: (() -> Void)?
     var onAudioLevels: (() -> Void)?
     var onFinished: (() -> Void)?
     var fixture: VoiceScenario = .idle
+    var textOverride: String?
     private var playTask: Task<Void, Never>?
     var onFixtureReady: (() -> Void)?
 
     func startListening(finishOnPause: Bool) async {
         let scenario = fixture
         fixture = .idle
+        // setText reverses the waveform. Seed each recording independently.
+        audioLevels = Self.initialLevels
         setState(.preparing)
         if scenario == .preparing { return }
         if scenario == .denied {
@@ -354,11 +426,7 @@ final class FixtureSpeechCapture: SpeechCapturing {
         guard !Task.isCancelled else { return }
         setState(.listening)
         onAudioLevels?()
-        switch scenario {
-        case .partial: setText(Self.partial)
-        case .long: setText(Self.long)
-        case .countdown, .retry: setText(Self.full)
-        case .idle:
+        if scenario == .idle {
             playTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(450))
                 guard let self, !Task.isCancelled else { return }
@@ -368,7 +436,8 @@ final class FixtureSpeechCapture: SpeechCapturing {
                 self.setText(finishOnPause ? "review notes" : Self.full)
                 if finishOnPause { self.finishListening() }
             }
-        default: break
+        } else if let text = textOverride ?? scenario.sampleText, !text.isEmpty {
+            setText(text)
         }
         let ready = onFixtureReady
         onFixtureReady = nil
@@ -381,7 +450,7 @@ final class FixtureSpeechCapture: SpeechCapturing {
         playTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
             guard let self, !Task.isCancelled else { return }
-            if self.transcript == Self.partial { self.setText(Self.full) }
+            if self.textOverride == nil && self.transcript == Self.partial { self.setText(Self.full) }
             self.setState(.idle)
             self.onFinished?()
         }

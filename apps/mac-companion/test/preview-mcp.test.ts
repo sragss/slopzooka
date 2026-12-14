@@ -429,13 +429,15 @@ test("MCP stdio controls real authenticated layouts, rebases conflicts and isola
       /not available right now/,
     );
     assert.deepEqual(await store.get(clientId), beforeOfflineTerminal);
-    headset = "active";
+    // Keep the simulated headset's 15 ms layout poll paused while counting
+    // requests from the client that must stop at the host identity check.
     const beforeWrongHost = requests.length;
     await assert.rejects(
       new PreviewControl({ ...config, hostId: otherClient }).open("window:a"),
       /identity changed/,
     );
     assert.deepEqual(requests.slice(beforeWrongHost), ["GET /health"]);
+    headset = "active";
     await assert.rejects(
       new PreviewControl({ ...config, token: "invalid" }).open("window:a"),
       /HTTP 401/,

@@ -210,33 +210,21 @@ struct WindowRecoveryView: View {
     @EnvironmentObject private var windows: WindowGateway
     @EnvironmentObject private var client: CompanionClient
     var body: some View {
-        let owner = id.flatMap { windows.reference(for: $0)?.hostID }
-        let needsOwner = owner.map { !client.pairedHostIDs.contains($0) && client.current?.id != $0 } ?? false
-        let address = needsOwner ? owner.flatMap { client.recoveryAddress(for: $0) } : nil
-        ContentUnavailableView {
-            Label("Reconnect Window", systemImage: "network")
-        } description: {
-            if let address {
-                Text("This window belongs to the companion at \(address).")
-            } else if needsOwner && client.isReady {
-                Text("This window belongs to a different companion. Select it in the launcher.")
-            } else {
-                Text(id.map { windows.message(for: $0) } ?? "Open a terminal or frontend from the launcher.")
-            }
-        } actions: {
-            if address != nil, let owner {
-                Button("Connect to Companion") { Task { await client.reconnectWindowHost(owner) } }
+        let reference = id.flatMap { windows.reference(for: $0) }
+        let recovery = windows.recovery(for: id)
+        WindowRecoverySurface(detail: recovery.detail, active: recovery.active, openLauncher: { windows.openLauncher() },
+                              close: reference.map { ref in { windows.close(id: ref.window.id) } }) {
+            switch recovery.action {
+            case .connect(let hostID):
+                Button("Connect to Companion") { Task { await client.reconnectWindowHost(hostID) } }
                     .disabled(client.isChecking)
-            } else if let id, let reference = windows.reference(for: id),
-               reference.window.kind == .preview, reference.window.targetID.hasPrefix("window:"),
-               client.frontends(for: reference.hostID).windows?.state == "permissionRequired" {
-                ScreenRecordingSetup(hostID: reference.hostID) { windows.reload(id: id) }
-                    .frame(maxWidth: 500)
-            } else if !needsOwner {
-                Button("Retry") { windows.reload(id: id) }
+            case .screenRecording(let hostID, let windowID):
+                ScreenRecordingSetup(hostID: hostID) { windows.reload(id: windowID) }
+            case .retry(let windowID):
+                Button("Retry", systemImage: "arrow.clockwise") { windows.reload(id: windowID) }
+            case nil:
+                EmptyView()
             }
-            Button("Open Launcher") { windows.openLauncher() }
-            if let id, windows.reference(for: id) != nil { Button("Close Window") { windows.close(id: id) } }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

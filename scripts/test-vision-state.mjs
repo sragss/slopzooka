@@ -81,6 +81,9 @@ try {
       ...(suite === "WindowGatewayChecks"
         ? ["WindowLayoutReplay", "WindowRouteReplay", "TerminalCommandReplay", "LaunchReplay"].map((name) => path.join(root, `apps/vision-client/tests/${name}.swift`))
         : []),
+      ...(suite === "ThreadRendererChecks"
+        ? ["ThreadRendererFixture", "WebKitTestWindow"].map((name) => path.join(root, `apps/vision-client/tests/${name}.swift`))
+        : []),
       path.join(root, `apps/vision-client/tests/${suite}.swift`),
     ];
     const compile = (files, output) => execFileSync("xcrun", [...files, "-o", output],

@@ -1,6 +1,11 @@
 /* Shared by the dashboard and the desktop Threads rail. Keep the reading
    surfaces quiet and reserve the stronger reflections for raised controls. */
 :root {
+  /* Shared with embedded Threads, where the unit scales with the text. */
+  --slz-radius-unit: 1px;
+  --slz-radius-surface: calc(20 * var(--slz-radius-unit));
+  --slz-radius-compact: calc(12 * var(--slz-radius-unit));
+  --slz-radius-small: calc(8 * var(--slz-radius-unit));
   --slz-page: #eef2f7;
   --slz-sidebar: #dce6f2c9;
   --slz-surface: #ffffffbd;

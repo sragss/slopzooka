@@ -103,8 +103,9 @@ history and its own Codex checkout. Desktop can hold a writer even when
 another chat is selected.
 
 In a writable Codex window, hold the large microphone beside the composer to dictate a prompt.
-Release to send after two seconds. Hold again to add words or tap **×** to
-cancel. The same click and window outline used in terminals confirm the send.
+Release to start the two-second countdown around the draft. Hold again to add
+words or tap **×** to cancel. A click and a pulse around the Codex window
+confirm the send.
 If Codex is working when the countdown finishes, dictation steers that turn.
 If the chat is idle, it starts a turn with the thread’s current model. Any
 typed draft stays in the composer. Use **Stop** to cancel a running turn.
@@ -119,7 +120,8 @@ The model picker lists the models and reasoning levels available to the paired M
 When more history is available, **Load older messages** appears at the top of
 the Codex thread.
 Structured questions appear above the composer. Select an answer
-or dictate a custom response when the question allows one.
+or dictate a custom response when the question allows one. In narrow cards,
+the response field moves above **Skip** and **Send**.
 If the connection drops during submission, you can retry the same answer from
 the card. SlopZooka recognizes the retry if the Mac already accepted it.
 
@@ -240,7 +242,9 @@ Web preview headers include the repo and worktree when the Mac can match the loc
 
 Pinch the worktree or window text in the terminal header to use SlopZooka's voice rename overlay. Say a name and pause, or tap **Save Name**. Tap **×** to cancel. A worktree rename updates sibling windows and repo listings. Naming works while the terminal renderer reconnects. Send, save, or cancel an existing voice draft before switching voice tasks. Terminal naming uses the Mac session service's rename support. An older running service may need an update and restart after its sessions end.
 
-Look at the large glass microphone at the terminal’s bottom right, then **pinch and hold** while speaking. Keep holding through pauses or while looking at another window. Release to finish transcription. A silver bar fills around the centered transcript box for **two seconds**, then the message sends with Return. During the countdown, hold the same mic again to append more words, or tap the **×** above the microphone to discard the message. The **×** stays available while the draft can be canceled. The next release starts a fresh countdown. Ask also has a two-second cancel window. A short mechanical click and a soft border pulse confirm delivery. The transcript fades out in place.
+Look at the large glass microphone at the terminal’s bottom right, then **pinch and hold** while speaking. Keep holding through pauses or while looking at another window. In narrow windows, the transcript shifts aside to keep the microphone and **×** clear. Long drafts fade at the top edge of the glass as the latest words scroll into view.
+
+Release to finish transcription. A silver line traces the inside edge of the glass draft for **two seconds**, then the message sends with Return. During the countdown, hold the same mic again to append more words, or tap the **×** above the microphone to discard the message. The **×** stays available while the draft can be canceled. The next release starts a fresh countdown. Ask also has a two-second cancel window. A short mechanical click and a pulse around the window confirm delivery. The transcript fades out in place.
 
 Pauses and long recordings keep appending to the same draft while you hold. Long drafts scroll to the newest words at the bottom; older text fades at the top, and you can scroll back to review it. Recording and recognition handoffs keep the same card without a separate Send button. The waveform follows microphone energy with smooth motion between measurements; no audio is retained for this visual feedback. Reduce Motion disables that interpolation. A listening border marks the destination. The same control works in normal and immersive modes, with no automatic head or eye targeting. Renaming and bug reports keep their own save/review controls.
 
@@ -278,10 +282,15 @@ voice sheet after the popover closes, including while the terminal is disconnect
 
 ## Window recovery
 
+The ring around the SlopZooka icon shows when a window is loading. If you
+see a warning triangle, follow the message below the icon. **Retry** asks
+SlopZooka to load the same window again.
+
 Windows stay tied to the companion that opened them. If you switch companions,
 use **Connect to Companion** in a restored window to return to its paired
 address. If the address is unavailable, select the original companion in the
-launcher.
+launcher. If the window asks you to pair, choose **Open Launcher** and enter
+the code from that Mac. The window resumes loading after pairing.
 
 The companion saves the intended set of terminal and preview windows in `SLOPZOOKA_HOME/window-layouts.json`, separately for each headset installation's client ID. Update both apps to use this feature. The headset keeps a small outbox of unacknowledged open/close changes, so a disconnected close or interrupted save can be retried after reconnecting. A native rebuild over the existing installation retains that client ID; deleting the app's data creates a different client.
 

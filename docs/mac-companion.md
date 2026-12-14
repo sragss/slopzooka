@@ -169,7 +169,8 @@ above the message. Expand a long message or copy its full text from the row.
 When more history is available, **Load older messages** appears at the top of
 a Codex chat. Loading a page keeps your place in the transcript.
 When Codex asks a structured question,
-choose an option or enter your own response if available. **Skip** leaves that question unanswered. Another viewer sees the
+choose an option or enter your own response if available. In narrow cards,
+the response field appears above the buttons. **Skip** leaves that question unanswered. Another viewer sees the
 question clear after the answer is accepted.
 If a reply is lost, submit the same answer again to confirm it without sending
 it twice.

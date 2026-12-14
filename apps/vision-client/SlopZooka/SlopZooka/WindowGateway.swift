@@ -59,6 +59,17 @@ enum WindowCommand: Equatable {
     case closeCoordinator
 }
 
+struct WindowRecovery {
+    enum Action: Equatable {
+        case connect(hostID: String)
+        case screenRecording(hostID: String, windowID: String)
+        case retry(windowID: String)
+    }
+    let detail: String
+    let active: Bool
+    let action: Action?
+}
+
 /// The only entry point for window intent, content resolution, and restoration.
 /// Views never persist payloads or call native window actions directly.
 @MainActor
@@ -71,7 +82,8 @@ final class WindowGateway: ObservableObject {
     private let persistence: WindowPersistence
     @Published private var windows: [String: WindowState] = [:]
     @Published private var codexWriters: [String: [ThreadSummary]] = [:]
-    @Published private(set) var persistenceError: String?
+    @Published private var layoutErrors: [String: String] = [:]
+    var persistenceError: String? { client.pairedHostIDs.sorted().compactMap { layoutErrors[$0] }.first }
     private var companionInstances: [String: (route: UUID, process: String?)] = [:]
     private var presenters: [UUID: (WindowCommand) -> Void] = [:]
     private struct LayoutSync {
@@ -80,7 +92,6 @@ final class WindowGateway: ObservableObject {
         var refresh = false
     }
     private var layoutSyncs: [String: LayoutSync] = [:]
-    private var layoutErrors: [String: String] = [:]
     private var closeRevision = 0
     private enum Launch: Hashable {
         case project(String, LauncherState.WorkspaceSource, LaunchTarget)
@@ -110,7 +121,6 @@ final class WindowGateway: ObservableObject {
                 self.windows[id]?.content = nil
                 self.windows[id]?.loadState = .idle
                 self.windows[id]?.renameRequest = nil
-                self.windows[id]?.error = "Reconnecting using \(self.client.connectionMethod.title)…"
             }
         }
         self.client.onFrontendSnapshot = { [weak self] hostID in
@@ -219,7 +229,35 @@ final class WindowGateway: ObservableObject {
         windows[id, default: WindowState()].reference = reference
         prepareThreadViewer(reference.window)
     }
-    func message(for id: String) -> String { windows[id]?.error ?? persistenceError ?? "Reconnecting to your Mac…" }
+    func recovery(for id: String?) -> WindowRecovery {
+        guard let id else {
+            return WindowRecovery(detail: "Open a terminal or frontend from the launcher.", active: false, action: nil)
+        }
+        let reference = windows[id]?.reference
+        let owner = reference?.hostID
+        // A selected route can still require pairing, including after a 401.
+        if client.needsPairing, owner == client.current?.id || (owner == nil && client.pairedHostIDs.isEmpty) {
+            return WindowRecovery(detail: "Open the launcher to pair with your Mac.", active: false, action: nil)
+        }
+        if let owner, client.pairedHost(owner) == nil {
+            if client.isConnecting(to: owner) {
+                return WindowRecovery(detail: "Reconnecting using \(client.connectionMethod.title)…", active: true, action: nil)
+            }
+            if let address = client.recoveryAddress(for: owner) {
+                return WindowRecovery(detail: "This window belongs to the companion at \(address).",
+                                      active: false, action: .connect(hostID: owner))
+            }
+            return WindowRecovery(detail: "Select the Mac that opened this window in the launcher.", active: false, action: nil)
+        }
+        if let reference, reference.window.kind == .preview, reference.window.targetID.hasPrefix("window:"),
+           client.frontends(for: reference.hostID).windows?.state == "permissionRequired" {
+            return WindowRecovery(detail: contentError(for: id) ?? "Allow Screen Recording on your Mac.",
+                                  active: false, action: .screenRecording(hostID: reference.hostID, windowID: id))
+        }
+        let error = contentError(for: id) ?? owner.flatMap { layoutErrors[$0] }
+        return WindowRecovery(detail: error ?? "Reconnecting to your Mac…", active: error == nil, action: .retry(windowID: id))
+    }
+
     func contentError(for id: String) -> String? { windows[id]?.error }
     func reloadToken(for id: String) -> Int { windows[id]?.reloadRevision ?? 0 }
     func previewContentRevision(for id: String) -> Int { windows[id]?.resolvedPreviewRevision ?? 0 }
@@ -450,7 +488,7 @@ final class WindowGateway: ObservableObject {
             }
             retire(reference, dismiss: dismiss)
             synchronize(hostID: reference.hostID)
-        } catch { persistenceError = "Could not save the window layout: \(error.localizedDescription)" }
+        } catch { layoutErrors[reference.hostID] = "Could not save the window layout: \(error.localizedDescription)" }
     }
     // Applies acknowledged remote intent as well as local closes; it never writes a layout.
     private func retire(_ reference: WindowReference, dismiss: Bool = true) {
@@ -640,18 +678,17 @@ final class WindowGateway: ObservableObject {
                 let pendingNames = persistence.hasPendingNames(hostID: hostID)
                 try await persistence.synchronize(hostID: hostID, client: client, canPresent: { !self.presenters.isEmpty })
                 guard !Task.isCancelled, client.pairedHost(hostID) == route else { return }
-                layoutErrors[hostID] = nil
+                if layoutErrors[hostID] != nil { layoutErrors[hostID] = nil }
                 if pendingNames { objectWillChange.send() }
                 reconcileRemoteCloses(hostID: hostID)
             } catch {
                 guard !Task.isCancelled, client.pairedHost(hostID) == route else { return }
                 log.error("recovery.failed", error: error, ["hostId": hostID])
-                layoutErrors[hostID] = "Window recovery needs attention: \(error.localizedDescription)"
+                let message = "Window recovery needs attention: \(error.localizedDescription)"
+                if layoutErrors[hostID] != message { layoutErrors[hostID] = message }
             }
             restoreWindows(hostID: hostID)
             reconcilePreviews(hostID: hostID)
-            let firstError = client.pairedHostIDs.sorted().compactMap { layoutErrors[$0] }.first
-            if persistenceError != firstError { persistenceError = firstError }
         } while layoutSyncs[hostID]?.refresh == true
     }
     private func reconcileRemoteCloses(hostID: String) {

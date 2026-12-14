@@ -4,14 +4,6 @@ import WebKit
 #if canImport(UIKit)
 import UIKit
 
-enum TerminalControlKey: String {
-    case up = "ArrowUp"
-    case down = "ArrowDown"
-    case left = "ArrowLeft"
-    case right = "ArrowRight"
-    case enter = "Enter"
-}
-
 struct TerminalControlKeyRequest: Equatable {
     let key: TerminalControlKey
     private let id = UUID()

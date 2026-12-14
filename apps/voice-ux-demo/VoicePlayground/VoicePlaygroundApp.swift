@@ -47,6 +47,7 @@ private struct VoicePlaygroundView: View {
     @State private var permissionError: String?
 
     var body: some View {
+        let windowShape = AppCorners.panel
         VStack(alignment: .leading, spacing: 24) {
             HStack {
                 VStack(alignment: .leading, spacing: 8) {
@@ -93,8 +94,9 @@ private struct VoicePlaygroundView: View {
         }
         .padding(32)
         .frame(width: 1000, height: 680)
-        .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 18))
+        .glassBackgroundEffect(in: windowShape)
         .modifier(TerminalVoiceOverlay(id: "playground", isAvailable: microphoneReady, canRename: false))
+        .containerShape(windowShape)
         .overlay {
             if !microphoneReady {
                 VStack(spacing: 18) {
@@ -113,7 +115,7 @@ private struct VoicePlaygroundView: View {
                 }
                 .padding(28)
                 .frame(width: 480)
-                .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 24))
+                .glassBackgroundEffect(in: AppCorners.surface)
             }
         }
     }

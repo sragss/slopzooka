@@ -44,7 +44,7 @@ struct RepoRowView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
+        .contentShape([.interaction, .hoverEffect], AppCorners.surface)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Creates a new worktree and opens \(selectedTool.title)")
     }

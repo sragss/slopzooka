@@ -43,7 +43,6 @@ struct WorkspaceRowView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-        .contentShape([.interaction, .hoverEffect], RoundedRectangle(cornerRadius: 18))
         .accessibilityElement(children: .combine)
         .accessibilityHint(lastKnown ? "Reconnect to open this worktree" : "")
     }

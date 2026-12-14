@@ -26,7 +26,7 @@
   margin: 24px 0;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--slz-radius-compact);
   background: var(--slz-fill);
 }
 .report-page .diagnostics p {
