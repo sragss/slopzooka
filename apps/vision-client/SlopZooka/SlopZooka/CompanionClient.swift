@@ -98,6 +98,7 @@ final class CompanionClient: NSObject, ObservableObject {
     private var selectedHostID: String? { selectedIdentity }
     var hasWorkspace: Bool { establishedHostID != nil || defaults.string(forKey: "companionHostID") != nil }
     var isChecking: Bool { if case .checking = healthState { return true }; return false }
+    func isConnecting(to hostID: String) -> Bool { isChecking && selectedHostID == hostID }
     var isActivelyReconnecting: Bool { reconnectingCheck || (healthState.isReconnecting && recoveryProbe != nil) }
     var macName: String {
         if let name = health?.displayName { return name }

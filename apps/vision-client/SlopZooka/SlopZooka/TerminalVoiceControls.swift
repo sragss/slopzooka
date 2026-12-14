@@ -2,11 +2,6 @@ import SwiftUI
 
 private let voiceAccent = Color("AccentHighlight")
 
-enum WindowVoiceControlLayout {
-    static let hitSize: CGFloat = 120
-    static let edgeInset: CGFloat = 20
-}
-
 struct TerminalVoiceButton: View {
     let id: String
     let isAvailable: Bool
@@ -126,7 +121,11 @@ struct VoiceControlButton<Content: View>: View {
                 .frame(width: WindowVoiceControlLayout.hitSize, height: WindowVoiceControlLayout.hitSize)
                 .contentShape(.interaction, Circle())
         }
+        #if TERMINAL_LAB && targetEnvironment(simulator)
+        .modifier(LabVoiceStyle())
+        #else
         .buttonStyle(.plain)
+        #endif
         .buttonBorderShape(.circle)
         .contentShape(.hoverEffect, Circle())
         .hoverEffect(.lift)
@@ -148,6 +147,9 @@ struct VoiceDraftCancelButton: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isVisible)
         .allowsHitTesting(isVisible)
         .accessibilityHidden(!isVisible)
+        #if TERMINAL_LAB && targetEnvironment(simulator)
+        .environment(\.labVoiceTarget, isVisible ? "cancel" : nil)
+        #endif
     }
 }
 
@@ -200,7 +202,7 @@ private struct VoiceWaveform: View {
     }
 }
 
-/// All voice tasks share a centered glass draft; the microphone stays bottom right.
+/// The glass draft stays centered wherever it clears the window controls.
 struct TerminalVoiceOverlay: ViewModifier {
     let id: String
     let isAvailable: Bool
@@ -211,30 +213,34 @@ struct TerminalVoiceOverlay: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var submitSound = TerminalVoiceSubmitSound()
     @State private var submitPulse = false
+    #if TERMINAL_LAB
+    @Environment(\.labVoiceCheckpoint) private var checkpoint
+    #endif
 
     private var canCancel: Bool { voice.targetID == id && voice.mode == mode && !voice.isSubmitting }
 
     func body(content: Content) -> some View {
         content
             .overlay {
-                RoundedRectangle(cornerRadius: 18)
-                    .strokeBorder(voiceAccent.opacity(voice.captureState == .listening ? 0.8 : 0.3), lineWidth: 2)
+                WindowAttentionBorder(color: voiceAccent.opacity(voice.captureState == .listening ? 0.8 : 0.3), lineWidth: 2)
                     .opacity(voice.targetID == id ? 1 : 0)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: voice.targetID == id)
-                    .allowsHitTesting(false)
             }
             .overlay {
-                // Keep the glass surface mounted at its centered geometry. Only
-                // opacity changes; closing never presents/dismisses glass from
-                // the microphone's interaction origin.
-                TerminalVoiceDraft(id: id, transcriptOnly: mode.usesWindowMicrophone && voice.mode != .rename)
-                    .transaction { $0.animation = nil }
-                    .frame(maxWidth: 520)
-                    .padding(20)
-                    .opacity(voice.targetID == id ? 1 : 0)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: voice.targetID == id)
-                    .allowsHitTesting(voice.targetID == id)
-                    .accessibilityHidden(voice.targetID != id)
+                GeometryReader { geometry in
+                    let draft = WindowVoiceControlLayout.draft(in: geometry.size.width, hasWindowMic: mode.usesWindowMicrophone)
+                    // Keep the glass mounted and fade it in place.
+                    TerminalVoiceDraft(id: id, transcriptOnly: mode.usesWindowMicrophone && voice.mode != .rename)
+                        .transaction { $0.animation = nil }
+                        .frame(width: draft.width)
+                        .padding(.leading, draft.leading)
+                        .frame(maxHeight: .infinity)
+                        .padding(.vertical, WindowVoiceControlLayout.edgeInset)
+                        .opacity(voice.targetID == id ? 1 : 0)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: voice.targetID == id)
+                }
+                .allowsHitTesting(voice.targetID == id)
+                .accessibilityHidden(voice.targetID != id)
             }
             .overlay(alignment: .bottomTrailing) {
                 if mode.usesWindowMicrophone {
@@ -243,6 +249,9 @@ struct TerminalVoiceOverlay: ViewModifier {
                             if canCancel { voice.stop() }
                         }
                         TerminalVoiceButton(id: id, isAvailable: isAvailable, mode: mode)
+                            #if TERMINAL_LAB && targetEnvironment(simulator)
+                            .environment(\.labVoiceTarget, "mic")
+                            #endif
                     }
                     .fixedSize()
                     .padding(WindowVoiceControlLayout.edgeInset)
@@ -252,20 +261,33 @@ struct TerminalVoiceOverlay: ViewModifier {
                 if !available { voice.targetUnavailable(id) }
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 18)
-                    .strokeBorder(voiceAccent, lineWidth: 4)
+                WindowAttentionBorder(color: voiceAccent, lineWidth: 4)
+                    #if TERMINAL_LAB
+                    .labTerminalBounds("submitPulse", visible: submitPulse)
+                    .opacity(checkpoint?.progress ?? 1)
+                    #endif
                     .opacity(submitPulse ? 0.8 : 0)
                     .animation(reduceMotion ? nil : .easeOut(duration: submitPulse ? 0.1 : 0.28), value: submitPulse)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
             }
             .onChange(of: voice.lastSubmission) { _, command in
                 guard let command, command.targetID == id else { return }
-                submitSound.play(commandID: command.commandID)
                 submitPulse = true
+                #if TERMINAL_LAB
+                if checkpoint?.effect == .submit { return }
+                #endif
+                submitSound.play(commandID: command.commandID)
             }
+            #if TERMINAL_LAB
+            .onChange(of: checkpoint) { _, _ in submitPulse = false }
+            .onChange(of: voice.targetID) { _, target in
+                if target == id && checkpoint?.effect == .submit { submitPulse = false }
+            }
+            #endif
             .task(id: submitPulse) {
                 guard submitPulse else { return }
+                #if TERMINAL_LAB
+                if checkpoint?.effect == .submit { return }
+                #endif
                 try? await Task.sleep(for: .milliseconds(180))
                 guard !Task.isCancelled else { return }
                 submitPulse = false
@@ -283,6 +305,12 @@ private struct TerminalVoiceDraft: View {
     @EnvironmentObject private var voice: TerminalVoiceController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var retainedTranscript = ""
+    private let inset: CGFloat = 16
+    private let draftShape = AppCorners.surface
+    #if TERMINAL_LAB
+    @Environment(\.labVoiceCheckpoint) private var checkpoint
+    #endif
+    private let countdownStroke = StrokeStyle(lineWidth: 2, lineCap: .round)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -290,8 +318,14 @@ private struct TerminalVoiceDraft: View {
                 Text("Name this \(voice.renameTarget.rawValue)").font(.title2.weight(.semibold))
             }
             if !transcriptOnly { statusRow }
-            VoiceTranscript(text: hasVisibleText ? visibleTranscript : placeholder, isPlaceholder: !hasVisibleText)
-                .frame(height: transcriptOnly ? 136 : (voice.mode == .rename || voice.mode == .draft ? 148 : 80))
+            // In the compact draft the inset scrolls away with the first line.
+            // Keep the fading viewport flush with the glass and the card height fixed.
+            VoiceTranscript(text: hasVisibleText ? visibleTranscript : placeholder, isPlaceholder: !hasVisibleText,
+                            topInset: transcriptOnly ? inset : 0)
+                #if TERMINAL_LAB
+                .labTerminalBounds("transcriptViewport", visible: voice.targetID == id)
+                #endif
+                .frame(height: transcriptOnly ? 136 + inset : (voice.mode == .rename || voice.mode == .draft ? 148 : 80))
             if transcriptOnly, voice.targetID == id, let issue = voice.dictationIssue {
                 Text(issue).font(.caption)
             }
@@ -321,20 +355,35 @@ private struct TerminalVoiceDraft: View {
             guard !Task.isCancelled else { return }
             retainedTranscript = ""
         }
-        .padding(16)
-        .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 20))
+        .padding(transcriptOnly ? [.horizontal, .bottom] : .all, inset)
+        .glassBackgroundEffect(in: draftShape)
+        #if TERMINAL_LAB
+        .labTerminalBounds("transcript", visible: voice.targetID == id)
+        #endif
         .overlay {
             if voice.targetID == id, let deadline = voice.sendDeadline {
                 TimelineView(.animation) { context in
-                    let progress = min(1, max(0, 1 - deadline.timeIntervalSince(context.date) / TerminalVoiceController.sendDelay))
-                    RoundedRectangle(cornerRadius: 20)
+                    let progress = countdownProgress(deadline: deadline, now: context.date)
+                    // Inset before trimming so the whole stroke stays inside the glass.
+                    draftShape
+                        .inset(by: countdownStroke.lineWidth / 2)
                         .trim(from: 0, to: progress)
-                        .stroke(voiceAccent, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .stroke(voiceAccent, style: countdownStroke)
+                        #if TERMINAL_LAB
+                        .labTerminalBounds("countdown")
+                        #endif
                 }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
         }
+    }
+
+    private func countdownProgress(deadline: Date, now: Date) -> Double {
+        #if TERMINAL_LAB
+        if let checkpoint, checkpoint.effect == .countdown { return checkpoint.progress }
+        #endif
+        return min(1, max(0, 1 - deadline.timeIntervalSince(now) / TerminalVoiceController.sendDelay))
     }
 
     private var statusRow: some View {
@@ -401,23 +450,27 @@ private struct TerminalVoiceDraft: View {
 struct VoiceTranscript: View {
     let text: String
     let isPlaceholder: Bool
+    var topInset: CGFloat = 0
     @State private var fadesTop = false
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(text)
-                        .foregroundStyle(isPlaceholder ? .secondary : .primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                    Color.clear.frame(height: 1).id("latest-words").accessibilityHidden(true)
-                }
+                Text(text)
+                    .foregroundStyle(isPlaceholder ? .secondary : .primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    #if TERMINAL_LAB
+                    .labTerminalBounds(fadesTop ? "fadedText" : "plainText", visible: !isPlaceholder)
+                    #endif
+                    .id("latest-words")
+                    .padding(.top, topInset)
             }
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.top, for: .alignment)
             .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top > 1
+                // The leading padding scrolls away before the first line does.
+                geometry.contentOffset.y + geometry.contentInsets.top > topInset + 1
             } action: { _, clipped in fadesTop = clipped }
             .onChange(of: text) { _, _ in proxy.scrollTo("latest-words", anchor: .bottom) }
             .mask {

@@ -1,44 +1,5 @@
 import SwiftUI
 
-/// The production title’s editor needs a real WindowGateway. The lab supplies voice naming against its fixture.
-struct FixtureTerminalTitle: View {
-    @Environment(LabModel.self) private var lab
-    @EnvironmentObject private var voice: TerminalVoiceController
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if let project = lab.payload.projectName {
-                Text(project).lineLimit(1)
-                Divider()
-            }
-            if let workspace = lab.payload.workspaceName {
-                name(workspace, target: .workspace)
-                Divider()
-            }
-            name(lab.payload.title, target: .window)
-        }
-        .font(.system(size: 28, weight: .bold, design: .rounded))
-        .padding(.horizontal, 18)
-        .frame(height: 54)
-        .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 24))
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    private func name(_ title: String, target: TerminalVoiceController.NameTarget) -> some View {
-        Button {
-            voice.activateRename(lab.payload.id, target: target)
-        } label: {
-            Text(title)
-                .lineLimit(1)
-                .frame(minHeight: 54)
-        }
-        .buttonStyle(.plain)
-        .hoverEffect(.highlight)
-        .disabled(!lab.canRename || voice.isSubmitting)
-        .accessibilityLabel("Rename \(target.rawValue), \(title)")
-    }
-}
-
 struct FixtureTerminalSurface: View {
     @Environment(LabModel.self) private var lab
     @State private var input = ""
@@ -96,7 +57,7 @@ struct FixtureTerminalSurface: View {
         .background(Color(red: 5 / 255, green: 7 / 255, blue: 11 / 255))
         .contentShape(Rectangle())
         .onTapGesture {
-            if lab.session.acceptsControls { lab.focusedKeyboard = true }
+            if lab.probeID == nil && lab.session.acceptsControls { lab.focusedKeyboard = true }
         }
         .overlay(alignment: .topLeading) {
             if lab.session == .readOnly {
@@ -109,7 +70,6 @@ struct FixtureTerminalSurface: View {
                     .allowsHitTesting(false)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 18))
         .preferredColorScheme(.dark)
     }
 
@@ -253,7 +213,7 @@ struct ReviewDictationBar: View {
                 }
                 .padding(16)
                 .frame(maxWidth: 520)
-                .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 20))
+                .glassBackgroundEffect(in: AppCorners.surface)
             }
             VStack(spacing: 0) {
                 VoiceDraftCancelButton(isVisible: active && !voice.isSubmitting) {

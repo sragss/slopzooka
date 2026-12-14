@@ -18,6 +18,17 @@ enum WorktreeAction: Hashable {
 final class LauncherState: ObservableObject {
     let client: CompanionClient
 
+    #if LAUNCHER_LAB
+    init(client: CompanionClient, hostID: String, repositories: RecentReposResponse,
+         workspaces: RecentWorkspacesResponse, threads: ThreadCatalog) {
+        self.client = client
+        catalogHostID = hostID
+        repoState = .loaded(repositories)
+        workspaceState = .loaded(workspaces)
+        threadState = .loaded(threads)
+    }
+    #endif
+
     init(client: CompanionClient) {
         self.client = client
         selectedTool = LaunchTarget(rawValue: UserDefaults.standard.string(forKey: "selectedTool") ?? "") ?? .codex

@@ -65,6 +65,6 @@ private struct ConnectionCodeView: View {
         }
         .padding(28)
         .frame(width: 420, height: 220)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .background(.regularMaterial, in: AppCorners.surface)
     }
 }

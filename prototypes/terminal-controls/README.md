@@ -1,10 +1,36 @@
 # SlopZooka Terminal Lab
 
-Terminal Lab is a standalone visionOS app for comparing SlopZooka’s terminal
-controls with a simulated Codex terminal and shell. It follows the Connection
-Lab’s setup: a native window to evaluate and a separate window for experiments
-and scenarios. The Home View name is **SlopZooka Terminal Lab** and the bundle
-ID is `com.samragsdale.SlopZooka.TerminalLab`.
+Terminal Lab is a standalone visionOS app for trying SlopZooka’s launcher
+and terminal controls with sample projects and simulated sessions. A separate
+controls window lets you switch scenarios. The Home View name is **SlopZooka
+Terminal Lab** and the bundle ID is `com.samragsdale.SlopZooka.TerminalLab`.
+
+## Capture a launcher layout
+
+From the repo root, run `pnpm lab start repos launcher.repos --sweep` before
+editing. Pick a fresh name for each experiment. See the [launcher guide](../../CONTRIBUTING.md#native-launcher)
+for tabs, edge cases and sizes. For a question inside a thread, use
+[Mac WebKit](../../CONTRIBUTING.md#threads-question-cards).
+
+## Capture a dictation layout
+
+Start with `pnpm lab start voice terminal.voice-long --sweep`. The
+[dictation guide](../../CONTRIBUTING.md#terminal-dictation) covers draft,
+submit and recovery captures and the mounted Cancel action. Use
+[simulator gaze and pinch](../../CONTRIBUTING.md#simulator-gaze-and-pinch-probes)
+to test hover and hit areas.
+
+## Repeat captures
+
+Keep the simulator running between edits. Use `pnpm lab review voice --check`
+with your experiment name to compare images and measurements. Run
+`pnpm lab stop` when done. See the [agent workflow](../../CONTRIBUTING.md#agent-workflow)
+for MCP tools and [native verification](../../CONTRIBUTING.md#native-reloads-and-verification)
+for hot reload and timing.
+
+Only the automated simulator uses the local control channel. The driver matches
+the active view and request IDs before accepting settled geometry. It exchanges
+files in the app’s Documents directory without a network connection or transcript text.
 
 ## Install and run
 
@@ -35,6 +61,10 @@ The terminal updates live as you change the arrangement, dictation treatment,
 or size. **Show Terminal** reopens it after a close.
 **Reset Scenario** restores the sample session, output, and zoom while keeping
 the selected experiment and size.
+
+Choose **Lab Controls → Show Launcher** to browse the production launcher
+views with local fixtures. Actions stay offline. Use SlopZooka to test live
+sessions, workspace changes and window launches.
 
 For a repeatable starting view, pass the exact picker labels with
 `--arrangement`, `--dictation`, `--size`, `--session`, or `--voice`.
@@ -77,11 +107,13 @@ easy the active state is to understand, and the extra action required to send.
 
 ## Implementation and verification
 
-The baseline links the production glass button style, zoom
-controls, hold-to-dictate overlay, voice controller, and send sound directly. The terminal
-surface is SwiftUI fixture text in production colors and zoom steps. It accepts
+The app and lab share [TerminalWindowSurface.swift](../../apps/vision-client/SlopZooka/SlopZooka/TerminalWindowSurface.swift),
+including the title editor, toolbar, menu, session details, status and
+notification overlays. The lab links the same asset catalog, zoom controls,
+hold-to-dictate overlay, voice controller and send sound. The terminal
+body is SwiftUI fixture text in production colors and zoom steps. It accepts
 local input and displays simulated output. New Shell switches that fixture to
-shell content in the same terminal window. The lab’s launcher, coordinator,
+shell content in the same terminal window. The lab’s coordinator,
 preview, and report are local simulations. The lab uses scripted speech through
 the production controller’s capture interface, so it needs no microphone,
 pairing, companion, PTY, or publishing access. It exercises native popovers,
@@ -89,20 +121,15 @@ focus, sheets, hover treatments, and ornaments. Real speech, WebKit input
 ownership, gaze and pinch comfort, VoiceOver, spatial placement, and signed
 device installation require physical-device checks.
 
-`LabTerminalWindow.swift` owns chrome and menu placement.
+`LabTerminalWindow.swift` supplies offline actions and manual toolbar variants.
+The arrow and Return buttons record the key in Last Action. The scrollback
+toggles exercise the menu settings without driving a live terminal.
 `FixtureSurfaces.swift` owns the terminal text and alternate dictation UI.
 `LabModel.swift` owns fixtures and simulated responses. To update the checked-in
 Xcode project after moving or adding files, run
 `xcodegen generate --spec prototypes/terminal-controls/project.yml`.
 
-To run the standalone model checks from the repository root:
-
-```sh
-lab_checks_dir=$(mktemp -d)
-source_dir=apps/vision-client/SlopZooka/SlopZooka
-xcrun swiftc -swift-version 6 -warnings-as-errors -o "$lab_checks_dir/checks" \
-  apps/shared/Diagnostics.swift apps/shared/NativeLogFile.swift \
-  "$source_dir/TerminalVoiceController.swift" "$source_dir/TerminalZoom.swift" \
-  prototypes/terminal-controls/TerminalLab/LabModel.swift prototypes/terminal-controls/tests/LabModelChecks.swift
-"$lab_checks_dir/checks"
-```
+Run `pnpm test:lab` from the repository root for the offline launcher and
+terminal model checks, command tests and WebKit regressions. These checks
+run on the Mac. Use the simulator commands above to verify mounted buttons
+and geometry in the rendered SwiftUI views.

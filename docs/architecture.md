@@ -8,12 +8,73 @@ The Mac owns worktrees and terminal processes. The headset owns native presentat
 
 | Path                                                | Responsibility                                                                  |
 | --------------------------------------------------- | ------------------------------------------------------------------------------- |
-| [apps/shared](../apps/shared) | Native diagnostics runtime and Mac file sink shared by both apps |
+| [apps/shared](../apps/shared) | Native diagnostics, Mac file sink and shared SwiftUI shapes |
 | [apps/mac-menu](../apps/mac-menu)                   | SwiftUI menu-bar app, companion supervision, pairing display, and login startup |
 | [apps/mac-companion/src](../apps/mac-companion/src) | HTTP companion, session service, worktree management, and browser UI           |
 | [apps/vision-client](../apps/vision-client)         | Native visionOS launcher, windows, WebViews, and speech input                   |
 | [packages/protocol](../packages/protocol)           | Terminal messages, runtime validators, and the shared window-layout fixture     |
-| [scripts](../scripts)                               | App packaging and native regression checks                                      |
+| [scripts](../scripts)                               | App packaging, native regression checks and the [visual lab](../CONTRIBUTING.md#visual-lab) |
+
+### Corners
+
+Use [AppCorners](../apps/shared/AppCorners.swift) in SwiftUI and the
+[companion theme](../apps/mac-companion/src/companion-theme.css) in the browser.
+Start with the 20-point surface for cards, rows and edge-to-edge previews.
+Use 12 for compact details and 32 for large padded glass panels. Browser
+controls can go down to 8 and Threads scales the radii with its text.
+
+Reuse one shape for fills, strokes, clips, hit areas and hover. When an edge
+meets its parent, follow that outline with `containerShape` and
+`ConcentricRectangle`, or subtract the inset from the outer radius in CSS.
+System glass supplies its own corners. Keep circles and capsules as such.
+
+### Visual lab
+
+The [lab CLI](../scripts/lab.mjs) and [MCP adapter](../scripts/lab-mcp.mjs)
+share [command definitions and validation](../scripts/lab-commands.mjs).
+The adapter calls the CLI for capture locks, measurements and comparisons,
+then returns bounded inline previews. The [experiment store](../scripts/lab-experiments.mjs)
+pins the original sweep and its fixture inputs, tracks review history per size
+and stores actions and probes separately. [On-demand inspection](../scripts/lab-focus.mjs)
+maps saved frames to preview crops. The simulator camera projection is only
+a visual aid and plays no part in checks or gesture routing.
+The [image comparator](../scripts/lab-compare.swift) measures full-size
+frames before cropping previews. The [native benchmark](../scripts/lab-bench.mjs)
+runs the CLI under the simulator lock with private source files and build
+products. It checks the same mounted frame again after the timed capture.
+With `--parity` it also compares the edited module with an independently
+installed Xcode build of the same snapshot.
+
+[Terminal Lab](../prototypes/terminal-controls) links the production
+launcher, terminal and dictation views. The app and lab
+mount [TerminalWindowSurface.swift](../apps/vision-client/SlopZooka/SlopZooka/TerminalWindowSurface.swift)
+with the same title, controls, menu and status overlays. The app's
+`TerminalWindowView` supplies WebKit content and gateway actions. The lab's
+`LabTerminalWindow` supplies local content and offline callbacks. Its private LabSupport
+framework owns scripted speech, terminal input and the [fixture catalogs](../prototypes/terminal-controls/LauncherLab)
+that feed the production launcher state.
+
+The [native runner](../scripts/lab-native.mjs) owns
+the simulator and capture sequence. Its [reload planner](../scripts/lab-reload.mjs)
+checks project inputs to choose a replay, a SwiftUI module for the active
+surface or a full app launch. The Debug simulator caches view factories.
+Each remount gets fresh state, a new request UUID and new geometry.
+Host, framework and resource edits require a new process. The [reload tests](../scripts/lab-reload.test.mjs)
+check the Swift source lists and compiler flags against the Xcode project.
+
+The [spatial probe](../scripts/lab-probe.mjs) sends gaze and pinch directly to
+this worktree’s simulator. The [Mac helper](../scripts/lab-spatial.swift)
+keeps the private SimulatorKit ABI in a [host-only bridge](../scripts/lab-spatial.m).
+The production app has no dependency on it. The
+[hover check](../scripts/lab-hover.swift) compares the resting screenshot
+with the highlight after the calibration pinch. A second pinch tests the
+mounted SwiftUI controls. The lab observes tap positions, dictation state
+and popover presentation without invoking the fast Cancel trigger.
+
+The [Threads driver](../apps/vision-client/tests/ThreadRendererLab.swift) loads
+the production web assets in Mac WebKit with the same local bridge fixture
+as the renderer tests. The [sweep](../scripts/lab-sweep.mjs) selects extra
+widths around layout changes. Both labs run without a live companion.
 
 ## Mac ownership
 

@@ -7,54 +7,167 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		03AD9F7720831E8DE82E8304 /* TerminalVoiceSubmitSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45DC5A1F76D52003FF800FF9 /* TerminalVoiceSubmitSound.swift */; };
+		047F9379A2798824E3AC0FE7 /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = A92D7F60AC462B0F2CDE9F52 /* Diagnostics.swift */; };
+		0A444A3F1C8DC8359C124286 /* TerminalVoiceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08083DE73C08C68B1532178E /* TerminalVoiceController.swift */; };
 		0FA439E37990A87D75A230EF /* terminal-voice-submit.wav in Resources */ = {isa = PBXBuildFile; fileRef = 63493004F0E43DD24C5F4E7B /* terminal-voice-submit.wav */; };
+		10509BF95B39B9ABE16A8F39 /* TerminalNameHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 825D609D9C5940FAF8C87E2F /* TerminalNameHeader.swift */; };
+		18F019D4888193FF15D48A0F /* RepoRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5098D3D49D6D87E3CFCC0FA /* RepoRowView.swift */; };
 		1C63C0802FEBFEA8611090D9 /* FixtureSurfaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = A606951856585596211D868A /* FixtureSurfaces.swift */; };
-		3168C7799CC8F4882EBA5259 /* TerminalVoiceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08083DE73C08C68B1532178E /* TerminalVoiceController.swift */; };
+		1D9FE35FA3C06A6A60C7C27D /* LabSupport.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BCD1C485CF6D354562AC43B9 /* LabSupport.framework */; };
+		20AEFF75E5D0E0DEAA3049C6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 93F9B25EFBAD3D369806293D /* Assets.xcassets */; };
+		2591F9068BC27AABE9DA08DC /* LabModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C373FB2C9FE57E5ACE7AE33A /* LabModel.swift */; };
+		265DA15646E89FCEF28427F4 /* RunningLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9331BC3D0AC527CEA90210F5 /* RunningLauncher.swift */; };
+		2F21E26681F00F0A2CA04836 /* LauncherServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 383DD1CDB5ED5943216E89C4 /* LauncherServices.swift */; };
+		32EB52A8C9BD68101D4FBB1F /* LabControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54B4EAE70DB19BBA1A547EDE /* LabControlView.swift */; };
+		3F0E75848E077B676C12580A /* AppCorners.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78295189EDEB7DB2C67CBD31 /* AppCorners.swift */; };
 		41291D42D5EA3F66FF15E3C9 /* LabTerminalWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ED25CF2FFD23A9732EAC502 /* LabTerminalWindow.swift */; };
-		457B3513E2E65B65471458E8 /* TerminalZoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = 593AB87451D4A85303F1B9AD /* TerminalZoom.swift */; };
 		47F7682CEEAE606A534F474D /* LauncherRowSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AC01B0B115933C3B1C564C5 /* LauncherRowSurface.swift */; };
-		953F6141AB4D260AC8459AF5 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 390CDF372DDA541267882CC7 /* Assets.xcassets */; };
+		4B963C42CE5C0ABD9428EE66 /* LabControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94F7C6945C38E57BB9604F2F /* LabControl.swift */; };
+		4CD3CC802A1DB49492A61180 /* WindowLoadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28B049F6360853C90AE117BC /* WindowLoadView.swift */; };
+		546944CD356E627B675F1F99 /* NativeLogFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 682DB0650991B1FE0E5615F6 /* NativeLogFile.swift */; };
+		60144F2EA0618C3342D8537D /* ThreadsLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 016E0522FF325311EF9A7C7B /* ThreadsLauncher.swift */; };
+		66720FA99D03B3B9C830AE52 /* WindowVoiceControlLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3823DEFD1FB6A19CBD013E54 /* WindowVoiceControlLayout.swift */; };
+		67A07A77DCAF57517D4AEB0C /* TerminalZoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = 593AB87451D4A85303F1B9AD /* TerminalZoom.swift */; };
+		7419E0F585E899EC602875BE /* TerminalVoiceSubmitSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45DC5A1F76D52003FF800FF9 /* TerminalVoiceSubmitSound.swift */; };
+		7CD753D22B924ABD58CCEFB2 /* LauncherState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4767F91AB181741AAD6233FF /* LauncherState.swift */; };
+		7DE8122F82AE38239D0324C4 /* LauncherLabWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C01440C845E6B46BECE8BE3 /* LauncherLabWindow.swift */; };
+		894C1E667F7AA6CE847CF26C /* NameEditorButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8A89A9C3AC1A4FFF59340F1 /* NameEditorButton.swift */; };
+		907FEB266084012344E17680 /* FrontendListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE20D7E02B4EE42C5F13C9D5 /* FrontendListView.swift */; };
+		976980C620202A8BF1C167AD /* WorkspaceRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E33CBACC39304447DA95E22 /* WorkspaceRowView.swift */; };
 		9AEF90036D2F2BF6EBFA1FFA /* TerminalGlassControlStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD95E105CF25F9724BAA3BEC /* TerminalGlassControlStyle.swift */; };
-		9E31936254A8A07A9732B4DC /* LabModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C373FB2C9FE57E5ACE7AE33A /* LabModel.swift */; };
+		9D2841DFA8A6528EFCA84844 /* TerminalRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B746B8E5BDE4FC4E5183A47A /* TerminalRowView.swift */; };
+		9DD1FA99E390B18A17ED981E /* TerminalWindowSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 610EB25306F446BA22F77AB5 /* TerminalWindowSurface.swift */; };
+		B252F1489E632345BF778C82 /* LabSupport.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = BCD1C485CF6D354562AC43B9 /* LabSupport.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		BDB9E5BA94D145B43CBB4292 /* LabWindowProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18D499F291DB8058BD4A423E /* LabWindowProbe.swift */; };
 		C6B74139F6F23DDD9A9DBC49 /* TerminalLabApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A255E20B60A177DAF51190 /* TerminalLabApp.swift */; };
-		D1DFDC9B28DFD2D52AA7D92D /* NativeLogFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 682DB0650991B1FE0E5615F6 /* NativeLogFile.swift */; };
-		D270B431DA77FA709B2B6F68 /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = A92D7F60AC462B0F2CDE9F52 /* Diagnostics.swift */; };
+		CB1B768F0A37844F2F1BD31A /* LauncherFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6BAE18920A8D5374650B3FA /* LauncherFixtures.swift */; };
+		D7C645A6A03472BFE7424328 /* LabChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66908DD5CD7940F5FD76BDB2 /* LabChannel.swift */; };
+		D857E202105BBD887FA9D0CC /* CompanionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AEC56A1340590B8126CDA2E /* CompanionModels.swift */; };
+		DE8E9D95C72A356DACF4271B /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5D0A8BA27BE5ED90D9184C /* ContentView.swift */; };
 		F4E993DDD72B9B8B8C6DEEE1 /* TerminalZoomControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99747B366CA45E6BDCAAA5EE /* TerminalZoomControls.swift */; };
+		FD32BC31C2779318D64155F2 /* WindowAttentionBorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4248E6157E52F60DCD7E26E6 /* WindowAttentionBorder.swift */; };
 		FDDD7DE8019874A03B7DFAC1 /* TerminalVoiceControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C091A3E82FBDAD1074794FE /* TerminalVoiceControls.swift */; };
+		FF785BB1AEF87546AD89B011 /* RepositoryAvatar.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC23C90774573313223875ED /* RepositoryAvatar.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		B580D4397CC473D75144165C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 1D9E99669954D9E7AB6B032E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4486E8E5D59D59CAC8551CE1;
+			remoteInfo = LabSupport;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		1177277BDFFA6B0304462886 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				B252F1489E632345BF778C82 /* LabSupport.framework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		016E0522FF325311EF9A7C7B /* ThreadsLauncher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadsLauncher.swift; sourceTree = "<group>"; };
 		08083DE73C08C68B1532178E /* TerminalVoiceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalVoiceController.swift; sourceTree = "<group>"; };
-		390CDF372DDA541267882CC7 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		0C01440C845E6B46BECE8BE3 /* LauncherLabWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherLabWindow.swift; sourceTree = "<group>"; };
+		18D499F291DB8058BD4A423E /* LabWindowProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabWindowProbe.swift; sourceTree = "<group>"; };
+		28B049F6360853C90AE117BC /* WindowLoadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowLoadView.swift; sourceTree = "<group>"; };
+		3823DEFD1FB6A19CBD013E54 /* WindowVoiceControlLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowVoiceControlLayout.swift; sourceTree = "<group>"; };
+		383DD1CDB5ED5943216E89C4 /* LauncherServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherServices.swift; sourceTree = "<group>"; };
+		4248E6157E52F60DCD7E26E6 /* WindowAttentionBorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowAttentionBorder.swift; sourceTree = "<group>"; };
 		45DC5A1F76D52003FF800FF9 /* TerminalVoiceSubmitSound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalVoiceSubmitSound.swift; sourceTree = "<group>"; };
+		4767F91AB181741AAD6233FF /* LauncherState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherState.swift; sourceTree = "<group>"; };
+		4C5D0A8BA27BE5ED90D9184C /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		54B4EAE70DB19BBA1A547EDE /* LabControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabControlView.swift; sourceTree = "<group>"; };
 		593AB87451D4A85303F1B9AD /* TerminalZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalZoom.swift; sourceTree = "<group>"; };
 		5C091A3E82FBDAD1074794FE /* TerminalVoiceControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalVoiceControls.swift; sourceTree = "<group>"; };
 		60A255E20B60A177DAF51190 /* TerminalLabApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalLabApp.swift; sourceTree = "<group>"; };
+		610EB25306F446BA22F77AB5 /* TerminalWindowSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalWindowSurface.swift; sourceTree = "<group>"; };
 		63493004F0E43DD24C5F4E7B /* terminal-voice-submit.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "terminal-voice-submit.wav"; sourceTree = "<group>"; };
+		66908DD5CD7940F5FD76BDB2 /* LabChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabChannel.swift; sourceTree = "<group>"; };
 		682DB0650991B1FE0E5615F6 /* NativeLogFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeLogFile.swift; sourceTree = "<group>"; };
 		6AC01B0B115933C3B1C564C5 /* LauncherRowSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherRowSurface.swift; sourceTree = "<group>"; };
+		78295189EDEB7DB2C67CBD31 /* AppCorners.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCorners.swift; sourceTree = "<group>"; };
+		7AEC56A1340590B8126CDA2E /* CompanionModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionModels.swift; sourceTree = "<group>"; };
+		7E33CBACC39304447DA95E22 /* WorkspaceRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceRowView.swift; sourceTree = "<group>"; };
+		825D609D9C5940FAF8C87E2F /* TerminalNameHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalNameHeader.swift; sourceTree = "<group>"; };
 		8ED25CF2FFD23A9732EAC502 /* LabTerminalWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabTerminalWindow.swift; sourceTree = "<group>"; };
+		9331BC3D0AC527CEA90210F5 /* RunningLauncher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunningLauncher.swift; sourceTree = "<group>"; };
+		93F9B25EFBAD3D369806293D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		94F7C6945C38E57BB9604F2F /* LabControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabControl.swift; sourceTree = "<group>"; };
 		99747B366CA45E6BDCAAA5EE /* TerminalZoomControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalZoomControls.swift; sourceTree = "<group>"; };
 		A606951856585596211D868A /* FixtureSurfaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixtureSurfaces.swift; sourceTree = "<group>"; };
+		A8A89A9C3AC1A4FFF59340F1 /* NameEditorButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NameEditorButton.swift; sourceTree = "<group>"; };
 		A92D7F60AC462B0F2CDE9F52 /* Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics.swift; sourceTree = "<group>"; };
+		AC23C90774573313223875ED /* RepositoryAvatar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepositoryAvatar.swift; sourceTree = "<group>"; };
+		B6BAE18920A8D5374650B3FA /* LauncherFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherFixtures.swift; sourceTree = "<group>"; };
+		B746B8E5BDE4FC4E5183A47A /* TerminalRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalRowView.swift; sourceTree = "<group>"; };
+		BCD1C485CF6D354562AC43B9 /* LabSupport.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = LabSupport.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		C373FB2C9FE57E5ACE7AE33A /* LabModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabModel.swift; sourceTree = "<group>"; };
 		CB6543BA3CF2AB2D85DC1B18 /* TerminalLab.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TerminalLab.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DD95E105CF25F9724BAA3BEC /* TerminalGlassControlStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalGlassControlStyle.swift; sourceTree = "<group>"; };
+		E5098D3D49D6D87E3CFCC0FA /* RepoRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepoRowView.swift; sourceTree = "<group>"; };
+		EE20D7E02B4EE42C5F13C9D5 /* FrontendListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrontendListView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
+/* Begin PBXFrameworksBuildPhase section */
+		ED579668E4D380A7D5C1E95B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1D9FE35FA3C06A6A60C7C27D /* LabSupport.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
 /* Begin PBXGroup section */
+		3552D90AC87D6F95FB4ECCD7 /* LauncherLab */ = {
+			isa = PBXGroup;
+			children = (
+				B6BAE18920A8D5374650B3FA /* LauncherFixtures.swift */,
+				0C01440C845E6B46BECE8BE3 /* LauncherLabWindow.swift */,
+				383DD1CDB5ED5943216E89C4 /* LauncherServices.swift */,
+			);
+			path = LauncherLab;
+			sourceTree = "<group>";
+		};
 		3D856E4F79A3FF4C3603DD5B /* SlopZooka */ = {
 			isa = PBXGroup;
 			children = (
+				93F9B25EFBAD3D369806293D /* Assets.xcassets */,
+				7AEC56A1340590B8126CDA2E /* CompanionModels.swift */,
+				4C5D0A8BA27BE5ED90D9184C /* ContentView.swift */,
+				EE20D7E02B4EE42C5F13C9D5 /* FrontendListView.swift */,
 				6AC01B0B115933C3B1C564C5 /* LauncherRowSurface.swift */,
+				4767F91AB181741AAD6233FF /* LauncherState.swift */,
+				A8A89A9C3AC1A4FFF59340F1 /* NameEditorButton.swift */,
+				E5098D3D49D6D87E3CFCC0FA /* RepoRowView.swift */,
+				AC23C90774573313223875ED /* RepositoryAvatar.swift */,
+				9331BC3D0AC527CEA90210F5 /* RunningLauncher.swift */,
 				63493004F0E43DD24C5F4E7B /* terminal-voice-submit.wav */,
 				DD95E105CF25F9724BAA3BEC /* TerminalGlassControlStyle.swift */,
+				825D609D9C5940FAF8C87E2F /* TerminalNameHeader.swift */,
+				B746B8E5BDE4FC4E5183A47A /* TerminalRowView.swift */,
 				08083DE73C08C68B1532178E /* TerminalVoiceController.swift */,
 				5C091A3E82FBDAD1074794FE /* TerminalVoiceControls.swift */,
 				45DC5A1F76D52003FF800FF9 /* TerminalVoiceSubmitSound.swift */,
+				610EB25306F446BA22F77AB5 /* TerminalWindowSurface.swift */,
 				593AB87451D4A85303F1B9AD /* TerminalZoom.swift */,
 				99747B366CA45E6BDCAAA5EE /* TerminalZoomControls.swift */,
+				016E0522FF325311EF9A7C7B /* ThreadsLauncher.swift */,
+				4248E6157E52F60DCD7E26E6 /* WindowAttentionBorder.swift */,
+				28B049F6360853C90AE117BC /* WindowLoadView.swift */,
+				3823DEFD1FB6A19CBD013E54 /* WindowVoiceControlLayout.swift */,
+				7E33CBACC39304447DA95E22 /* WorkspaceRowView.swift */,
 			);
 			name = SlopZooka;
 			path = "../../apps/vision-client/SlopZooka/SlopZooka";
@@ -63,10 +176,13 @@
 		51CC806CF230071A6EDB0A1D /* TerminalLab */ = {
 			isa = PBXGroup;
 			children = (
-				390CDF372DDA541267882CC7 /* Assets.xcassets */,
 				A606951856585596211D868A /* FixtureSurfaces.swift */,
+				66908DD5CD7940F5FD76BDB2 /* LabChannel.swift */,
+				94F7C6945C38E57BB9604F2F /* LabControl.swift */,
+				54B4EAE70DB19BBA1A547EDE /* LabControlView.swift */,
 				C373FB2C9FE57E5ACE7AE33A /* LabModel.swift */,
 				8ED25CF2FFD23A9732EAC502 /* LabTerminalWindow.swift */,
+				18D499F291DB8058BD4A423E /* LabWindowProbe.swift */,
 				60A255E20B60A177DAF51190 /* TerminalLabApp.swift */,
 			);
 			path = TerminalLab;
@@ -75,6 +191,7 @@
 		796615930E6839F692E766BE /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				BCD1C485CF6D354562AC43B9 /* LabSupport.framework */,
 				CB6543BA3CF2AB2D85DC1B18 /* TerminalLab.app */,
 			);
 			name = Products;
@@ -83,6 +200,7 @@
 		D0951703CCF818504C0EC33D /* shared */ = {
 			isa = PBXGroup;
 			children = (
+				78295189EDEB7DB2C67CBD31 /* AppCorners.swift */,
 				A92D7F60AC462B0F2CDE9F52 /* Diagnostics.swift */,
 				682DB0650991B1FE0E5615F6 /* NativeLogFile.swift */,
 			);
@@ -93,6 +211,7 @@
 		D836A7D33AD2BAD070DEBE77 = {
 			isa = PBXGroup;
 			children = (
+				3552D90AC87D6F95FB4ECCD7 /* LauncherLab */,
 				D0951703CCF818504C0EC33D /* shared */,
 				3D856E4F79A3FF4C3603DD5B /* SlopZooka */,
 				51CC806CF230071A6EDB0A1D /* TerminalLab */,
@@ -103,16 +222,36 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		4486E8E5D59D59CAC8551CE1 /* LabSupport */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3B5319FDF78A909754D9BDDF /* Build configuration list for PBXNativeTarget "LabSupport" */;
+			buildPhases = (
+				2CE28323B09FD842388441DB /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LabSupport;
+			packageProductDependencies = (
+			);
+			productName = LabSupport;
+			productReference = BCD1C485CF6D354562AC43B9 /* LabSupport.framework */;
+			productType = "com.apple.product-type.framework";
+		};
 		5819DFA0E1D1FE739BAEF943 /* TerminalLab */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = BB3AFB605FFE11B7A309DDF6 /* Build configuration list for PBXNativeTarget "TerminalLab" */;
 			buildPhases = (
 				E4ED5C5263DE87D57BC4B770 /* Sources */,
 				2AFC0AE88C981A4D97C3E07B /* Resources */,
+				ED579668E4D380A7D5C1E95B /* Frameworks */,
+				1177277BDFFA6B0304462886 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				403E114EA773A4F165422B54 /* PBXTargetDependency */,
 			);
 			name = TerminalLab;
 			packageProductDependencies = (
@@ -130,6 +269,9 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
+					4486E8E5D59D59CAC8551CE1 = {
+						ProvisioningStyle = Automatic;
+					};
 					5819DFA0E1D1FE739BAEF943 = {
 						ProvisioningStyle = Automatic;
 					};
@@ -149,6 +291,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				4486E8E5D59D59CAC8551CE1 /* LabSupport */,
 				5819DFA0E1D1FE739BAEF943 /* TerminalLab */,
 			);
 		};
@@ -159,7 +302,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				953F6141AB4D260AC8459AF5 /* Assets.xcassets in Resources */,
+				20AEFF75E5D0E0DEAA3049C6 /* Assets.xcassets in Resources */,
 				0FA439E37990A87D75A230EF /* terminal-voice-submit.wav in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -167,27 +310,66 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		2CE28323B09FD842388441DB /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D857E202105BBD887FA9D0CC /* CompanionModels.swift in Sources */,
+				047F9379A2798824E3AC0FE7 /* Diagnostics.swift in Sources */,
+				D7C645A6A03472BFE7424328 /* LabChannel.swift in Sources */,
+				4B963C42CE5C0ABD9428EE66 /* LabControl.swift in Sources */,
+				2591F9068BC27AABE9DA08DC /* LabModel.swift in Sources */,
+				CB1B768F0A37844F2F1BD31A /* LauncherFixtures.swift in Sources */,
+				2F21E26681F00F0A2CA04836 /* LauncherServices.swift in Sources */,
+				7CD753D22B924ABD58CCEFB2 /* LauncherState.swift in Sources */,
+				546944CD356E627B675F1F99 /* NativeLogFile.swift in Sources */,
+				0A444A3F1C8DC8359C124286 /* TerminalVoiceController.swift in Sources */,
+				7419E0F585E899EC602875BE /* TerminalVoiceSubmitSound.swift in Sources */,
+				67A07A77DCAF57517D4AEB0C /* TerminalZoom.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		E4ED5C5263DE87D57BC4B770 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				D270B431DA77FA709B2B6F68 /* Diagnostics.swift in Sources */,
+				3F0E75848E077B676C12580A /* AppCorners.swift in Sources */,
+				DE8E9D95C72A356DACF4271B /* ContentView.swift in Sources */,
 				1C63C0802FEBFEA8611090D9 /* FixtureSurfaces.swift in Sources */,
-				9E31936254A8A07A9732B4DC /* LabModel.swift in Sources */,
+				907FEB266084012344E17680 /* FrontendListView.swift in Sources */,
+				32EB52A8C9BD68101D4FBB1F /* LabControlView.swift in Sources */,
 				41291D42D5EA3F66FF15E3C9 /* LabTerminalWindow.swift in Sources */,
+				BDB9E5BA94D145B43CBB4292 /* LabWindowProbe.swift in Sources */,
+				7DE8122F82AE38239D0324C4 /* LauncherLabWindow.swift in Sources */,
 				47F7682CEEAE606A534F474D /* LauncherRowSurface.swift in Sources */,
-				D1DFDC9B28DFD2D52AA7D92D /* NativeLogFile.swift in Sources */,
+				894C1E667F7AA6CE847CF26C /* NameEditorButton.swift in Sources */,
+				18F019D4888193FF15D48A0F /* RepoRowView.swift in Sources */,
+				FF785BB1AEF87546AD89B011 /* RepositoryAvatar.swift in Sources */,
+				265DA15646E89FCEF28427F4 /* RunningLauncher.swift in Sources */,
 				9AEF90036D2F2BF6EBFA1FFA /* TerminalGlassControlStyle.swift in Sources */,
 				C6B74139F6F23DDD9A9DBC49 /* TerminalLabApp.swift in Sources */,
-				3168C7799CC8F4882EBA5259 /* TerminalVoiceController.swift in Sources */,
+				10509BF95B39B9ABE16A8F39 /* TerminalNameHeader.swift in Sources */,
+				9D2841DFA8A6528EFCA84844 /* TerminalRowView.swift in Sources */,
 				FDDD7DE8019874A03B7DFAC1 /* TerminalVoiceControls.swift in Sources */,
-				03AD9F7720831E8DE82E8304 /* TerminalVoiceSubmitSound.swift in Sources */,
-				457B3513E2E65B65471458E8 /* TerminalZoom.swift in Sources */,
+				9DD1FA99E390B18A17ED981E /* TerminalWindowSurface.swift in Sources */,
 				F4E993DDD72B9B8B8C6DEEE1 /* TerminalZoomControls.swift in Sources */,
+				60144F2EA0618C3342D8537D /* ThreadsLauncher.swift in Sources */,
+				FD32BC31C2779318D64155F2 /* WindowAttentionBorder.swift in Sources */,
+				4CD3CC802A1DB49492A61180 /* WindowLoadView.swift in Sources */,
+				66720FA99D03B3B9C830AE52 /* WindowVoiceControlLayout.swift in Sources */,
+				976980C620202A8BF1C167AD /* WorkspaceRowView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		403E114EA773A4F165422B54 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4486E8E5D59D59CAC8551CE1 /* LabSupport */;
+			targetProxy = B580D4397CC473D75144165C /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		07EA50C6A567E37B24005B03 /* Release */ = {
@@ -223,7 +405,9 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -235,13 +419,20 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = xros;
+				SUPPORTED_PLATFORMS = "xros xrsimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) TERMINAL_LAB LAUNCHER_LAB";
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
-				SWIFT_VERSION = 5.0;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 7;
 				XROS_DEPLOYMENT_TARGET = 26.2;
 			};
 			name = Release;
@@ -250,21 +441,14 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = TerminalLab/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				OTHER_SWIFT_FLAGS = "$(inherited) -Xfrontend -testable-import-module -Xfrontend LabSupport";
 				PRODUCT_BUNDLE_IDENTIFIER = com.samragsdale.SlopZooka.TerminalLab;
 				SDKROOT = xros;
-				SUPPORTED_PLATFORMS = "xros xrsimulator";
-				SWIFT_STRICT_CONCURRENCY = complete;
-				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
-				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = 7;
 			};
 			name = Release;
@@ -302,7 +486,9 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -320,38 +506,83 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = xros;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SUPPORTED_PLATFORMS = "xros xrsimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG TERMINAL_LAB LAUNCHER_LAB";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-				SWIFT_VERSION = 5.0;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 7;
 				XROS_DEPLOYMENT_TARGET = 26.2;
 			};
 			name = Debug;
+		};
+		6668712BE8CA71ED06A464EE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "";
+				CURRENT_PROJECT_VERSION = 1;
+				DEFINES_MODULE = YES;
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				ENABLE_TESTABILITY = YES;
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.samragsdale.SlopZooka.TerminalLab.LabSupport;
+				SDKROOT = xros;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 7;
+				VERSIONING_SYSTEM = "apple-generic";
+			};
+			name = Release;
 		};
 		80EC1F05BD4F3312A33A9998 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = TerminalLab/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				OTHER_SWIFT_FLAGS = "$(inherited) -Xfrontend -testable-import-module -Xfrontend LabSupport";
 				PRODUCT_BUNDLE_IDENTIFIER = com.samragsdale.SlopZooka.TerminalLab;
 				SDKROOT = xros;
-				SUPPORTED_PLATFORMS = "xros xrsimulator";
-				SWIFT_STRICT_CONCURRENCY = complete;
-				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
-				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = 7;
+			};
+			name = Debug;
+		};
+		E0BF553C491FE64C6132BAAB /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "";
+				CURRENT_PROJECT_VERSION = 1;
+				DEFINES_MODULE = YES;
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				ENABLE_TESTABILITY = YES;
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.samragsdale.SlopZooka.TerminalLab.LabSupport;
+				SDKROOT = xros;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 7;
+				VERSIONING_SYSTEM = "apple-generic";
 			};
 			name = Debug;
 		};
@@ -363,6 +594,15 @@
 			buildConfigurations = (
 				12A2B478988D659FDEE37426 /* Debug */,
 				07EA50C6A567E37B24005B03 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		3B5319FDF78A909754D9BDDF /* Build configuration list for PBXNativeTarget "LabSupport" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E0BF553C491FE64C6132BAAB /* Debug */,
+				6668712BE8CA71ED06A464EE /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

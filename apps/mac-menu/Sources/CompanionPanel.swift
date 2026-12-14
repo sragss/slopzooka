@@ -29,7 +29,7 @@ struct CompanionPanel: View {
                         activity(model.frontends, title: "Frontends", symbol: "globe")
                     }
                     .padding(.vertical, 12)
-                    .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+                    .background(.quaternary.opacity(0.4), in: AppCorners.compact)
                     Button {
                         model.openDashboard()
                     } label: {

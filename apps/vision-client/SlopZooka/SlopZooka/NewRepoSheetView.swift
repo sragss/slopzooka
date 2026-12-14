@@ -69,7 +69,7 @@ struct NewRepoSheetView: View {
                         .foregroundStyle(normalizedRepoName.isEmpty ? .tertiary : .primary)
                     }
                     .padding(12)
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(.thinMaterial, in: AppCorners.surface)
                 }
 
                 if createOnGitHub { Toggle("Private Repo", isOn: $isPrivate) }

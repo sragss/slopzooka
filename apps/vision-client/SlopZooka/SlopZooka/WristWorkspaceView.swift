@@ -129,9 +129,9 @@ private struct WristTerminalControl: View {
                     }
                     .padding(14).frame(width: 132, height: 132, alignment: .topLeading)
                     .background(wristAccent.opacity(session.isFocused ? 0.13 : 0.04),
-                        in: RoundedRectangle(cornerRadius: 22))
+                        in: AppCorners.surface)
                 }
-                .buttonStyle(WristControlStyle(shape: RoundedRectangle(cornerRadius: 22)))
+                .buttonStyle(WristControlStyle(shape: AppCorners.surface))
                 .accessibilityLabel("Open terminal, \(session.payload.displayTitle)")
                 if let error {
                     Text(error).font(.caption2).foregroundStyle(.orange).frame(width: 160)

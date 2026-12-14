@@ -34,7 +34,6 @@ struct TerminalRowView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Open terminal, \(session.payload.displayTitle)")
         .accessibilityValue(status)

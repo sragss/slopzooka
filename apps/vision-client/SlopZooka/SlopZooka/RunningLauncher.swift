@@ -82,9 +82,7 @@ struct RunningLauncher: View {
         HStack(spacing: 0) {
             Button(action: action) {
                 label()
-                    .contentShape([.interaction, .hoverEffect], UnevenRoundedRectangle(
-                        topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 8, topTrailingRadius: 8))
-                    .hoverEffect(.highlight)
+                    .launcherRowAction()
             }
             .buttonStyle(.plain)
             LauncherRowMenu(title: "Session actions") {

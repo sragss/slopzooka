@@ -15,16 +15,21 @@ struct NativePreviewView: View {
         ZStack {
             NativeVideoSurface(layer: model.layer)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let hostID = windows.reference(for: id)?.hostID, model.message != nil,
+            if let hostID = windows.reference(for: id)?.hostID, model.notice != nil,
                model.captureState == .permissionRequired || client.frontends(for: hostID).windows?.state == "permissionRequired" {
                 ScreenRecordingSetup(hostID: hostID) { windows.reload(id: id) }
                     .frame(maxWidth: 500).padding()
-            } else if let message = model.message {
-                ContentUnavailableView("Mac Window", systemImage: "macwindow", description: Text(message))
+            } else if let notice = model.notice {
+                switch notice {
+                case .loading(let title):
+                    WindowLoadView(title)
+                case .unavailable(let message):
+                    WindowLoadView("Mac window", detail: message, active: false)
+                }
             }
         }
         .background(.black)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(AppCorners.surface)
         .background(PreviewGeometry(size: model.contentSize ?? CGSize(width: payload.source.contentWidth, height: payload.source.contentHeight)))
         .ornament(attachmentAnchor: .scene(.top), contentAlignment: .bottom) {
             let title = windows.previewName(for: id) ?? "\(payload.source.application) · \(payload.source.title)"
@@ -49,7 +54,11 @@ struct NativePreviewView: View {
 @MainActor
 private final class NativePreviewModel: ObservableObject {
     let layer = AVSampleBufferDisplayLayer()
-    @Published var message: String? = "Connecting to Mac window…"
+    enum Notice {
+        case loading(String)
+        case unavailable(String)
+    }
+    @Published private(set) var notice: Notice? = .loading("Connecting to Mac window")
     @Published var contentSize: CGSize?
     private var socket: VideoSocket?
     private var source: NativeWindowPayload?
@@ -68,7 +77,7 @@ private final class NativePreviewModel: ObservableObject {
         if !retrying { attempts = 0 }
         self.source = source
         let id = UUID(); channelID = id
-        message = "Connecting to Mac window…"
+        notice = .loading("Connecting to Mac window")
         do {
             let (connection, request) = try source.route.windowChannel(id: id, sourceID: source.source.id)
             let socket = VideoSocket(connection: connection, request: request, consume: { [weak self] packets, deadline, complete in
@@ -85,7 +94,7 @@ private final class NativePreviewModel: ObservableObject {
             self.socket = socket
             socket.start()
             log.info("stream.connecting")
-        } catch { message = "Reconnect to your Mac to share this window." }
+        } catch { notice = .unavailable("Reconnect to your Mac to share this window.") }
     }
     private func disconnected(_ reason: VideoDisconnect, id: UUID) {
         clearImage()
@@ -97,11 +106,11 @@ private final class NativePreviewModel: ObservableObject {
         }
         let captureFailed = captureState == .failed
         let retryMessage = captureFailed ? "Mac capture stopped." : reason.message
-        message = captureFailed ? "Mac capture stopped. Reload to try again." : reason.message
+        notice = .unavailable(captureFailed ? "Mac capture stopped. Reload to try again." : reason.message)
         guard (captureFailed || reason.retryable), attempts < 3, let source else { return }
         attempts += 1
         let delay = Double(1 << (attempts - 1))
-        message = "\(retryMessage) Reconnecting…"
+        notice = .loading("\(retryMessage) Reconnecting…")
         retry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self, self.channelID == id else { return }
@@ -132,11 +141,11 @@ private final class NativePreviewModel: ObservableObject {
                         captureState = state
                         liveSince = nil
                         switch state {
-                        case .waiting: message = "Waiting for a fresh frame…"
-                        case .locked: message = "Unlock your Mac to share this window. Then reload."
-                        case .permissionRequired: message = "Allow Screen Recording on your Mac. Then reload."
-                        case .sourceGone: message = "This window is no longer available. Select a window from the launcher."
-                        case .failed: message = "Mac capture stopped."
+                        case .waiting: notice = .loading("Waiting for a fresh frame…")
+                        case .locked: notice = .unavailable("Unlock your Mac to share this window. Then reload.")
+                        case .permissionRequired: notice = .unavailable("Allow Screen Recording on your Mac. Then reload.")
+                        case .sourceGone: notice = .unavailable("This window is no longer available. Select a window from the launcher.")
+                        case .failed: notice = .unavailable("Mac capture stopped.")
                         case .idle: break
                         }
                     } else if packet.header.state == .idle, let liveSince, now - liveSince >= 20 {
@@ -155,7 +164,7 @@ private final class NativePreviewModel: ObservableObject {
                 captureState = nil
                 let size = CGSize(width: packet.header.contentWidth, height: packet.header.contentHeight)
                 if contentSize != size { contentSize = size }
-                if message != nil { message = nil }
+                if notice != nil { notice = nil }
                 if liveSince == nil { liveSince = now }
                 // A single fresh frame must not reset the budget for a recurring stall.
                 if let liveSince, now - liveSince >= 20 { attempts = 0 }

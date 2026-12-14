@@ -61,7 +61,7 @@ struct BrowserWindowView: View {
                 onConnected: { windows.previewNavigationSucceeded(id: payload.id, revision: $0) })
                 .id(payload.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .clipShape(AppCorners.surface)
         } else {
             ContentUnavailableView(
                 "Invalid Preview URL",
@@ -87,7 +87,7 @@ struct BrowserWindowView: View {
     }
 
     private func browserButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16)
+        let shape = AppCorners.surface
         return Button(action: action) {
             Label(title, systemImage: symbol)
                 .labelStyle(.iconOnly)
@@ -150,7 +150,7 @@ private struct WebPreviewHeader: View {
         .font(.system(size: 28, weight: .bold, design: .rounded))
         .padding(.leading, 18).padding(.trailing, 6)
         .frame(minHeight: 54)
-        .glassBackgroundEffect(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .glassBackgroundEffect(in: AppCorners.surface)
     }
 }
 

@@ -89,18 +89,18 @@ struct ThreadsLauncher: View {
                                 }
                                 Spacer(minLength: 4)
                                 TimelineView(.periodic(from: .now, by: 60)) { context in
+                                    #if LAUNCHER_LAB
+                                    Text(thread.age(at: LauncherFixtures.now))
+                                    #else
                                     Text(thread.age(at: context.date))
+                                    #endif
                                 }
                                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                             .padding(.leading, 12)
                             .padding(.trailing, 8)
                             .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-                            .contentShape([.interaction, .hoverEffect], UnevenRoundedRectangle(
-                                topLeadingRadius: 18, bottomLeadingRadius: 18,
-                                bottomTrailingRadius: 8, topTrailingRadius: 8
-                            ))
-                            .hoverEffect(.highlight)
+                            .launcherRowAction()
                         }
                         .buttonStyle(.plain)
                         LauncherRowMenu(title: "Thread actions") {

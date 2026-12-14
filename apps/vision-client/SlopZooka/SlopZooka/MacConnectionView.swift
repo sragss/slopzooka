@@ -134,7 +134,7 @@ private struct MacConnectionView: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 20))
+        .background(.black.opacity(0.16), in: AppCorners.surface)
     }
 
     private var cancelButton: some View {
@@ -166,12 +166,12 @@ private struct MacConnectionView: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 20))
+        .background(.black.opacity(0.16), in: AppCorners.surface)
         .task(id: client.current) { await client.showConnectionCode() }
     }
 
     private var nearbyMacs: some View {
-        let shape = RoundedRectangle(cornerRadius: 22)
+        let shape = AppCorners.surface
         return VStack(alignment: .leading, spacing: 8) {
             Text("Nearby Macs").font(.headline).accessibilityAddTraits(.isHeader)
             ForEach(client.companions) { mac in
@@ -181,7 +181,7 @@ private struct MacConnectionView: View {
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "desktopcomputer").frame(width: 36, height: 36)
-                            .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                            .background(.white.opacity(0.10), in: AppCorners.compact)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(mac.name).lineLimit(1)
@@ -209,7 +209,7 @@ private struct MacConnectionView: View {
         return VStack(alignment: .leading, spacing: 0) {
             if manual {
                 Button { showManualAddress.toggle() } label: {
-                    actionLabel("Enter address manually", icon: showManualAddress ? "chevron.down" : "chevron.right", top: 16)
+                    actionLabel("Enter address manually", icon: showManualAddress ? "chevron.down" : "chevron.right")
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(showManualAddress ? "Expanded" : "Collapsed")
@@ -226,18 +226,19 @@ private struct MacConnectionView: View {
             }
             if !showsPicker {
                 NavigationLink(value: ConnectionPage.chooseMac) {
-                    actionLabel("Choose Another Mac", icon: "chevron.right", top: 16)
+                    actionLabel("Choose Another Mac", icon: "chevron.right")
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSelect)
                 Divider()
             }
             NavigationLink(value: ConnectionPage.options) {
-                actionLabel("Connection options", icon: "chevron.right", top: manual || !showsPicker ? 0 : 16, bottom: 16)
+                actionLabel("Connection options", icon: "chevron.right")
             }
             .buttonStyle(.plain)
         }
-        .background(.black.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+        .background(.black.opacity(0.12), in: AppCorners.surface)
+        .containerShape(AppCorners.surface)
     }
 
     private var connectionDetails: some View {
@@ -253,12 +254,12 @@ private struct MacConnectionView: View {
                 Divider()
             }
             Button { windows.reload() } label: {
-                actionLabel("Reload All Window Content", icon: "arrow.clockwise",
-                            top: client.health == nil && windows.persistenceError == nil ? 16 : 0, bottom: 16)
+                actionLabel("Reload All Window Content", icon: "arrow.clockwise")
             }
             .buttonStyle(.plain).disabled(!client.isReady)
         }
-        .background(.black.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+        .background(.black.opacity(0.12), in: AppCorners.surface)
+        .containerShape(AppCorners.surface)
     }
 
     private func detailRow(_ title: String, value: String) -> some View {
@@ -271,17 +272,15 @@ private struct MacConnectionView: View {
         .padding(.horizontal, 16).padding(.vertical, 10).frame(minHeight: 48)
     }
 
-    private func actionLabel(_ title: String, icon: String, top: CGFloat = 0, bottom: CGFloat = 0) -> some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
-                                           bottomTrailingRadius: bottom, topTrailingRadius: top)
-        return HStack {
+    private func actionLabel(_ title: String, icon: String) -> some View {
+        HStack {
             Text(title)
             Spacer()
             Image(systemName: icon).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 60)
-        .contentShape([.interaction, .hoverEffect], shape).hoverEffect(.highlight)
+        .contentShape([.interaction, .hoverEffect], ConcentricRectangle()).hoverEffect(.highlight)
     }
 
     private func errorDetails(_ message: String) -> some View {
@@ -316,7 +315,7 @@ private struct ConnectionOptionsPage: View {
 
     private func methodRow(_ method: ConnectionMethod, icon: String) -> some View {
         let selected = method == client.connectionMethod
-        let shape = RoundedRectangle(cornerRadius: 22)
+        let shape = AppCorners.surface
         return Button {
             dismiss()
             Task { await client.setConnectionMethod(method) }
@@ -341,31 +340,6 @@ private struct ConnectionOptionsPage: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .disabled(client.isPairing || client.isChecking || state.isMutatingWorkspace)
-    }
-}
-
-struct ConnectionActivityRing: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        ZStack {
-            Circle().strokeBorder(.cyan.opacity(0.20), lineWidth: 2)
-            if reduceMotion {
-                arc
-            } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-                    let elapsed = context.date.timeIntervalSinceReferenceDate
-                    let turn = elapsed.truncatingRemainder(dividingBy: 1.2) / 1.2
-                    arc.rotationEffect(.degrees(turn * 360))
-                }
-            }
-        }
-        .allowsHitTesting(false).accessibilityHidden(true)
-    }
-
-    private var arc: some View {
-        Circle().inset(by: 1).trim(from: 0, to: 0.27)
-            .stroke(.cyan, style: StrokeStyle(lineWidth: 2, lineCap: .round))
     }
 }
 

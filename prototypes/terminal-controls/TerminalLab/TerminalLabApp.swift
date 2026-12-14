@@ -1,6 +1,36 @@
 import SwiftUI
 
+// visionOS may restore the previous scene even when another scene requests
+// launch. Register only the intended style for an automated capture.
 @main
+enum LabMain {
+    @MainActor static func main() {
+        #if targetEnvironment(simulator) && DEBUG && !TERMINAL_LAB_RELOAD
+        if LabControlView.launchNonce != nil && LabModel.codexWindow {
+            CodexCaptureApp.main()
+            return
+        }
+        #endif
+        TerminalLabApp.main()
+    }
+}
+
+#if targetEnvironment(simulator) && DEBUG && !TERMINAL_LAB_RELOAD
+private struct CodexCaptureApp: App {
+    @State private var lab = LabModel()
+
+    var body: some Scene {
+        Window("Thread", id: "terminal") {
+            if let nonce = LabControlView.launchNonce {
+                LabPreviewHost(initial: lab, launchNonce: nonce)
+            }
+        }
+        .defaultSize(width: 900, height: 760)
+        .windowResizability(.contentSize)
+    }
+}
+#endif
+
 struct TerminalLabApp: App {
     @State private var lab: LabModel
 
@@ -17,9 +47,15 @@ struct TerminalLabApp: App {
 
     var body: some Scene {
         Window("Terminal", id: "terminal") {
-            LabTerminalWindow()
-                .environment(lab)
-                .environmentObject(lab.voice)
+            #if targetEnvironment(simulator) && DEBUG && !TERMINAL_LAB_RELOAD
+            if let nonce = LabControlView.launchNonce {
+                LabPreviewHost(initial: lab, launchNonce: nonce)
+            } else {
+                LabTerminalWindow().environment(lab).environmentObject(lab.voice)
+            }
+            #else
+            LabTerminalWindow().environment(lab).environmentObject(lab.voice)
+            #endif
         }
         .defaultSize(width: 1280, height: 832)
         .windowStyle(.plain)
@@ -41,14 +77,14 @@ struct TerminalLabApp: App {
         .defaultLaunchBehavior(.suppressed)
 
         Window("SlopZooka", id: "launcher") {
-            LabDestination(kind: .launcher)
-                .environment(lab)
+            ManualLauncher()
         }
-        .defaultSize(width: 460, height: 680)
+        .defaultSize(width: 910, height: 580)
+        .windowStyle(.plain)
         .defaultLaunchBehavior(.suppressed)
 
         Window("Ask SlopZooka", id: "ask") {
-            LabDestination(kind: .coordinator)
+            LabCoordinator()
                 .environment(lab)
                 .environmentObject(lab.voice)
         }
@@ -118,6 +154,7 @@ struct LabControls: View {
                 }
                 Section("Fixture activity") {
                     LabeledContent("Last action", value: lab.lastAction)
+                    Button("Show Launcher", systemImage: "sidebar.left") { openWindow(id: "launcher") }
                     Button("Show Terminal", systemImage: "terminal", action: showTerminal)
                     Button("Reset Scenario", systemImage: "arrow.counterclockwise") { lab.reset() }
                 }
@@ -133,40 +170,32 @@ struct LabControls: View {
 
 }
 
-struct LabDestination: View {
-    enum Kind { case launcher, coordinator }
-    let kind: Kind
+private struct ManualLauncher: View {
+    @State private var fixtures = LauncherFixtures(scenario: "launcher.repos")
+
+    var body: some View {
+        ContentView(labSection: .repos)
+            .environmentObject(fixtures.state)
+            .environmentObject(fixtures.windows)
+            .environmentObject(fixtures.client)
+    }
+}
+
+private struct LabCoordinator: View {
     @Environment(LabModel.self) private var lab
-    @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
-        switch kind {
-        case .launcher:
-            VStack(alignment: .leading, spacing: 14) {
-                Text("SlopZooka").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text("Terminals").font(.headline)
-                Button(lab.payload.title, systemImage: "terminal") {
-                    lab.terminalVisible = true
-                    openWindow(id: "terminal")
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Spacer()
-                Button("Lab Controls", systemImage: "slider.horizontal.3") { openWindow(id: "controls") }
-            }
-            .padding(24)
-        case .coordinator:
-            VStack {
-                Text("Ask SlopZooka").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Text("Hold to ask about this terminal.").foregroundStyle(.secondary)
-                Spacer()
-                TerminalVoiceButton(id: "coordinator-fixture", isAvailable: lab.session.acceptsControls, mode: .coordinator)
-                Button("Close") { dismissWindow(id: "ask") }
-            }
-            .padding(24)
-            .modifier(TerminalVoiceOverlay(id: "coordinator-fixture", isAvailable: lab.session.acceptsControls,
-                                           canRename: false, mode: .coordinator))
+        VStack {
+            Text("Ask SlopZooka").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Spacer()
+            Text("Hold to ask about this terminal.").foregroundStyle(.secondary)
+            Spacer()
+            TerminalVoiceButton(id: "coordinator-fixture", isAvailable: lab.session.acceptsControls, mode: .coordinator)
+            Button("Close") { dismissWindow(id: "ask") }
         }
+        .padding(24)
+        .modifier(TerminalVoiceOverlay(id: "coordinator-fixture", isAvailable: lab.session.acceptsControls,
+                                       canRename: false, mode: .coordinator))
     }
 }

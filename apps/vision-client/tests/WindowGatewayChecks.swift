@@ -242,6 +242,7 @@ struct WindowGatewayChecks {
         precondition(encodedContract.isEqual(expectedContract))
         let terminal = contract.windows[0], preview = contract.windows[1]
         precondition(terminal.kind == .terminal && preview.kind == .preview)
+        try await checkRecovery(preview: preview, terminal: terminal, defaults: defaults)
         let target = ConnectedHost(id: hostID)
         let reference = WindowReference(hostID: hostID, window: terminal)
         let store = WindowPersistence(defaults: defaults)
@@ -408,7 +409,7 @@ struct WindowGatewayChecks {
         await missing.client.onSessionSnapshot?(HostSessionsResponse(sessions: []), target)
         await missing.client.onSessionSnapshot?(HostSessionsResponse(sessions: []), target)
         precondition(missingOpens == 1 && missing.terminalPayload(for: terminal.id) == nil)
-        precondition(missing.message(for: terminal.id).contains("no longer available"))
+        precondition(missing.recovery(for: terminal.id).detail.contains("no longer available"))
         let background = WindowGateway(persistence: WindowPersistence(defaults: defaults), client: Fixture.api)
         background.observe(id: terminal.id, isPresented: false, isFocused: false)
         background.attachPresenter(UUID()) { if case .open = $0 { missingOpens += 1 } }
@@ -811,7 +812,7 @@ struct WindowGatewayChecks {
         for _ in 0..<10 { await Task.yield() }
         precondition(Fixture.requests.filter { $0 == "POST /api/frontends/open" }.count == opensBefore,
             "A restored unavailable preview must not repeatedly invoke Open or produce 409/error logs")
-        precondition(unavailable.previewPayload(for: preview.id) == nil && unavailable.message(for: preview.id) == "Use Local Network for this preview")
+        precondition(unavailable.previewPayload(for: preview.id) == nil && unavailable.recovery(for: preview.id).detail == "Use Local Network for this preview")
         precondition(unavailable.terminalPayload(for: terminal.id) != nil && unavailable.reference(for: preview.id) != nil,
             "Unavailable preview intent and independent terminal recovery survive")
         Fixture.frontends[0]["presentation"] = ["presentation": "web", "available": true, "alternatives": []]
@@ -944,7 +945,7 @@ struct WindowGatewayChecks {
         restoredNative.observe(id: nativeID, isPresented: true, isFocused: false)
         await nativeClient.refreshFrontends(hostID: hostID)
         await nativeClient.onSessionSnapshot?(sameInstance, nativeClient.current!)
-        precondition(restoredNative.message(for: nativeID) == "Older companion: native preview unavailable on Direct",
+        precondition(restoredNative.recovery(for: nativeID).detail == "Older companion: native preview unavailable on Direct",
             "A restored scene must not claim to reconnect to an unsupported preview route")
         precondition(Fixture.layouts[base.host!]!.windows.isEmpty, "Availability repair must not create desired-open intent")
         print("PASS: remote reopen survives late observations, unpaired Macs cannot poison recovery, and restored previews show route availability")
@@ -954,6 +955,55 @@ struct WindowGatewayChecks {
 
         try await checkCodexResume()
         checkThreadApprovalObservation()
+    }
+
+    @MainActor
+    static func checkRecovery(preview: WindowRecord, terminal: WindowRecord, defaults: UserDefaults) async throws {
+        let owner = "host-1", base = URL(string: "http://fixture.invalid:7777")!
+        var release: CheckedContinuation<Void, Never>?
+        let client = CompanionClient(defaults: defaults, credentials: testCredentials()) { request in
+            if request.url?.path == "/health" {
+                await withCheckedContinuation { release = $0 }
+                return try json(healthJSON(owner, endpoint: base, paired: false), for: request)
+            }
+            return try await Fixture.exchange(request)
+        }
+        let gateway = WindowGateway(persistence: WindowPersistence(defaults: defaults), client: client)
+        let missing = gateway.recovery(for: nil)
+        precondition(!missing.active && missing.action == nil, "A missing scene ID must never offer a global reload")
+        gateway.remember(WindowReference(hostID: owner, window: preview))
+        try client.accept(fixtureHealth(owner, endpoint: base), endpoint: base, authenticated: false)
+        client.host = base.absoluteString
+        let connection = Task { await client.connect() }
+        await until { release != nil }
+        let connecting = gateway.recovery(for: preview.id)
+        precondition(connecting.active && connecting.action == nil, "Show progress during the owner's live connection check")
+        release?.resume()
+        _ = await connection.value
+        let pairing = gateway.recovery(for: preview.id)
+        precondition(!pairing.active && pairing.action == nil && pairing.detail.contains("pair"),
+            "An unpaired owner needs the launcher to pair")
+        try client.accept(fixtureHealth(owner, endpoint: base), endpoint: base, authenticated: true)
+        let restoring = gateway.recovery(for: preview.id)
+        precondition(restoring.active && restoring.action == .retry(windowID: preview.id))
+        Fixture.beforeLayout = { throw CompanionError(message: "Pair again", statusCode: 401) }
+        await client.onSessionSnapshot?(HostSessionsResponse(sessions: []), client.current!)
+        let expired = gateway.recovery(for: preview.id)
+        precondition(client.needsPairing && !expired.active && expired.action == nil && expired.detail == pairing.detail,
+            "A rejected credential must show pairing guidance even on a previously paired route")
+        try client.accept(fixtureHealth(owner, endpoint: base), endpoint: base, authenticated: true)
+        Fixture.beforeLayout = { throw URLError(.networkConnectionLost) }
+        await client.onSessionSnapshot?(HostSessionsResponse(sessions: []), client.current!)
+        let failed = gateway.recovery(for: preview.id)
+        precondition(!failed.active && failed.detail == gateway.persistenceError && failed.action == .retry(windowID: preview.id))
+
+        let other = URL(string: "http://second.invalid:7777")!
+        try client.accept(fixtureHealth("other", endpoint: other), endpoint: other, authenticated: true)
+        gateway.remember(WindowReference(hostID: "other", window: terminal))
+        precondition(gateway.recovery(for: terminal.id).active, "Another Mac's layout outage must not block restoration")
+        try client.accept(fixtureHealth(owner, endpoint: base), endpoint: base, authenticated: false)
+        precondition(gateway.recovery(for: terminal.id).active, "Another Mac's pairing must not block restoration")
+        print("PASS: recovery routes pairing, retry and layout errors to the correct window")
     }
 
     static func checkThreadApprovalObservation() {

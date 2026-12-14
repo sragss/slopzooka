@@ -5,7 +5,6 @@
   font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --rail-width: clamp(218px, 21vw, 252px);
   --gutter: clamp(22px, 3.3vw, 48px);
-  --radius: 19px;
   --page: var(--slz-page);
   --text: var(--slz-text);
   --muted: var(--slz-secondary);
@@ -89,7 +88,7 @@ input, textarea {
   min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--slz-border);
-  border-radius: 12px;
+  border-radius: var(--slz-radius-compact);
   background: var(--slz-fill);
 }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
@@ -105,7 +104,7 @@ label { display: block; font-size: 13px; font-weight: 550; margin-bottom: 7px; }
   gap: 8px;
   overflow: auto;
   padding: 18px 12px 12px;
-  border-radius: 25px;
+  border-radius: var(--slz-radius-surface);
   background: var(--slz-reflection), var(--slz-sidebar);
   border: 1px solid var(--slz-edge);
   box-shadow: inset 0 1px #fff2, 0 0 0 1px var(--line), var(--slz-shadow);
@@ -236,12 +235,13 @@ main { margin-left: var(--rail-width); padding: 0 var(--gutter) 42px; }
 /* Grouped lists */
 .rows { list-style: none; padding: 0; margin: 0; }
 .rows:not(#workspaces):not(:empty), .pairing-content, .report-page form {
-  border-radius: var(--radius);
+  border-radius: var(--slz-radius-surface);
   border: 1px solid var(--line);
   background: var(--slz-surface);
   box-shadow: inset 0 1px var(--slz-edge), var(--slz-shadow);
 }
 .row {
+  --row-radius: calc(var(--slz-radius-surface) - 1px); /* Inside the list border. */
   display: flex;
   align-items: center;
   position: relative;
@@ -249,8 +249,8 @@ main { margin-left: var(--rail-width); padding: 0 var(--gutter) 42px; }
   gap: 12px 16px;
   padding: 16px 19px;
 }
-.row:first-child { border-top-left-radius: var(--radius); border-top-right-radius: var(--radius); }
-.row:last-child { border-bottom-left-radius: var(--radius); border-bottom-right-radius: var(--radius); }
+.row:first-child { border-top-left-radius: var(--row-radius); border-top-right-radius: var(--row-radius); }
+.row:last-child { border-bottom-left-radius: var(--row-radius); border-bottom-right-radius: var(--row-radius); }
 .row + .row::before {
   content: "";
   position: absolute;
@@ -262,7 +262,7 @@ main { margin-left: var(--rail-width); padding: 0 var(--gutter) 42px; }
   width: 36px;
   height: 36px;
   padding: 7px;
-  border-radius: 11px;
+  border-radius: var(--slz-radius-compact);
   background: var(--slz-fill);
 }
 .row[data-status="running"] > svg { color: var(--slz-on-primary); background: var(--slz-primary); }
@@ -301,7 +301,7 @@ main { margin-left: var(--rail-width); padding: 0 var(--gutter) 42px; }
   padding: 5px 6px;
   white-space: normal;
   border: 0;
-  border-radius: 13px;
+  border-radius: var(--slz-radius-compact);
   background: transparent;
   box-shadow: none;
 }
@@ -347,7 +347,7 @@ main { margin-left: var(--rail-width); padding: 0 var(--gutter) 42px; }
   gap: 8px;
   margin-bottom: 14px;
   padding: 10px 14px;
-  border-radius: 13px;
+  border-radius: var(--slz-radius-compact);
   background: var(--slz-fill);
   color: var(--danger);
 }
@@ -374,7 +374,7 @@ dialog {
   border-left-color: color-mix(in srgb, var(--slz-edge), white 13%);
   background: var(--slz-reflection), var(--slz-frost);
   color: var(--text);
-  border-radius: 30px;
+  border-radius: var(--slz-radius-surface);
   box-shadow: inset 0 1px 4px #ffffff18, 0 20px 64px #01061436, 0 4px 16px #0002;
   -webkit-backdrop-filter: saturate(150%) blur(26px);
   backdrop-filter: saturate(150%) blur(26px);
@@ -434,7 +434,7 @@ dialog p { color: var(--muted); margin: 8px 0 20px; }
   margin: 0;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--slz-radius-compact);
   background: var(--slz-well);
   box-shadow: inset 0 1px 2px #0508240d, 0 1px var(--slz-edge);
   overflow: hidden;
@@ -512,7 +512,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; user-sele
     margin: 10px;
     padding: 10px;
     gap: 12px 6px;
-    border-radius: 21px;
   }
   /* Direct links land on the list. Keep the mobile navigation in view. */
   #dashboard section > .rows { scroll-margin-top: 310px; }
@@ -529,7 +528,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; user-sele
   .pairing-content { margin: 6vh auto 0; }
 }
 @media (max-width: 560px) {
-  nav a { flex-direction: column; font-size: 11px; gap: 3px; border-radius: 17px; }
+  nav a { flex-direction: column; font-size: 11px; gap: 3px; border-radius: var(--slz-radius-compact); }
   nav a svg { width: 21px; height: 21px; }
   .worktree-tool span {
     position: absolute;

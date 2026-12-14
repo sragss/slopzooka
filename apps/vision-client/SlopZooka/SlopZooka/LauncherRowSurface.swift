@@ -3,10 +3,14 @@ import SwiftUI
 /// Shared surface for launcher rows; actions remain inside the outline.
 struct LauncherRowSurface: ViewModifier {
     var interactive = true
-    private let shape = RoundedRectangle(cornerRadius: 18)
+    private let shape = AppCorners.surface
 
     func body(content: Content) -> some View {
         let surface = content
+            #if LAUNCHER_LAB
+            .labLauncherBounds("row")
+            #endif
+            .containerShape(shape)
             .background(.white.opacity(0.05), in: shape)
             .overlay {
                 shape.strokeBorder(.white.opacity(0.12), lineWidth: 1)
@@ -18,6 +22,16 @@ struct LauncherRowSurface: ViewModifier {
         } else {
             surface
         }
+    }
+}
+
+extension View {
+    /// A row with a trailing menu shares the leading corners with the surrounding row.
+    func launcherRowAction() -> some View {
+        let shape = ConcentricRectangle(uniformLeadingCorners: .concentric,
+                                         uniformTrailingCorners: .fixed(AppCorners.compact.cornerSize.width))
+        return contentShape([.interaction, .hoverEffect], shape)
+            .hoverEffect(.highlight)
     }
 }
 

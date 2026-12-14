@@ -10,6 +10,8 @@
         5A584F4F4B41535045454348 /* SpeechCaptureWorker.swift */ = {isa = PBXBuildFile; fileRef = 5A584F4F4B41535045454349 /* SpeechCaptureWorker.swift */; };
         D0726085E1A94F02090CD105 /* TerminalVoiceController.swift */ = {isa = PBXBuildFile; fileRef = C069B6A93924856AC0DDF3F6 /* TerminalVoiceController.swift */; };
         0B8121DCF5A76F2388923872 /* TerminalVoiceControls.swift */ = {isa = PBXBuildFile; fileRef = 1EDFA29524ED7ADDFB6F839A /* TerminalVoiceControls.swift */; };
+        D79204F230D24859A076DB42 /* WindowVoiceControlLayout.swift */ = {isa = PBXBuildFile; fileRef = 86B8B310A6AD4D0BB8F7401B /* WindowVoiceControlLayout.swift */; };
+        9F274C422CB64551A78A8743 /* WindowAttentionBorder.swift */ = {isa = PBXBuildFile; fileRef = A5048305AE3CE1270021406D /* WindowAttentionBorder.swift */; };
         0AED52F2777B98C3BC4B2FEF /* TerminalVoiceSubmitSound.swift */ = {isa = PBXBuildFile; fileRef = 5ED25E28FB12E039A667F3E7 /* TerminalVoiceSubmitSound.swift */; };
         E47F474A1827A55AED2252D3 /* terminal-voice-submit.wav */ = {isa = PBXBuildFile; fileRef = 10DB205EDB4201E594E57A15 /* terminal-voice-submit.wav */; };
         F5E37633A327815C8BE2ACBC /* SpeechCaptureController.swift */ = {isa = PBXBuildFile; fileRef = EC9D84174ACF0CE2517AA408 /* SpeechCaptureController.swift */; };
@@ -21,6 +23,8 @@
         5A584F4F4B41535045454349 /* SpeechCaptureWorker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechCaptureWorker.swift; sourceTree = "<group>"; };
         C069B6A93924856AC0DDF3F6 /* TerminalVoiceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalVoiceController.swift; sourceTree = "<group>"; };
         1EDFA29524ED7ADDFB6F839A /* TerminalVoiceControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalVoiceControls.swift; sourceTree = "<group>"; };
+        86B8B310A6AD4D0BB8F7401B /* WindowVoiceControlLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowVoiceControlLayout.swift; sourceTree = "<group>"; };
+        A5048305AE3CE1270021406D /* WindowAttentionBorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowAttentionBorder.swift; sourceTree = "<group>"; };
         5ED25E28FB12E039A667F3E7 /* TerminalVoiceSubmitSound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalVoiceSubmitSound.swift; sourceTree = "<group>"; };
         10DB205EDB4201E594E57A15 /* terminal-voice-submit.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = terminal-voice-submit.wav; sourceTree = "<group>"; };
         EC9D84174ACF0CE2517AA408 /* SpeechCaptureController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechCaptureController.swift; sourceTree = "<group>"; };
@@ -71,6 +75,8 @@
             children = (
                 C069B6A93924856AC0DDF3F6 /* TerminalVoiceController.swift */,
                 1EDFA29524ED7ADDFB6F839A /* TerminalVoiceControls.swift */,
+                86B8B310A6AD4D0BB8F7401B /* WindowVoiceControlLayout.swift */,
+                A5048305AE3CE1270021406D /* WindowAttentionBorder.swift */,
                 5ED25E28FB12E039A667F3E7 /* TerminalVoiceSubmitSound.swift */,
                 10DB205EDB4201E594E57A15 /* terminal-voice-submit.wav */,
                 EC9D84174ACF0CE2517AA408 /* SpeechCaptureController.swift */,
@@ -182,6 +188,8 @@
 			files = (
                 D0726085E1A94F02090CD105 /* TerminalVoiceController.swift */,
                 0B8121DCF5A76F2388923872 /* TerminalVoiceControls.swift */,
+                D79204F230D24859A076DB42 /* WindowVoiceControlLayout.swift */,
+                9F274C422CB64551A78A8743 /* WindowAttentionBorder.swift */,
                 0AED52F2777B98C3BC4B2FEF /* TerminalVoiceSubmitSound.swift */,
                 F5E37633A327815C8BE2ACBC /* SpeechCaptureController.swift */,
                 5A584F4F4B41535045454348 /* SpeechCaptureWorker.swift */,

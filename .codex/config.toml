@@ -1,0 +1,6 @@
+# Workspace-local visual tests. Keep the server attached to this checkout.
+[mcp_servers.slopzooka_lab]
+command = "node"
+args = ["scripts/lab-mcp.mjs"]
+cwd = "."
+tool_timeout_sec = 600
