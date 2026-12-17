@@ -188,7 +188,7 @@ final class CompanionClient: NSObject, ObservableObject {
     func start() {
         guard sessionPoll == nil else { return }
         host = defaults.string(forKey: "companionHost") ?? ""
-        if connectionMethod == .localNetwork { browser.searchForServices(ofType: "_slopzooka._tcp.", inDomain: "local.") }
+        if connectionMethod == .localNetwork { browser.searchForServices(ofType: CompanionHealthResponse.bonjourType, inDomain: "local.") }
         sessionPoll = poll { client in
             guard !client.recoveryPaused, !client.isChecking, !client.isPairing else { return }
             if client.current == nil { await client.maybeAutoConnect(candidateHosts: []) }
@@ -213,6 +213,10 @@ final class CompanionClient: NSObject, ObservableObject {
 
     func accept(_ health: CompanionHealthResponse, endpoint: URL, authenticated: Bool,
                 remoteEndpoint: URL? = nil, transport: CompanionTransportRoute? = nil, revision: UUID = UUID()) throws {
+        guard (health.devBuild != nil) == CompanionHealthResponse.isDev else {
+            throw CompanionError(message: CompanionHealthResponse.isDev
+                ? "Connect to SlopZooka Dev on your Mac." : "Open SlopZooka Dev to use this Mac companion.")
+        }
         guard health.protocolVersion == 1 else {
             throw CompanionError(message: "Update the companion and headset app together")
         }
@@ -270,7 +274,7 @@ final class CompanionClient: NSObject, ObservableObject {
         }
         current = nil
         needsPairing = false
-        if method == .localNetwork { browser.searchForServices(ofType: "_slopzooka._tcp.", inDomain: "local.") }
+        if method == .localNetwork { browser.searchForServices(ofType: CompanionHealthResponse.bonjourType, inDomain: "local.") }
         await connect()
     }
 
@@ -308,7 +312,7 @@ final class CompanionClient: NSObject, ObservableObject {
         guard connectionMethod == .localNetwork else { return }
         browser.stop()
         discoveryError = nil
-        browser.searchForServices(ofType: "_slopzooka._tcp.", inDomain: "local.")
+        browser.searchForServices(ofType: CompanionHealthResponse.bonjourType, inDomain: "local.")
     }
 
     private func rememberConnection() {

@@ -13,7 +13,10 @@ struct CompanionPanel: View {
                     Image(nsImage: Self.icon)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("SlopZooka").font(.headline)
+                        Text(CompanionEdition.name).font(.headline)
+                        if let build = CompanionEdition.build {
+                            Text("DEV · " + build.prefix(8)).font(.caption.monospaced().bold()).foregroundStyle(.orange)
+                        }
                         HStack(spacing: 5) {
                             Circle().fill(model.ready ? Color.green : Color.orange).frame(width: 6, height: 6)
                             Text(model.ready ? model.detail : model.state)

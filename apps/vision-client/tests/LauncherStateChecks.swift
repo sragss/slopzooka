@@ -254,6 +254,13 @@ struct LauncherStateChecks {
             try client.accept(health(base: try! client.endpoint(for: accepted!.id), version: 2), endpoint: try! client.endpoint(for: accepted!.id), authenticated: true)
             preconditionFailure("Incompatible protocol must be rejected")
         } catch { precondition(client.current == accepted) }
+        do {
+            let url = try client.endpoint(for: accepted!.id)
+            var otherChannel = health(base: url)
+            otherChannel.devBuild = UUID().uuidString
+            try client.accept(otherChannel, endpoint: url, authenticated: false)
+            preconditionFailure("Prod must reject a Dev companion before pairing")
+        } catch { precondition(client.current == accepted) }
         print("PASS: delayed health and pairing replies cannot overwrite a new selection; incompatible hosts cannot replace the accepted host")
         for sharedHostIdentity in [false, true] {
             try! await catalogSwitchChecks(sharedHostIdentity: sharedHostIdentity)

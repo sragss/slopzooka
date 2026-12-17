@@ -215,7 +215,7 @@ private struct MacConnectionView: View {
                 .accessibilityValue(showManualAddress ? "Expanded" : "Collapsed")
                 if showManualAddress {
                     HStack {
-                        TextField("MacName.local:7777", text: $address)
+                        TextField(CompanionHealthResponse.isDev ? "MacName.local:7780" : "MacName.local:7777", text: $address)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .onSubmit { if canFindMac { selectAddress() } }
                         Button("Find Mac", action: selectAddress).disabled(!canFindMac)
@@ -305,7 +305,7 @@ private struct ConnectionOptionsPage: View {
         ScrollView {
             VStack(spacing: 10) {
                 methodRow(.localNetwork, icon: "wifi")
-                methodRow(.direct, icon: "desktopcomputer")
+                if !CompanionHealthResponse.isDev { methodRow(.direct, icon: "desktopcomputer") }
             }
             .padding(24)
         }

@@ -24,37 +24,73 @@ updating the version in `.swiftlint.yml` and the archive checksum in
 
 ## Run the companion
 
-For companion development, run `pnpm dev:companion` instead of the menu-bar app. This prints the pairing code in Terminal. Open `http://localhost:7777/dashboard` for the desktop dashboard and pair with the same code.
-
-`pnpm dev:companion` also builds the small native transport helper. Set `SLOPZOOKA_DIRECT=0` to omit peer advertising for an isolated fixture or when working only on Local Network behavior. `pnpm --filter @slz/mac-companion build:transport` rebuilds the helper directly. Direct requires macOS 15+; ordinary Local Network remains available on older supported Macs.
-
-`pnpm dev:companion` does **not** restart on source changes. Use `pnpm --filter @slz/mac-companion dev:watch` to restart the HTTP companion on changes while the same session service keeps its terminals running. Terminal-engine changes require an explicit session-service restart, which ends its sessions. Rebuild the Mac app after changing its bundled host or native code.
-
-Keep development separate from your installed app. For example, use a dedicated home and port, and disable the shared dashboard alias:
+From the root of any worktree, run one command.
 
 ```sh
-SLOPZOOKA_HOME="$HOME/.slopzooka-dev" \
-  SLOPZOOKA_PORT=7778 \
-  SLOPZOOKA_PORTLESS=0 \
-  pnpm dev:companion
+pnpm dev:roll
 ```
 
-Open `http://localhost:7778/dashboard` for this instance. In the headset, use manual address entry with your Mac's LAN address and port `7778`.
+This builds the current checkout, including local edits, and replaces the same
+**SlopZooka Dev** Mac app and visionOS simulator app. Install a visionOS runtime
+in Xcode first. Open Simulator and select **SlopZooka Dev** to see the launcher.
+Use the **DEV** menu on the Mac to open the dashboard or get the pairing code.
+Pair once over Local Network. Look for the orange DEV badge in every Dev window.
 
-There is one session service per canonical `SLOPZOOKA_HOME`, independent of the HTTP port. Run only one HTTP companion per home. `/health` identifies development versus packaged code. Set `SLOPZOOKA_BUILD_DIR` to stage an independent Mac app bundle.
+| | slopzooka | slopzooka-dev |
+| --- | --- | --- |
+| Mac app | SlopZooka | ~/Applications/SlopZooka Dev.app |
+| Home | `~/.slopzooka` | `~/.slopzooka-dev` |
+| Dashboard | [7777](http://localhost:7777/dashboard) | [7780](http://localhost:7780/dashboard) |
+| Discovery | `_slopzooka._tcp` | `_slopzooka-dev._tcp` |
+
+- **Mac only** — `pnpm dev:roll --mac` updates just the menu and HTTP host.
+  The older `pnpm dev:companion` is an alias for this. Use the full command to bring both apps up to date.
+- **Physical headset** — only when explicitly requested, use
+  `DEVELOPMENT_TEAM=<team> pnpm dev:roll --device <device-id>` with the
+  [Dev signing setup](docs/vision-pro.md#build-and-run-on-vision-pro).
+  This targets that device in place of the simulator. Never uninstall to update.
+- **Signing** — use a consistent Mac identity (see [signing](docs/mac-companion.md#signing-and-distribution)).
+  Dev disables Direct and the shared Portless alias. Use the Mac's LAN address and port 7780 for manual pairing.
+
+### Rolling with work in flight
+
+Leave the Dev session service running. Each roll replaces the menu and HTTP
+process, then installs the client in place. A short disconnect is expected.
+The command checks the host and service identity and reports the retained PID.
+Check `curl -fsS http://localhost:7780/health` for `devBuild`, `sessionServiceAvailable`
+and `serviceInstanceId`. A retained older engine keeps running old engine code.
+Only after work has drained, use **Settings → Restart Session Service** to adopt
+engine changes. This ends sessions. Keep active checkouts on disk.
+
+If interrupted, **rerun the exact same command**. One install runs at a time.
+Before staging completes it rebuilds. After staging it finishes the recorded
+build, even from a different checkout. Run again for newer edits.
+
+If the service died during the install, the same command checks that the old
+process is gone and its lock is free before starting a replacement. A live
+but unreachable service or a different owner stops the roll. Inspect Dev logs
+before intervening. Never delete the lock or edit the pending install record.
+
+- **Codex and Claude Code** — Open Threads and review the saved history and
+  worktree. Lost terminals and unfinished commands stay interrupted. A tool
+  may already have changed files. Decide what still needs doing before sending
+  a new request.
+- **Coordinated workers** — Dev reconnects to surviving workers and checks their
+  native queues. Check the worker status first. A separate history reader can
+  show an active worker as interrupted. If a worker is unavailable, inspect it
+  before starting anything else. The installer never resubmits its work.
+
+Prod and Dev have independent services, pairings, layouts and preview destinations.
+Agent CLIs can still see the same history on disk. Keep a single writer per
+thread across the desktop app, Prod and Dev. Use separate threads for parallel work.
+Leave any legacy worktree host alone until its work drains. Never move a live
+home, copy credentials, or run a second companion against either home.
 
 ## Reload browser content
 
-For terminal web UI development, keep your development companion running and run
-`pnpm --filter @slz/mac-companion dev:web` in another terminal. The watcher rebuilds
-browser assets without restarting the host or its PTYs. Use **Reload Content** in
-a terminal's actions menu, or **Reload All Window Content** in the launcher's
-connection panel for all visible windows.
-This reloads content inside the same native scenes. Preview reload also refreshes
-its gateway connection while keeping the WebView. Swift changes still require a
-native build; this workflow does not inject Swift code into a running app. The
-packaged Mac app serves its bundled assets, so use the development companion for
-this workflow.
+Use the visual lab for quick iteration. For integrated checks, roll the updated
+bundle and use **Reload Content** or **Reload All Window Content** to refresh
+existing scenes. A source watcher cannot update a signed app's bundled files.
 
 ## Visual lab
 
@@ -458,9 +494,8 @@ WebView use the same generated renderer, so you can reproduce transcript, activi
 Markdown, and artifact rendering bugs in desktop WebKit with the same thread.
 For interactive artifacts, choose **Run preview** and exercise the affected controls.
 
-Use the [development companion](#run-the-companion) and the `dev:web` watcher
-described above, then refresh the Threads page after each change. Rebuild the
-visionOS app to test its bundled assets. Verify changes to the Swift bridge,
+[Roll Dev](#run-the-companion) after changes and refresh the Threads page.
+Verify changes to the Swift bridge,
 native window controls, or the native artifact URL scheme in the native client.
 
 ## Make changes
@@ -583,10 +618,23 @@ pnpm test:mac-app
 
 CI opts into ad-hoc signing with `SLOPZOOKA_SIGN_IDENTITY=-`. Local builds normally use a certificate; see [Mac signing](docs/mac-companion.md#signing-and-distribution). The packaged-app checks use an isolated home and port; they do not enable login startup or modify your live companion. They verify the signed bundle, assets, PTY runtime, supervision, session survival across UI/HTTP restarts, and startup timeout handling.
 
+### Check a Dev roll without a headset
+
+1. In the **DEV** dashboard, open a disposable shell and run
+   `echo "start $$"; sleep 180; echo "done $$"`. Record the PID and
+   `serviceInstanceId` from Dev health.
+2. Run `pnpm dev:roll` from another checkout. To check interruption recovery,
+   interrupt the installer after staging and rerun the same command. Leave
+   the session service and the shell alone.
+3. Check that the menu, dashboard and simulator show DEV. The build ID should
+   change, the service ID should stay the same, and the original shell should
+   print one completion with the same PID. End only that test shell.
+
 ### Physical Vision Pro checks
 
-Follow the [Vision Pro build and signing setup](docs/vision-pro.md#build-and-run-on-vision-pro)
-to provision the headset and the Project Shortcut widget’s shared App Group.
+When a device pass is requested, follow the [Dev signing setup](docs/vision-pro.md#build-and-run-on-vision-pro)
+and [roll Dev](#run-the-companion) to that device. Verify the DEV marks on the
+app, widget, launcher, terminal, thread, preview and Ask windows before testing.
 
 For an isolated Mac notification check, run `pnpm test:terminal-notifications`.
 This builds a small native app around the production terminal renderer, WebView
@@ -644,7 +692,7 @@ covers installation, scenario controls, and model checks.
 
 ### Native window preview development
 
-The experimental capture provider is built by `pnpm dev:companion` and Mac app
+The experimental capture provider is built by `pnpm dev:roll` and Mac app
 packaging. The frontend catalog starts it on demand. Use an isolated companion
 home/port for development. A development shell's Screen Recording grant does
 not establish the final signed app's grant.

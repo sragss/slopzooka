@@ -1,6 +1,9 @@
 import Foundation
 
 struct CompanionHealthResponse: Decodable, Equatable {
+    static let isDev = Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true
+    static let bonjourType = isDev ? "_slopzooka-dev._tcp." : "_slopzooka._tcp."
+    var devBuild: String? = nil
     let hostId: String
     let paired: Bool
     let protocolVersion: Int

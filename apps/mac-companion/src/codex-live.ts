@@ -1,3 +1,4 @@
+import { type DevRecovery, reconcile, NotSent } from "./dev-recovery.js";
 import { forkCodexWorktree } from "./codex-worktrees.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Express } from "express";
@@ -117,6 +118,7 @@ export class LiveCodex {
       hasTerminalWriter: (id: string) => Promise<boolean>;
     },
     private readonly environment: NodeJS.ProcessEnv = process.env,
+    private readonly recovery?: DevRecovery,
   ) {
     this.history = new CodexThreads(logger, environment);
   }
@@ -199,6 +201,7 @@ export class LiveCodex {
       this.runs.size + this.creating >= liveThreadLimit
     )
       throw new ServiceError("The live thread limit was reached.", 409);
+    this.recovery?.claim("thread-launch", requestID);
     const connection = this.rpc();
     this.creating++;
     const result = (
@@ -362,6 +365,13 @@ export class LiveCodex {
     }
     if (this.terminals.hasCodexTerminal(thread.id))
       throw terminalWriterConflict();
+    if (this.recovery?.claimed(thread.id, requestId))
+      return reconcile(thread.id, requestId, () =>
+        this.rpc().request("thread/read", {
+          threadId: thread.id,
+          includeTurns: true,
+        }),
+      );
     const active = existing?.turn;
     if (active && !allowSteering)
       throw new ServiceError(
@@ -381,7 +391,8 @@ export class LiveCodex {
       : this.sendTurn(run, turn);
     run.actions.set(requestId, { fingerprint, result });
     void result.catch((error) => {
-      if (definitive(error)) run.actions.delete(requestId);
+      if (error instanceof NotSent || definitive(error))
+        run.actions.delete(requestId);
     });
     return result;
   }
@@ -393,6 +404,7 @@ export class LiveCodex {
     this.changed(run);
     try {
       await this.ensureAttached(run);
+      this.recovery?.claim(run.thread.id, requestId);
       await this.rpc().request("turn/start", {
         threadId: run.thread.id,
         clientUserMessageId: requestId,
@@ -424,6 +436,7 @@ export class LiveCodex {
     requestID: string,
     text: string,
   ): Promise<void> {
+    this.recovery?.claim(run.thread.id, requestID);
     await this.rpc().request("turn/steer", {
       threadId: run.thread.id,
       expectedTurnId: turnID,

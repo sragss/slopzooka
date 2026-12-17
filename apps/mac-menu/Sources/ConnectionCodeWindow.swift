@@ -58,7 +58,7 @@ private struct ConnectionCodeView: View {
                     .font(.system(size: 48, weight: .medium, design: .monospaced))
                     .tracking(8)
                     .accessibilityLabel("Connection code \(model.code.map(String.init).joined(separator: " "))")
-                Text("Enter these four digits in SlopZooka on your headset.")
+                Text("Enter these four digits in \(CompanionEdition.name) on your headset.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             .frame(maxHeight: .infinity)

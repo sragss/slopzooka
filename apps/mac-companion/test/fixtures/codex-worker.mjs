@@ -31,6 +31,7 @@ if (!process.argv.includes('app-server')) {
     if(!m.method){if(m.id===question){log({event:'approval',decision:m.result?.decision});finish(active,m.result?.decision==='accept'?'completed':'interrupted');}return;}
     if(m.id===undefined)return;
     const reply=result=>ws.send(JSON.stringify({id:m.id,result}));
+    if(m.method==='thread/loaded/list')return reply({data:[thread.id]});
     if(m.method==='initialize')return reply({});
     if(m.method==='thread/resume'&&rejectResume){rejectResume=false;log({event:'resume-rejected'});return ws.send(JSON.stringify({id:m.id,error:{code:-1,message:'transient resume failure'}}));}
     if(m.method==='thread/start'||m.method==='thread/resume'||m.method==='thread/read')return reply({thread});

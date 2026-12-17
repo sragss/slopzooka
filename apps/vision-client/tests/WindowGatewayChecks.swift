@@ -232,6 +232,15 @@ struct WindowGatewayChecks {
         defer { CompanionTestPreferences.clean() }
         let suite = "WindowGatewayChecks.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
+        let oldBuild = UUID().uuidString, newBuild = UUID().uuidString
+        precondition(!SceneReplacement(build: oldBuild, defaults: defaults).covers([nil]))
+        let replacement = SceneReplacement(build: newBuild, defaults: defaults, now: 0)
+        precondition(replacement.covers([oldBuild], now: 1))
+        precondition(!replacement.covers([newBuild], now: 1))
+        precondition(!replacement.covers([nil], now: 1))
+        precondition(!replacement.covers([oldBuild, oldBuild], now: 1))
+        precondition(!replacement.covers([oldBuild], now: 90))
+        precondition(!SceneReplacement(build: newBuild, defaults: defaults).covers([oldBuild]))
         defer { defaults.removePersistentDomain(forName: suite) }
         let base = URL(string: "http://fixture.invalid:7777")!
         let hostID = "host-1"
@@ -298,7 +307,8 @@ struct WindowGatewayChecks {
         precondition(Set(afterLostReply.windows(hostID: hostID)) == Set([terminal, preview]), "Retry rebases only local intent, preserving other saved windows")
         print("PASS: restart, in-flight close, lost replies, host isolation, and revision conflicts preserve intent")
 
-        let gateway = WindowGateway(persistence: WindowPersistence(defaults: defaults), client: Fixture.api)
+        let gatewayStore = WindowPersistence(defaults: defaults)
+        let gateway = WindowGateway(persistence: gatewayStore, client: Fixture.api)
         var opened: [String] = []
         var dismissed: [String] = []
         let presenterID = UUID()
@@ -388,6 +398,8 @@ struct WindowGatewayChecks {
         precondition(gateway.terminalSessions.first?.isPresented == false)
         precondition(gateway.terminalSessions.first?.isFocused == false)
         precondition(gateway.terminalSessions.first?.lastFocusedAt == lastFocused, "Catalog refresh does not reset scene activity")
+        gateway.discardScene(WindowReference(hostID: hostID, window: preview), remainingScenes: [], replacing: true)
+        precondition(gatewayStore.windows(hostID: hostID).count == 2)
         gateway.discardScene(WindowReference(hostID: hostID, window: preview), remainingScenes: [])
         await until { Fixture.layouts[base.host!]!.windows.count == 1 }
         precondition(dismissed.isEmpty, "System discard must not recursively request another dismissal")

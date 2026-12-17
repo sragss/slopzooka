@@ -1,8 +1,9 @@
 import Foundation
 
 struct LauncherWidgetProject: Hashable, Sendable {
-    static let launcherURL = URL(string: "slopzooka://launcher")!
-    static let sceneMatch = "slopzooka://launcher"
+    static let isDev = Bundle.main.bundleIdentifier?.split(separator: ".").contains("dev") == true
+    static let sceneMatch = isDev ? "slopzooka-dev://launcher" : "slopzooka://launcher"
+    static let launcherURL = URL(string: sceneMatch)!
 
     let hostID: String
     let repository: String
@@ -46,7 +47,7 @@ struct LauncherWidgetProject: Hashable, Sendable {
 
 /// Only launcher repository names and the stable Mac ID cross into the extension.
 struct LauncherWidgetCatalog: Codable, Equatable {
-    private static let groupID = "group.com.samragsdale.SlopZooka"
+    private static let groupID = "group.com.samragsdale.SlopZooka" + (LauncherWidgetProject.isDev ? ".dev" : "")
     static var sharedFile: URL? {
         #if os(visionOS)
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID)?

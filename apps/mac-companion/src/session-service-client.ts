@@ -88,11 +88,17 @@ export class SessionServiceClient {
       );
     return info;
   }
-  async connectOrStart(): Promise<ServiceInfo> {
+  async connectOrStart(expectedOwner?: string): Promise<ServiceInfo> {
     try {
-      return await this.info();
+      const info = await this.info();
+      if (expectedOwner && info.instanceId !== expectedOwner)
+        throw new ServiceError(
+          "The original session service is unavailable.",
+          503,
+        );
+      return info;
     } catch (error) {
-      if (!absent(error)) throw error;
+      if (expectedOwner || !absent(error)) throw error;
     }
     const runtime = await this.installRuntime();
     const { id } = JSON.parse(
@@ -128,6 +134,7 @@ export class SessionServiceClient {
             HOME: process.env.HOME,
             SHELL: process.env.SHELL,
             CODEX_HOME: process.env.CODEX_HOME,
+            SLOPZOOKA_DEV_BUILD: process.env.SLOPZOOKA_DEV_BUILD,
             SLOPZOOKA_CODEX_COMMAND: process.env.SLOPZOOKA_CODEX_COMMAND,
             SLOPZOOKA_DIAGNOSTICS_DIR: resolveLogDir(this.home),
             SLOPZOOKA_DIAGNOSTICS_ROLE: "session-service",

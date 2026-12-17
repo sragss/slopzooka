@@ -510,7 +510,11 @@ final class WindowGateway: ObservableObject {
     }
     // Native discard may arrive on the next launch. A replacement can still be
     // archived, so the adapter supplies all surviving OS sessions, not just views.
-    func discardScene(_ reference: WindowReference, remainingScenes: Set<WindowReference>) {
+    func discardScene(_ reference: WindowReference, remainingScenes: Set<WindowReference>, replacing: Bool = false) {
+        if replacing {
+            log.info("scene.discard.replaced", ["windowId": reference.window.id])
+            return
+        }
         guard !remainingScenes.contains(reference) else {
             log.info("scene.discard.superseded", ["windowId": reference.window.id, "hostId": reference.hostID])
             return
@@ -807,5 +811,27 @@ final class WindowGateway: ObservableObject {
         guard let resolved = url.url else { throw URLError(.badURL) }
         return PreviewWindowPayload(id: record.id, title: result.frontend.displayTitle,
             urlString: resolved.absoluteString, certificateAuthority: result.certificateAuthority, usesGateway: usesGateway)
+    }
+}
+
+/// Only the first launch of a different Dev build can receive replacement
+/// discards. Native scene metadata identifies the old session. Pending closes
+/// remain authoritative in WindowPersistence and are never cleared here.
+struct SceneReplacement {
+    private let previous: UUID?
+    private let deadline: TimeInterval
+
+    init(build: String?, defaults: UserDefaults, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        let key = "slopzooka.dev.previousBuild"
+        let old = defaults.string(forKey: key).flatMap(UUID.init(uuidString:))
+        let current = build.flatMap(UUID.init(uuidString:))
+        previous = current != nil && old != current ? old : nil
+        deadline = now + 90
+        if let current { defaults.set(current.uuidString, forKey: key) }
+    }
+
+    func covers(_ builds: [String?], now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        guard let previous, now < deadline, builds.count == 1, let stamp = builds[0] else { return false }
+        return UUID(uuidString: stamp) == previous
     }
 }

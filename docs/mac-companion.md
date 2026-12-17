@@ -5,8 +5,8 @@
 ## Build and install
 
 Build on macOS with Node.js 22+, pnpm 10.28.0, and Xcode's macOS toolchain. The
-visionOS SDK is for the headset build. For a source companion you can try
-without signing, use the [Mac-only quickstart](../README.md#mac-only-quickstart).
+visionOS SDK is for the headset build. For development, use the
+[Dev roll command](../CONTRIBUTING.md#run-the-companion). The instructions below build Prod.
 
 ```sh
 pnpm install
@@ -24,6 +24,11 @@ The app bundles Node, production dependencies (including native PTY support), an
 Closing the menu or choosing **Quit** leaves terminal sessions and their processes running. The menu owns the HTTP companion; its private parent/child pipe stops that companion if the UI exits or crashes. A separate local session service owns the PTYs and screens, so reopening the menu or restarting the HTTP companion reconnects to the same sessions. **Settings → Restart Companion** is safe for running terminals. **Restart Session Service** and **End All Sessions and Stop Service** explicitly end sessions and their descendants after confirmation.
 
 A companion crash triggers bounded restart attempts without restarting the session service. A host that never finishes startup is stopped after 15 seconds, with force termination five seconds later if it ignores shutdown; the UI remains available to retry. A pre-existing companion on the same port is left alone: stop the Terminal-launched host before switching to the app. Pairing credentials remain in the same `~/.slopzooka` store.
+
+If the Dev session service dies during an install, [rerun the same roll](../CONTRIBUTING.md#rolling-with-work-in-flight).
+Review interrupted Codex and Claude Code turns in Threads. Coordinated workers
+may still be running, even when history reports an interruption. Check their
+status and queued tasks before retrying anything.
 
 ## Signing and distribution
 
@@ -64,8 +69,7 @@ apply when you launch from that session.
 | `SLOPZOOKA_DIRECT` | Set `0` to disable Direct to Mac advertising |
 | `SLOPZOOKA_PORTLESS` | Set `0` to disable the optional dashboard alias |
 
-Use the [isolated development setup](../CONTRIBUTING.md#run-the-companion) when
-running a source companion beside the installed app.
+Dev fixes its own home, port and discovery identity. [Roll it in place](../CONTRIBUTING.md#run-the-companion).
 
 ## Optional integrations
 
@@ -223,8 +227,7 @@ stay out of SlopZooka diagnostics.
 ## Diagnostics
 
 **Settings → View Logs** opens `SLOPZOOKA_HOME/logs` (default
-`~/.slopzooka/logs`). Each home owns its logs; use a separate `SLOPZOOKA_HOME` for
-development or another isolated instance. The former `SLOPZOOKA_LOG_DIR` override
+`~/.slopzooka/logs`). Dev logs live in `~/.slopzooka-dev/logs`. The former `SLOPZOOKA_LOG_DIR` override
 is no longer used.
 
 Companion, session-service, and menu logs use separate rotating JSONL files in
@@ -488,16 +491,15 @@ A laptop Codex session with the MCP installed discovers registered pairings each
 time it calls `preview_list`. Open the headset launcher once so the companion
 can register its pairing through window-layout sync. If several pairings are
 ready, choose one with `preview_list(destination)`. Later operations use the
-destination encoded in the tool's handle. An isolated development companion
-can opt into that shared registry by setting
-`SLOPZOOKA_PREVIEW_REGISTRY="$HOME/.slopzooka/preview-destinations"` at launch.
+destination encoded in the tool's handle. Dev uses its own registry at
+`~/.slopzooka-dev/preview-destinations`. Keep the two registries separate.
 
 For a manually configured MCP that needs a private fallback pairing, create an
 owner-only JSON file (`chmod 600`).
 
 ```json
 {
-  "origin": "http://127.0.0.1:7778",
+  "origin": "http://127.0.0.1:7780",
   "hostId": "<paired companion UUID>",
   "clientId": "<existing headset client UUID>",
   "token": "<credential issued by that companion's pairing flow>"

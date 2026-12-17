@@ -21,6 +21,9 @@ const publicPaths = new Set([
 
 export class Pairing {
   readonly hostId: string;
+  private readonly cookieName = process.env.SLOPZOOKA_DEV_BUILD
+    ? "slz_dev_session"
+    : "slz_session";
   private currentCode = "";
   private codeExpires = 0;
   get code(): string {
@@ -252,8 +255,8 @@ export class Pairing {
       req.headers.cookie
         ?.split(";")
         .map((x) => x.trim())
-        .find((x) => x.startsWith("slz_session="))
-        ?.slice(12) ?? ""
+        .find((x) => x.startsWith(this.cookieName + "="))
+        ?.slice(this.cookieName.length + 1) ?? ""
     );
   }
   private digest(token: string): string {
@@ -264,7 +267,7 @@ export class Pairing {
     res: import("express").Response,
     token: string,
   ): void {
-    res.cookie("slz_session", token, {
+    res.cookie(this.cookieName, token, {
       httpOnly: true,
       secure: this.secureProxy(req),
       sameSite: "strict",

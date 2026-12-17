@@ -10,6 +10,15 @@ struct WindowScene<Content: View>: View {
 
     var body: some View {
         content()
+            .overlay(alignment: .bottomLeading) {
+                if CompanionHealthResponse.isDev {
+                    Label("DEV", systemImage: "flask.fill")
+                        .font(.caption2.bold()).foregroundStyle(.black)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .background(.orange, in: Capsule()).padding(14)
+                        .allowsHitTesting(false).accessibilityLabel("Development build")
+                }
+            }
             .background(SceneIdentity(reference: id.flatMap { windows.reference(for: $0) }, onRestore: windows.remember))
             .modifier(SceneActions(windows: windows, id: id, isCoordinator: isCoordinator))
     }
@@ -105,6 +114,9 @@ struct ImmersiveWorkspaceControl: View {
     }
 }
 
+private let buildKey = "SlopZooka.sceneBuild"
+private let currentBuild = Bundle.main.object(forInfoDictionaryKey: "SlopZookaDevBuild") as? String
+
 private let referenceKey = "SlopZooka.windowReference.v1"
 
 private struct SceneIdentity: UIViewRepresentable {
@@ -134,9 +146,11 @@ private struct SceneIdentity: UIViewRepresentable {
             }
             guard let data = try? JSONEncoder().encode(reference) else { return }
             // Polling/notification redraws are not scene identity changes.
-            guard session.userInfo?[referenceKey] as? Data != data else { return }
+            guard session.userInfo?[referenceKey] as? Data != data ||
+                session.userInfo?[buildKey] as? String != currentBuild else { return }
             var info = session.userInfo ?? [:]
             info[referenceKey] = data
+            info[buildKey] = currentBuild
             session.userInfo = info
         }
     }
@@ -146,7 +160,10 @@ final class WindowApplicationDelegate: NSObject, UIApplicationDelegate {
     let windows: WindowGateway
     let voice: TerminalVoiceController
 
+    private let replacement: SceneReplacement
+
     override init() {
+        replacement = SceneReplacement(build: currentBuild, defaults: .standard)
         let windows = WindowGateway()
         self.windows = windows
         voice = TerminalVoiceController(capture: SpeechCaptureController(),
@@ -200,7 +217,8 @@ final class WindowApplicationDelegate: NSObject, UIApplicationDelegate {
             "surviving": String(surviving.count), "archived": String(surviving.filter { $0.scene == nil }.count),
             "identified": String(remaining.count)])
         for window in Set(sessions.compactMap(reference)) {
-            windows.discardScene(window, remainingScenes: remaining)
+            let builds = sessions.filter { reference($0) == window }.map { $0.userInfo?[buildKey] as? String }
+            windows.discardScene(window, remainingScenes: remaining, replacing: replacement.covers(builds))
         }
     }
 }

@@ -4,7 +4,14 @@
 
 ## Build and run on Vision Pro
 
-Open `apps/vision-client/SlopZooka/SlopZooka.xcodeproj` in Xcode with visionOS
+For development [roll Dev in place](../CONTRIBUTING.md#run-the-companion).
+The **SlopZooka Dev** launcher, widget and windows carry DEV marks. Use the
+**DEV** Mac menu and Local Network. For hardware, provision the app
+`com.samragsdale.SlopZooka.dev`, its `.LauncherWidget` extension and the
+`group.com.samragsdale.SlopZooka.dev` App Group under the same team.
+Keep the team and IDs stable across installs.
+
+For Prod, open `apps/vision-client/SlopZooka/SlopZooka.xcodeproj` in Xcode with visionOS
 platform support installed. Select the **SlopZooka** scheme. For a quick build
 check, choose a Vision Pro simulator. Follow these steps for a physical headset.
 
@@ -28,7 +35,7 @@ check, choose a Vision Pro simulator. Follow these steps for a physical headset.
 
 ## Connect to your Mac
 
-With the companion running, choose a nearby Mac in **Connect to a Mac**, or enter its address manually. The launcher uses the Mac’s computer name. If nearby Macs share a name, the picker also shows their connection addresses. The app tries discovered addresses for the selected Mac in order. If pairing is needed, the launcher opens the number pad. Enter the four-digit code from the Mac menu or the development companion’s Terminal output. The headset submits it automatically, stores the pairing in Keychain, and uses the saved connection method on later launches.
+With the companion running, choose a nearby Mac in **Connect to a Mac**, or enter its address manually. The launcher uses the Mac’s computer name. If nearby Macs share a name, the picker also shows their connection addresses. The app tries discovered addresses for the selected Mac in order. If pairing is needed, the launcher opens the number pad. Enter the four-digit code from the matching Mac menu. The headset submits it automatically, stores the pairing in Keychain, and uses the saved connection method on later launches.
 
 The display dismisses after 45 seconds, successful pairing, or an authenticated reconnection by the device that requested it. Late display requests from a recently connected device do not reopen the prompt; other devices can still pair. Repeated display requests are limited to once per minute. Manual host/IP entry remains available behind Enter address manually. A verified IP is never rewritten into an untested hostname.
 

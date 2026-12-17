@@ -36,6 +36,9 @@ if (!signingIdentity) {
 console.log(
   `Signing companion with ${signingIdentity === "-" ? "ad-hoc identity (permissions may reset)" : signingIdentity}`,
 );
+const devBuild = process.env.SLOPZOOKA_BUILD_ID;
+if (devBuild && !/^[0-9a-f-]{36}$/.test(devBuild))
+  throw new Error("Invalid Dev build ID");
 const destination = path.resolve(
   process.env.SLOPZOOKA_BUILD_DIR ?? path.join(root, "build/mac-app"),
 );
@@ -128,6 +131,35 @@ try {
     path.join(source, "Info.plist"),
     path.join(app, "Contents/Info.plist"),
   );
+  if (devBuild) {
+    const plist = path.join(app, "Contents/Info.plist");
+    for (const [key, value] of Object.entries({
+      CFBundleIdentifier: "com.slopzooka.companion.dev",
+      CFBundleName: "SlopZooka Dev",
+      CFBundleDisplayName: "SlopZooka Dev",
+    })) run("plutil", ["-replace", key, "-string", value, plist]);
+    run("plutil", ["-replace", "NSBonjourServices", "-json", '["_slopzooka-dev._tcp"]', plist]);
+    run("plutil", ["-insert", "SlopZookaDevBuild", "-string", devBuild, plist]);
+
+    // Use the page's own stylesheet so the Threads CSP stays intact.
+    const web = path.join(resources, "host/public");
+    const badge = `
+body::after {
+  content: "DEV"; position: fixed; left: 10px; bottom: 8px;
+  z-index: 2147483647; pointer-events: none;
+  background: #ffb14a; color: #201508; border-radius: 9px;
+  padding: 3px 7px; font: 800 10px system-ui; letter-spacing: 1px;
+}
+`;
+    for (const [page, style] of Object.entries({
+      index: "harness", terminal: "terminal", "bug-report": "bug-report", "thread/index": "thread/ui",
+    })) {
+      const html = path.join(web, page + ".html");
+      const text = await fs.readFile(html, "utf8");
+      await fs.writeFile(html, text.replace("<title>", "<title>DEV · "));
+      await fs.appendFile(path.join(web, style + ".css"), badge);
+    }
+  }
   const sources = await swiftSources(path.join(source, "Sources"));
   sources.push(...sharedSources);
   const target = `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macosx13.0`;
@@ -146,6 +178,7 @@ try {
   ]);
   run("xcrun", [
     "swiftc",
+    ...(devBuild ? ["-D", "SLOPZOOKA_DEV"] : []),
     path.join(source, "Sources/CompanionIcon.swift"),
     path.join(source, "render-icon.swift"),
     "-o",
@@ -179,8 +212,9 @@ try {
   }
   if (hadPrevious) await fs.rm(previous, { recursive: true, force: true });
   console.log(
-    `Built ${path.join(destination, "SlopZooka.app")}\nMove it to Applications, then open it. No Node/pnpm installation is needed to run the app.`,
+    `Built ${path.join(destination, "SlopZooka.app")}`,
   );
+  if (!devBuild) console.log("Move it to Applications, then open it. No Node/pnpm installation is needed to run the app.");
 } finally {
   await fs.rm(build, { recursive: true, force: true });
 }

@@ -1,3 +1,4 @@
+import { DevRecovery } from "../src/dev-recovery.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -20,7 +21,13 @@ test(
   async () => {
     const home = await fs.mkdtemp("/tmp/slz-worker-test-");
     const manager = new SessionManager(log);
-    const workers = new CodexWorkers(home, manager, log, async () => []);
+    const workers = new CodexWorkers(
+      home,
+      manager,
+      log,
+      undefined,
+      async () => [],
+    );
     const sessionId = randomUUID();
     const launch: WorkerLaunch = {
       nativeControl: true,
@@ -253,3 +260,86 @@ test(
     }
   },
 );
+
+test("service replacement rejoins the original worker without replaying either delivery", async () => {
+  const home = await fs.mkdtemp("/tmp/slz-rejoin-");
+  const first = new SessionManager(log),
+    next = new SessionManager(log);
+  const recovery = new DevRecovery(home);
+  const store = recovery.bindings;
+  const old = new CodexWorkers(home, first, log, recovery);
+  const fresh = new CodexWorkers(home, next, log, recovery);
+  const id = randomUUID();
+  const launch: WorkerLaunch = {
+    session: {
+      id,
+      workspaceId: "fixture",
+      cwd: home,
+      profile: "codex",
+      environment: {
+        HOME: process.env.HOME!,
+        PATH: process.env.PATH!,
+        SHELL: "/bin/sh",
+        PRIVATE: "private-marker",
+      },
+    },
+    executable: path.resolve(import.meta.dirname, "fixtures/codex-worker.mjs"),
+    clientId: client,
+    task: "hold initial",
+    previewCommand: process.execPath,
+    previewArgs: [],
+    previewConfig: home + "/unused",
+  };
+  const queue = {
+    requestId: randomUUID(),
+    mode: "queue" as const,
+    text: "queued text",
+  };
+  try {
+    await old.restore();
+    const original = await old.start(launch);
+    await old.submit(id, queue);
+    await first.stop();
+    const [name] = await fs.readdir(store);
+    const raw = await fs.readFile(path.join(store, name!), "utf8");
+    assert.doesNotMatch(raw, /private-marker|hold initial|queued text/);
+    // A reachable socket with a different thread is not a recovery target.
+    const stale = new CodexWorkers(home, next, log, recovery);
+    await fs.writeFile(
+      path.join(store, name!),
+      JSON.stringify({ ...JSON.parse(raw), threadId: randomUUID() }),
+    );
+    await stale.restore();
+    assert.equal((await stale.start(launch)).status, "unavailable");
+    await assert.rejects(stale.submit(id, queue), { statusCode: 409 });
+    assert.equal(next.summaries().length, 0);
+    await stale.end(id);
+    await fs.writeFile(path.join(store, name!), raw);
+    await fresh.restore();
+    const restored = await fresh.start(launch);
+    assert.equal(restored.threadId, original.threadId);
+    assert.equal(restored.turnId, original.turnId);
+    assert.deepEqual(
+      restored.deliveries.map((d) => d.status),
+      ["running", "queued"],
+    );
+    assert.equal(next.summaries().length, 1);
+    await fresh.submit(id, queue);
+    await assert.rejects(
+      fresh.submit(id, { ...queue, text: "different" }),
+      /different input/,
+    );
+    const events = (await fs.readFile(home + "/effects.jsonl", "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).event);
+    for (const event of ["start", "queue"])
+      assert.equal(events.filter((e) => e === event).length, 1);
+  } finally {
+    await fresh.close();
+    await old.close();
+    await next.stop();
+    await first.stop();
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});

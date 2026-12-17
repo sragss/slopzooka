@@ -4,6 +4,31 @@
 
 The Mac owns worktrees and terminal processes. The headset owns native presentation and input. The HTTP companion connects them; a separate local session service keeps terminals alive when the companion restarts.
 
+## Dev deployments
+
+[`scripts/roll-dev.mjs`](../scripts/roll-dev.mjs) owns the [Dev install](../CONTRIBUTING.md#run-the-companion).
+A per-user lock serializes checkouts. A staged build UUID and the prior service
+identity in `~/.slopzooka-dev/deployment/install.json` allow interrupted installs
+to resume. The service owns PTYs. A coordinated Codex backend can outlive
+the service. Dev stores its socket, PID, launch identity, paths, thread and
+request IDs and fingerprints in private `worker-bindings` files before dispatch.
+`CodexWorkers` checks the process and loaded thread on the original socket,
+then uses its normal reconnect path to read native turns and queued deliveries.
+Only the terminal view is recreated. An unverified backend stays unavailable.
+Never infer a dead writer from a saved transcript.
+
+Dev reserves agent launch and Codex send IDs with hashed files under
+`send-receipts`. A repeat after a crash can read history or return a conflict.
+Neither path sends input. These guarantees rely on stable request IDs and an
+intact Dev home. Never persist task text, launch environments or credentials
+in recovery records.
+
+The scene adapter stamps restored references with the build ID. On the first
+launch of a replacement, a single matching prior-build discard within 90 seconds
+preserves the desired window. Explicit closes still go through WindowGateway.
+A delayed OS discard alone cannot prove the user's intent. Verify placement and
+close behavior on hardware before relying on this heuristic.
+
 ## Repo map
 
 | Path                                                | Responsibility                                                                  |

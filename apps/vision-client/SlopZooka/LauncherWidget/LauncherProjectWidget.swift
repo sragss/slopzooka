@@ -67,6 +67,12 @@ private struct ProjectWidgetView: View {
 
     var body: some View {
         layout
+            .overlay(alignment: .bottomLeading) {
+                if LauncherWidgetProject.isDev {
+                    Text("DEV").font(.caption2.bold()).foregroundStyle(.black).padding(4)
+                        .background(.orange, in: Capsule()).allowsHitTesting(false)
+                }
+            }
             .containerBackground(.clear, for: .widget)
             .widgetURL(entry.project?.url ?? LauncherWidgetProject.launcherURL)
             .accessibilityElement(children: .ignore)
@@ -132,7 +138,7 @@ struct LauncherProjectWidget: Widget {
         AppIntentConfiguration(kind: "LauncherProject", intent: ChooseLauncherProject.self, provider: ProjectProvider()) { entry in
             ProjectWidgetView(entry: entry)
         }
-        .configurationDisplayName("Project Shortcut")
+        .configurationDisplayName(LauncherWidgetProject.isDev ? "Project Shortcut Dev" : "Project Shortcut")
         .description("Pin a shortcut to a project in the SlopZooka launcher.")
         .supportedFamilies(families)
     }

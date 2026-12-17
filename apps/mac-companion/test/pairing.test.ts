@@ -285,3 +285,35 @@ test("desktop sign-in links are single-use, short-lived, origin-bound, and keep 
     "browser authorization survives companion restarts",
   );
 });
+
+test("Dev and Prod dashboard cookies coexist on localhost", async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "slz-cookie-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const previous = process.env.SLOPZOOKA_DEV_BUILD;
+  process.env.SLOPZOOKA_DEV_BUILD = "test";
+  const pairing = new Pairing(home, () => undefined);
+  if (previous === undefined) delete process.env.SLOPZOOKA_DEV_BUILD;
+  else process.env.SLOPZOOKA_DEV_BUILD = previous;
+  const app = express();
+  app.use(express.json());
+  pairing.install(app);
+  app.get("/private", (_req, res) => res.end());
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const response = await fetch(base + "/api/pair", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: pairing.code }),
+  });
+  const cookie = response.headers.get("set-cookie")?.split(";")[0] ?? "";
+  assert.ok(cookie.startsWith("slz_dev_session="));
+  const status = async (cookie: string) =>
+    (await fetch(base + "/private", { headers: { cookie } })).status;
+  assert.equal(await status("slz_session=other; " + cookie), 200);
+  assert.equal(
+    await status(cookie.replace("slz_dev_session", "slz_session")),
+    401,
+  );
+});
