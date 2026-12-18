@@ -1,5 +1,7 @@
 import { installedNativeCua } from "./installed-cua.js";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { writeFileSync, renameSync } from "node:fs";
+import type { DevRecovery } from "./dev-recovery.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -72,13 +74,28 @@ type NativeThread = {
   turns?: NativeTurn[];
 };
 type QueueEntry = { id: string; clientUserMessageId: string };
-type Worker = {
-  launch: WorkerLaunch;
+// Only persist routing and idempotency information. Never serialize launch
+// environments, prompts, approvals, results or preview credentials.
+type WorkerIdentity = {
+  sessionId: string;
+  workspaceId: string;
+  cwd: string;
+  executable: string;
+  clientId: string;
   fingerprint: string;
-  state: WorkerState;
+  socket: string;
+};
+type Binding = WorkerIdentity & {
+  pid: number;
+  threadId: string;
+  requests: [string, string][];
+};
+type Worker = {
+  identity: WorkerIdentity;
+  pid?: number;
+  state: Omit<WorkerState, "deliveries">;
   child?: ChildProcess;
   rpc?: CodexRPC;
-  socket: string;
   ready: Promise<void>;
   tail: Promise<unknown>;
   submissions: Map<string, { payload: string; delivery: Delivery }>;
@@ -86,6 +103,12 @@ type Worker = {
   stopped: boolean;
 };
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+function deliveryStatus(status: string): Delivery["status"] {
+  if (status === "inProgress") return "running";
+  if (status === "completed" || status === "interrupted") return status;
+  return "failed";
+}
+
 const input = (text: string) => [{ type: "text", text }];
 const fingerprint = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -97,13 +120,14 @@ export class CodexWorkers {
     private directory: string,
     private sessions: SessionManager,
     private logger: Logger,
+    private recovery?: DevRecovery,
     private nativeRuntime: typeof installedNativeCua = installedNativeCua,
   ) {}
   async start(launch: WorkerLaunch): Promise<WorkerState> {
     const id = launch.session.id;
     let worker = this.workers.get(id);
     const signature = fingerprint(launch);
-    if (worker && worker.fingerprint !== signature)
+    if (worker && worker.identity.fingerprint !== signature)
       throw new ServiceError("Worker ID already used for another launch", 409);
     if (!worker) {
       if (this.workers.size >= MAX_COORDINATED_WORKERS)
@@ -111,23 +135,17 @@ export class CodexWorkers {
           `All ${MAX_COORDINATED_WORKERS} coordinated worker slots are in use on this Mac. End a session you no longer need, then retry in the existing worktree.`,
           409,
         );
-      worker = {
-        launch,
+      this.recovery?.claim("worker-launch", id);
+      worker = this.register({
+        clientId: launch.clientId,
         fingerprint: signature,
-        state: {
-          sessionId: id,
-          workspaceId: launch.session.workspaceId,
-          status: "starting",
-          deliveries: [],
-        },
+        sessionId: id,
+        workspaceId: launch.session.workspaceId,
+        cwd: launch.session.cwd,
+        executable: launch.executable,
         socket: path.join(this.directory, `w-${randomUUID().slice(0, 8)}.sock`),
-        ready: Promise.resolve(),
-        tail: Promise.resolve(),
-        submissions: new Map(),
-        stopped: false,
-      };
-      this.workers.set(id, worker);
-      worker.ready = this.boot(worker).catch(async (error: unknown) => {
+      });
+      worker.ready = this.boot(worker, launch).catch(async (error: unknown) => {
         worker!.state.status = "failed";
         worker!.state.error =
           error instanceof ServiceError
@@ -146,8 +164,84 @@ export class CodexWorkers {
     await worker.ready;
     return this.snapshot(worker);
   }
-  private async boot(w: Worker) {
-    const launch = w.launch;
+  private register(
+    identity: WorkerIdentity,
+    requests: Binding["requests"] = [],
+  ) {
+    const { sessionId, workspaceId } = identity;
+    const w: Worker = {
+      identity,
+      state: { sessionId, workspaceId, status: "starting" },
+      ready: Promise.resolve(),
+      tail: Promise.resolve(),
+      submissions: new Map(
+        requests.map(([requestId, payload]) => [
+          requestId,
+          { payload, delivery: { requestId, status: "uncertain" } },
+        ]),
+      ),
+      stopped: false,
+    };
+    this.workers.set(sessionId, w);
+    return w;
+  }
+
+  // Persist the reservation before dispatch. Rebuild delivery status only from
+  // the owner's native queue and turns. Never resubmit missing requests.
+  private save(w: Worker, next?: [string, string]) {
+    if (!this.recovery) return;
+    // The launch ID and fingerprint are already in the worker identity.
+    const requests: Binding["requests"] = [];
+    for (const [id, { payload }] of w.submissions)
+      if (id !== w.identity.sessionId) requests.push([id, payload]);
+    if (next) requests.push(next);
+    const binding: Binding = {
+      ...w.identity,
+      pid: w.pid!,
+      threadId: w.state.threadId!,
+      requests,
+    };
+    const file = this.recovery.bindingFile(w.identity.socket);
+    writeFileSync(file + ".tmp", JSON.stringify(binding), {
+      mode: 0o600,
+      flush: true,
+    });
+    renameSync(file + ".tmp", file);
+  }
+
+  async restore() {
+    const store = this.recovery?.bindings;
+    if (!store) return;
+    await fs.mkdir(store, { recursive: true, mode: 0o700 });
+    const files = (await fs.readdir(store)).filter((file) =>
+      file.endsWith(".json"),
+    );
+    await Promise.all(
+      files.map(async (file) => {
+        const { threadId, requests, pid, ...identity }: Binding = JSON.parse(
+          await fs.readFile(path.join(store, file), "utf8"),
+        );
+        if (
+          !/^w-[0-9a-f]{8}\.sock\.json$/.test(file) ||
+          identity.socket + ".json" !== path.join(this.directory, file)
+        )
+          throw Error("Unexpected worker socket");
+        const w = this.register(identity, [
+          [identity.sessionId, identity.fingerprint],
+          ...requests,
+        ]);
+        w.pid = pid;
+        w.state.threadId = threadId;
+        await this.reconnect(w);
+      }),
+    );
+  }
+  owns(threadId: string) {
+    return [...this.workers.values()].some(
+      (w) => w.state.threadId === threadId,
+    );
+  }
+  private async boot(w: Worker, launch: WorkerLaunch) {
     const nativeArgs = launch.nativeControl
       ? await this.nativeRuntime(
           launch.session.environment.HOME!,
@@ -162,7 +256,7 @@ export class CodexWorkers {
       }),
       "app-server",
       "--listen",
-      `unix://${w.socket}`,
+      `unix://${w.identity.socket}`,
     ];
     const env = { ...launch.session.environment };
     // The companion may have been started from iTerm. Its identity must not
@@ -182,51 +276,16 @@ export class CodexWorkers {
       stdio: "ignore",
     });
     w.child = child;
-    let failed = false;
     child.on("error", () => {
-      failed = true;
       w.state.status = "failed";
       w.state.error = "Codex executable could not start";
     });
     child.on("exit", () => {
-      failed = true;
       w.state.status = "unavailable";
       w.state.question = undefined;
       w.rpc?.close();
     });
-    let rpc: CodexRPC;
-    for (let i = 0; ; i++) {
-      if (failed || w.stopped || i >= 100)
-        throw new ServiceError("Codex startup unavailable", 503);
-      if (
-        await fs.access(w.socket).then(
-          () => true,
-          () => false,
-        )
-      ) {
-        const candidate = new CodexRPC(w.socket, (message) => {
-          if (w.rpc === candidate) this.receive(w, message);
-        });
-        try {
-          await candidate.ready;
-          if (failed || w.stopped)
-            throw new ServiceError("Codex startup unavailable", 503);
-          rpc = candidate;
-          break;
-        } catch (error) {
-          candidate.close();
-          // bind() can publish the socket before listen(). No RPC has been sent.
-          const code =
-            error instanceof Error
-              ? (error.cause as NodeJS.ErrnoException | undefined)?.code
-              : undefined;
-          if (code !== "ECONNREFUSED" && code !== "ENOENT") throw error;
-        }
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    w.rpc = rpc;
-    await rpc.initialize();
+    const rpc = await this.connect(w);
     const start = await rpc.call<{ thread: NativeThread; model?: string }>(
       "thread/start",
       {
@@ -247,31 +306,21 @@ export class CodexWorkers {
     await rpc.call("thread/queue/list", { threadId: start.thread.id });
     if (w.stopped)
       throw new ServiceError("Worker launch stopped before submission", 409);
-    // Codex persists a new thread only after its first real turn. This is the actual
-    // task, never a hidden bootstrap prompt or a second reasoning session.
+    const id = w.identity.sessionId;
+    w.pid = child.pid;
+    this.save(w);
     const first = await rpc.call<{ turn: NativeTurn }>("turn/start", {
       threadId: start.thread.id,
+      clientUserMessageId: id,
       input: input(launch.task),
     });
     w.state.turnId = first.turn.id;
     w.state.status = "running";
-    w.state.deliveries.push({
-      requestId: launch.session.id,
-      turnId: first.turn.id,
-      status: "running",
+    w.submissions.set(id, {
+      payload: w.identity.fingerprint,
+      delivery: { requestId: id, turnId: first.turn.id, status: "running" },
     });
-    // The TUI attaches to this exact backend/thread, with the same normal config.
-    const command = [launch.executable, "--remote", `unix://${w.socket}`]
-      .map(quote)
-      .join(" ");
-    this.sessions.create(
-      launch.session.workspaceId,
-      launch.session.cwd,
-      "codex",
-      launch.session.id,
-      { ...env, SLOPZOOKA_CODEX_COMMAND: command },
-      { threadId: start.thread.id, title: "Codex · coordinated" },
-    );
+    this.terminal(w, env);
     this.logger.info("worker.started", {
       sessionId: launch.session.id,
       threadId: start.thread.id,
@@ -279,6 +328,108 @@ export class CodexWorkers {
     });
     if (w.stopped) await this.stop(launch.session.id);
   }
+  private terminal(w: Worker, env: NodeJS.ProcessEnv) {
+    const command = [
+      w.identity.executable,
+      "--remote",
+      `unix://${w.identity.socket}`,
+    ]
+      .map(quote)
+      .join(" ");
+    this.sessions.create(
+      w.identity.workspaceId,
+      w.identity.cwd,
+      "codex",
+      w.state.sessionId,
+      { ...env, SLOPZOOKA_CODEX_COMMAND: command },
+      { threadId: w.state.threadId!, title: "Codex · coordinated" },
+    );
+  }
+
+  private backendAlive(w: Worker) {
+    try {
+      return execFileSync(
+        "/bin/ps",
+        ["-ww", "-p", String(w.pid), "-o", "command="],
+        { encoding: "utf8" },
+      )
+        .trim()
+        .endsWith(" --listen unix://" + w.identity.socket);
+    } catch {
+      return false;
+    }
+  }
+
+  // A new server can publish its socket just before listen(). Only retry
+  // connection establishment, never a request whose outcome may be unknown.
+  private async connect(w: Worker) {
+    for (let i = 0; ; i++) {
+      const rpc = new CodexRPC(w.identity.socket, (message) => {
+        if (w.rpc === rpc) this.receive(w, message);
+      });
+      try {
+        await rpc.ready;
+      } catch (error) {
+        rpc.close();
+        const code = (error as Error & { cause?: NodeJS.ErrnoException }).cause
+          ?.code;
+        if (
+          w.state.threadId ||
+          w.state.status !== "starting" ||
+          w.stopped ||
+          i >= 99 ||
+          (code !== "ENOENT" && code !== "ECONNREFUSED")
+        )
+          throw error;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        continue;
+      }
+      if (w.stopped) {
+        rpc.close();
+        throw new ServiceError("Worker stopped", 409);
+      }
+      try {
+        await rpc.initialize();
+        if (this.recovery && w.state.threadId) {
+          // thread/read can project a live turn as interrupted from another
+          // process. Require this exact server to still have the thread loaded.
+          const loaded = await rpc.call<{ data: string[] }>(
+            "thread/loaded/list",
+            {},
+          );
+          if (!loaded.data.includes(w.state.threadId!))
+            throw Error("Worker no longer loaded");
+        }
+        if (w.stopped) throw new ServiceError("Worker stopped", 409);
+        w.rpc = rpc;
+      } catch (error) {
+        rpc.close();
+        throw error;
+      }
+      return rpc;
+    }
+  }
+
+  private async reconnect(w: Worker) {
+    try {
+      if (!w.child && !this.backendAlive(w)) throw Error("Worker exited");
+      const rpc = await this.connect(w);
+      await rpc.call("thread/resume", { threadId: w.state.threadId });
+      await this.reconcile(w);
+      if (!this.sessions.hasLaunch(w.identity.sessionId)) {
+        const { HOME, PATH, SHELL, USER } = process.env;
+        this.terminal(w, { HOME, PATH, SHELL, USER });
+      }
+    } catch {
+      w.rpc?.close();
+      w.rpc = undefined;
+      w.state.status = "unavailable";
+      this.logger.warn("worker.reconnect.failed", {
+        sessionId: w.state.sessionId,
+      });
+    }
+  }
+
   private receive(w: Worker, message: NativeMessage) {
     if (message.method === "slopzooka/disconnected") {
       w.state.status = "unavailable";
@@ -359,14 +510,9 @@ export class CodexWorkers {
       const turn = p.turn as NativeTurn;
       w.state.status = turn.status;
       w.state.turnId = undefined;
-      for (const delivery of w.state.deliveries)
+      for (const { delivery } of w.submissions.values())
         if (delivery.turnId === turn.id)
-          delivery.status =
-            turn.status === "completed"
-              ? "completed"
-              : turn.status === "interrupted"
-                ? "interrupted"
-                : "failed";
+          delivery.status = deliveryStatus(turn.status);
       if (w.pendingQuestion) {
         w.pendingQuestion = undefined;
         w.state.question = undefined;
@@ -385,45 +531,33 @@ export class CodexWorkers {
   private snapshot(w: Worker): WorkerState {
     return structuredClone({
       ...w.state,
-      deliveries: w.state.deliveries.slice(-16),
+      deliveries: Array.from(w.submissions.values(), (s) => s.delivery).slice(
+        -16,
+      ),
     });
   }
   async list(clientId: string) {
     const owned = [...this.workers.values()].filter(
-      (w) => w.launch.clientId === clientId,
+      (w) => w.identity.clientId === clientId,
     );
     await Promise.all(
       owned.map((w) =>
         this.serialize(w, async () => {
           if (
-            w.rpc &&
-            !w.rpc.connected &&
-            w.child?.exitCode === null &&
-            w.child.signalCode === null &&
-            w.state.threadId
-          ) {
-            try {
-              const rpc = new CodexRPC(w.socket, (message) => {
-                if (w.rpc === rpc) this.receive(w, message);
-              });
-              w.rpc = rpc;
-              await w.rpc.initialize();
-              await w.rpc.call("thread/resume", { threadId: w.state.threadId });
-              await this.reconcile(w);
-            } catch {
-              // A live socket is not a usable worker until resume/reconcile
-              // succeeds. Retire it so the next status read can reconnect.
-              w.rpc?.close();
-              w.state.status = "unavailable";
-            }
-          }
+            !w.rpc?.connected &&
+            w.state.threadId &&
+            !w.stopped &&
+            (!w.child ||
+              (w.child.exitCode === null && w.child.signalCode === null))
+          )
+            await this.reconnect(w);
         }),
       ),
     );
     return owned.map((w) => this.snapshot(w));
   }
   client(id: string) {
-    return this.get(id).launch.clientId;
+    return this.get(id).identity.clientId;
   }
   private serialize<T>(w: Worker, fn: () => Promise<T>): Promise<T> {
     const result = w.tail.then(fn);
@@ -434,6 +568,8 @@ export class CodexWorkers {
     const w = this.get(id);
     await w.ready;
     return this.serialize(w, async () => {
+      if (!w.rpc?.connected)
+        throw new ServiceError("Worker unavailable. No input sent.", 409);
       const payload = fingerprint(request);
       const existing = w.submissions.get(request.requestId);
       if (existing) {
@@ -442,7 +578,8 @@ export class CodexWorkers {
         await this.reconcile(w);
         return this.snapshot(w);
       }
-      if (w.submissions.size >= 128)
+      // The launch and up to 128 follow-ups share one request ledger.
+      if (w.submissions.size > 128)
         throw new ServiceError(
           "Worker request limit reached; start another session",
           409,
@@ -451,9 +588,9 @@ export class CodexWorkers {
         requestId: request.requestId,
         status: "uncertain",
       };
+      this.save(w, [request.requestId, payload]);
       w.submissions.set(request.requestId, { payload, delivery });
-      w.state.deliveries.push(delivery);
-      const rpc = w.rpc!;
+      const rpc = w.rpc;
       try {
         if (request.mode === "steer") {
           if (
@@ -530,7 +667,7 @@ export class CodexWorkers {
       .filter((item) => item.type === "agentMessage")
       .at(-1)?.text;
     w.state.result = text ? text.slice(0, 6000) : undefined;
-    for (const delivery of w.state.deliveries) {
+    for (const { delivery } of w.submissions.values()) {
       const id = delivery.requestId;
       const queued = queue.data.find((q) => q.clientUserMessageId === id);
       if (queued) {
@@ -545,14 +682,7 @@ export class CodexWorkers {
       );
       if (turn) {
         delivery.turnId = turn.id;
-        delivery.status =
-          turn.status === "inProgress"
-            ? "running"
-            : turn.status === "completed"
-              ? "completed"
-              : turn.status === "interrupted"
-                ? "interrupted"
-                : "failed";
+        delivery.status = deliveryStatus(turn.status);
       }
       // Absence is not evidence that a timed-out mutation never arrived.
     }
@@ -605,8 +735,8 @@ export class CodexWorkers {
       const scoped =
         !requestIds ||
         (turnId &&
-          w.state.deliveries.some(
-            (d) => d.turnId === turnId && requestIds.includes(d.requestId),
+          requestIds.some(
+            (id) => w.submissions.get(id)?.delivery.turnId === turnId,
           ));
       if (turnId && scoped)
         await w.rpc!.call("turn/interrupt", {
@@ -622,12 +752,23 @@ export class CodexWorkers {
     const w = this.workers.get(id);
     if (!w) return;
     w.stopped = true;
+    // A stale binding grants no authority over a different server's socket.
+    const attached = !w.child && w.rpc?.connected && this.backendAlive(w);
     w.rpc?.close();
-    if (w.child?.pid)
+    if (
+      w.child?.pid &&
+      w.child.exitCode === null &&
+      w.child.signalCode === null
+    )
       await stopProcessTree(w.child.pid, () => {
         w.child?.kill("SIGTERM");
       });
-    await fs.rm(w.socket, { force: true });
+    else if (!w.child && w.pid && attached) process.kill(w.pid, "SIGTERM");
+    if (this.recovery)
+      await fs.rm(this.recovery.bindingFile(w.identity.socket), {
+        force: true,
+      });
+    if (w.child || attached) await fs.rm(w.identity.socket, { force: true });
     this.workers.delete(id);
   }
   async close() {

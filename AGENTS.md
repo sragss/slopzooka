@@ -9,6 +9,12 @@ Historical plans in `docs/archive` are context, not current requirements.
 
 ## Working conventions
 
+- [Roll Dev](CONTRIBUTING.md#run-the-companion) with `pnpm dev:roll` from any worktree.
+  Use `--mac` for Mac-only checks. Use physical devices only on explicit request.
+  Keep one slopzooka and one slopzooka-dev. Never install per-branch copies,
+  reuse Prod for development, or restart the session service during a roll.
+  On interruption rerun the same command. Never replay uncertain agent input.
+
 - Keep process and workspace ownership on the Mac. Headset views request intent
   and render state; terminal processes belong to the session service.
 - Use the standalone [Terminal Controls Lab](prototypes/terminal-controls/AGENTS.md)

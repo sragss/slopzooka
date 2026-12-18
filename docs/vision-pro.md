@@ -4,7 +4,15 @@
 
 ## Build and run on Vision Pro
 
-Open `apps/vision-client/SlopZooka/SlopZooka.xcodeproj` in Xcode with visionOS
+For development [roll Dev in place](../CONTRIBUTING.md#run-the-companion).
+Look for the orange ring around the **SlopZooka Dev** cannon in Home View.
+The launcher, widget and windows carry DEV marks. Use the
+**DEV** Mac menu and Local Network. For hardware, provision the app
+`com.samragsdale.SlopZooka.dev`, its `.LauncherWidget` extension and the
+`group.com.samragsdale.SlopZooka.dev` App Group under the same team.
+Keep the team and IDs stable across installs.
+
+For Prod, open `apps/vision-client/SlopZooka/SlopZooka.xcodeproj` in Xcode with visionOS
 platform support installed. Select the **SlopZooka** scheme. For a quick build
 check, choose a Vision Pro simulator. Follow these steps for a physical headset.
 
@@ -28,7 +36,7 @@ check, choose a Vision Pro simulator. Follow these steps for a physical headset.
 
 ## Connect to your Mac
 
-With the companion running, choose a nearby Mac in **Connect to a Mac**, or enter its address manually. The launcher uses the Mac’s computer name. If nearby Macs share a name, the picker also shows their connection addresses. The app tries discovered addresses for the selected Mac in order. If pairing is needed, the launcher opens the number pad. Enter the four-digit code from the Mac menu or the development companion’s Terminal output. The headset submits it automatically, stores the pairing in Keychain, and uses the saved connection method on later launches.
+With the companion running, choose a nearby Mac in **Connect to a Mac**, or enter its address manually. The launcher uses the Mac’s computer name. If nearby Macs share a name, the picker also shows their connection addresses. The app tries discovered addresses for the selected Mac in order. If pairing is needed, the launcher opens the number pad. Enter the four-digit code from the matching Mac menu. The headset submits it automatically, stores the pairing in Keychain, and uses the saved connection method on later launches.
 
 The display dismisses after 45 seconds, successful pairing, or an authenticated reconnection by the device that requested it. Late display requests from a recently connected device do not reopen the prompt; other devices can still pair. Repeated display requests are limited to once per minute. Manual host/IP entry remains available behind Enter address manually. A verified IP is never rewritten into an untested hostname.
 
@@ -298,7 +306,9 @@ Every scene can start recovery, including when the launcher is closed. Existing 
 
 Reloading a preview keeps its current content available while reconnecting. Reloading again, or closing and reopening it, starts fresh recovery without waiting for an older stalled request. Late rename replies cannot restore a terminal whose session has ended.
 
-visionOS owns physical placement and room locking. Recovery preserves scene IDs and reuses restored scenes, but opening a missing window is not a guarantee of its previous physical position. Xcode stop/run, installation over an existing app, system-close behavior, and locked/unlocked room placement require device testing.
+visionOS owns physical placement and room locking. Recovery preserves content IDs and reuses scenes that visionOS restores. On the first launch after a Dev update, automatic opens wait three seconds from the first active scene. Manual opens still work immediately. **Open Launcher** requests the same launcher each time.
+
+With a single active launcher, SlopZooka suggests placing the first new terminal to its leading side and the first new thread to its trailing side. These are initial placement hints. A reopened window can have a different native session or position. Check placement and lock state on the headset after an install.
 
 ## Diagnostics
 
@@ -312,6 +322,14 @@ retention and capturing raw evidence from `SLOPZOOKA_HOME/logs` before logs rota
 is an anchor for future bug-report tooling; capture does not filter device events
 by it. Only the debug panel observes the shared recent-entry ring, so transport
 and outbox state do not invalidate terminal views.
+
+To investigate a missing launcher, find `launcher.open.dispatched` and its
+source in the Mac logs. `launcher.open.existing` lists known launcher sessions
+at dispatch. Compare the `sceneId` in `scene.attached` across launches to
+check for session reuse. Older builds may have left sessions untagged.
+Within a launch, join `scene.observed` to the attachment by `presenterId`.
+An active phase alone cannot establish visibility, gaze, position or room lock.
+Detaching a view can happen without a permanent `scene.discarded` event.
 
 Connection diagnostics include the selected method, route revision, action ID,
 and first native failure at each stage (such as TLS setup or admission). Failed

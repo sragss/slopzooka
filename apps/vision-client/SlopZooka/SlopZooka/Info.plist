@@ -2,14 +2,18 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleURLTypes</key>
+    <key>CFBundleDisplayName</key>
+    <string>SlopZooka$(SLZ_LABEL)</string>
+    <key>SlopZookaDevBuild</key>
+    <string>$(SLZ_BUILD)</string>
+    <key>CFBundleURLTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.samragsdale.SlopZooka.launcher</string>
+			<string>com.samragsdale.SlopZooka$(SLZ_SUFFIX).launcher</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>slopzooka</string>
+				<string>slopzooka$(SLZ_TAG)</string>
 			</array>
 		</dict>
 	</array>
@@ -22,7 +26,7 @@
 	<string>SlopZooka connects to your nearby Mac companion on the local network.</string>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_slopzooka._tcp</string>
+		<string>_slopzooka$(SLZ_TAG)._tcp</string>
         <string>_slz-direct._tcp</string>
 	</array>
 	<key>NSMicrophoneUsageDescription</key>

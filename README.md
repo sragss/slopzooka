@@ -16,18 +16,16 @@ Apparently one screen full of agents wasn't enough.
 On macOS with Node.js 22+, pnpm 10.28.0, and Xcode installed, run these commands from the repo root.
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm dev:companion
+pnpm dev:roll --mac
+curl -fsS http://localhost:7780/health
 ```
 
-In another terminal, run `curl -fsS http://localhost:7777/health`. Look for
-`"ok":true` and `"sessionServiceAvailable":true`. Open
-[the dashboard](http://localhost:7777/dashboard) and enter the four-digit code
-printed by the companion. The dashboard can start with an empty repo catalog.
-This path needs no `.env`, API keys, Apple sign-in, or headset.
+Look for `"ok":true` and `"sessionServiceAvailable":true`. In the **DEV** menu,
+choose **Open Dashboard**. An empty repo list is fine. No API keys or headset required.
+Without a Mac signing identity, prefix the first command with `SLOPZOOKA_SIGN_IDENTITY=-`.
+macOS may ask again for permissions after each ad hoc build.
 
-If a companion is already running, use the
-[isolated development setup](CONTRIBUTING.md#run-the-companion).
+[Roll Dev from any worktree](CONTRIBUTING.md#run-the-companion) to try the visionOS simulator too.
 
 ## Try it on Vision Pro
 

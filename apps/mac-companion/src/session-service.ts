@@ -1,3 +1,4 @@
+import { DevRecovery } from "./dev-recovery.js";
 import {
   logError,
   validLogId,
@@ -78,12 +79,26 @@ async function main() {
     }
   }
   const manager = new SessionManager(diagnostics.logger("sessions"));
+  const recovery = process.env.SLOPZOOKA_DEV_BUILD
+    ? new DevRecovery(process.cwd())
+    : undefined;
   const workers = new CodexWorkers(
     path.dirname(socketPath),
     manager,
     diagnostics.logger("codex-workers"),
+    recovery,
   );
-  const liveCodex = new LiveCodex(diagnostics.logger("codex-live"), manager);
+  await workers.restore();
+  const liveCodex = new LiveCodex(
+    diagnostics.logger("codex-live"),
+    {
+      hasCodexTerminal: (id) =>
+        workers.owns(id) || manager.hasCodexTerminal(id),
+      hasTerminalWriter: (id) => manager.hasTerminalWriter(id),
+    },
+    process.env,
+    recovery,
+  );
   const eventLoop = monitorEventLoopDelay({ resolution: 20 });
   eventLoop.enable();
   const diagnosticsTimer = setInterval(() => {
@@ -175,11 +190,18 @@ async function main() {
         (profile !== "claude" || !validThreadResume(claudeResume)))
     )
       throw new ServiceError("Invalid session launch", 400);
+    if (codexResume && workers.owns(codexResume.threadId))
+      throw new ServiceError(
+        "Use the coordinated worker terminal for this thread.",
+        409,
+      );
     if (codexResume && liveCodex.owns(codexResume.threadId))
       throw new ServiceError(
         "This Codex thread is open in the live viewer.",
         409,
       );
+    if (profile && !manager.hasLaunch(id))
+      recovery?.claim("terminal-launch", id);
     res.json(
       manager.create(
         workspaceId,

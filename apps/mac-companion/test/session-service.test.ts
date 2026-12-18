@@ -96,10 +96,13 @@ test(
       await fs.rm(home, { recursive: true, force: true });
     });
     const peer = await SessionServiceClient.forHome(home + "/.");
+    await assert.rejects(client.connectOrStart("missing"));
     const [first, second] = await Promise.all([
       client.connectOrStart(),
       peer.connectOrStart(),
     ]);
+    await assert.rejects(peer.connectOrStart("wrong"), { statusCode: 503 });
+    assert.equal((await peer.connectOrStart(first.instanceId)).pid, first.pid);
     assert.equal(
       first.pid,
       second.pid,

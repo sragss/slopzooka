@@ -90,6 +90,11 @@ export class SessionManager {
   private readonly terminations = new Set<Promise<void>>();
   private stopping = false;
   constructor(private readonly logger?: Logger) {}
+  hasLaunch(id: string) {
+    return [...this.sessions.values()].some((session) =>
+      session.launchIds.has(id),
+    );
+  }
   hasCodexTerminal(threadId: string): boolean {
     return [...this.sessions.values()].some(
       ({ summary }) =>

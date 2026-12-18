@@ -210,6 +210,33 @@ enum Fixture {
 @main
 struct WindowGatewayChecks {
     @MainActor
+    static func checkSceneTrace() throws {
+        let diagnostics = NativeDiagnostics()
+        let launcher = SceneTrace(kind: .launcher, windowID: nil, presenterID: UUID())
+        var attached: SceneTrace.Attachment?
+        for id in ["original", "original", "replacement"] {
+            SceneTrace.update(&attached, to: .init(trace: launcher, sceneID: id),
+                              previousKind: nil, savedReference: false, diagnostics: diagnostics)
+        }
+        SceneTrace.update(&attached, to: nil, previousKind: nil, savedReference: false, diagnostics: diagnostics)
+        let thread = SceneTrace(kind: .thread, windowID: "thread-id", presenterID: UUID())
+        SceneTrace.update(&attached, to: .init(trace: thread, sceneID: "restored"),
+                          previousKind: "thread", savedReference: true, diagnostics: diagnostics)
+        diagnostics.bind(to: "dev")
+        let events = try diagnostics.batch(for: "dev").map { try JSONSerialization.jsonObject(with: $0.data) as! [String: Any] }
+        let fields = events.map { $0["fields"] as! [String: String] }
+        precondition(events.compactMap { $0["event"] as? String } == [
+            "scene.attached", "scene.detached", "scene.attached", "scene.detached", "scene.attached"
+        ])
+        precondition(fields.map { $0["sceneId"] } == ["original", "original", "replacement", "replacement", "restored"])
+        precondition(fields.prefix(4).allSatisfy {
+            $0["kind"] == "launcher" && $0["windowId"] == nil && $0["presenterId"] == launcher.presenterID.uuidString
+        })
+        precondition(fields.last?["windowId"] == "thread-id" && fields.last?["savedReference"] == "true")
+        print("PASS: scene traces distinguish launcher sessions, deduplicate redraws and preserve content IDs")
+    }
+
+    @MainActor
     static func main() async throws {
         if let mode = CommandLine.arguments.dropFirst().first, ["--window-layout-replay", "--window-route-replay", "--terminal-command-replay", "--launch-replay"].contains(mode) {
             do {
@@ -230,8 +257,19 @@ struct WindowGatewayChecks {
             return
         }
         defer { CompanionTestPreferences.clean() }
+        try checkSceneTrace()
         let suite = "WindowGatewayChecks.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
+        let oldBuild = UUID().uuidString, newBuild = UUID().uuidString
+        precondition(!SceneReplacement(build: oldBuild, defaults: defaults).covers([nil]))
+        let replacement = SceneReplacement(build: newBuild, defaults: defaults, now: 0)
+        precondition(replacement.isUpgrade)
+        precondition(replacement.covers([oldBuild], now: 1))
+        precondition(!replacement.covers([newBuild], now: 1))
+        precondition(!replacement.covers([nil], now: 1))
+        precondition(!replacement.covers([oldBuild, oldBuild], now: 1))
+        precondition(!replacement.covers([oldBuild], now: 90))
+        precondition(!SceneReplacement(build: newBuild, defaults: defaults).isUpgrade)
         defer { defaults.removePersistentDomain(forName: suite) }
         let base = URL(string: "http://fixture.invalid:7777")!
         let hostID = "host-1"
@@ -298,7 +336,8 @@ struct WindowGatewayChecks {
         precondition(Set(afterLostReply.windows(hostID: hostID)) == Set([terminal, preview]), "Retry rebases only local intent, preserving other saved windows")
         print("PASS: restart, in-flight close, lost replies, host isolation, and revision conflicts preserve intent")
 
-        let gateway = WindowGateway(persistence: WindowPersistence(defaults: defaults), client: Fixture.api)
+        let gatewayStore = WindowPersistence(defaults: defaults)
+        let gateway = WindowGateway(persistence: gatewayStore, client: Fixture.api)
         var opened: [String] = []
         var dismissed: [String] = []
         let presenterID = UUID()
@@ -367,8 +406,8 @@ struct WindowGatewayChecks {
         precondition(!gateway.receiveTerminalNotification(id: terminal.id, sequence: 1, serviceInstanceID: "test"))
         precondition(!gateway.hasUnreadNotification(terminal.id), "reattachment cannot re-alert after selection")
         let lastFocused = gateway.terminalSessions.first!.lastFocusedAt
-        gateway.openLauncher()
-        precondition(commands.last == .openLauncher)
+        gateway.openLauncher(from: .terminal)
+        precondition(commands.last == .openLauncher(.terminal))
         precondition(gateway.previewPayload(for: preview.id)?.url?.scheme == "https")
         Fixture.previewPort = 12346
         gateway.reload(id: preview.id)
@@ -388,6 +427,8 @@ struct WindowGatewayChecks {
         precondition(gateway.terminalSessions.first?.isPresented == false)
         precondition(gateway.terminalSessions.first?.isFocused == false)
         precondition(gateway.terminalSessions.first?.lastFocusedAt == lastFocused, "Catalog refresh does not reset scene activity")
+        gateway.discardScene(WindowReference(hostID: hostID, window: preview), remainingScenes: [], replacing: true)
+        precondition(gatewayStore.windows(hostID: hostID).count == 2)
         gateway.discardScene(WindowReference(hostID: hostID, window: preview), remainingScenes: [])
         await until { Fixture.layouts[base.host!]!.windows.count == 1 }
         precondition(dismissed.isEmpty, "System discard must not recursively request another dismissal")
@@ -416,6 +457,28 @@ struct WindowGatewayChecks {
         await background.client.onSessionSnapshot?(HostSessionsResponse(sessions: [session]), target)
         precondition(missingOpens == 1, "A restored background scene must not be pulled forward")
         print("PASS: missing sessions stay unavailable and restored background scenes stay in place")
+
+        // Mac layout beats the native scenes on a Dev upgrade. Re-read the
+        // latest layout when the grace period ends, even without a launcher.
+        let late = WindowRecord(id: "late", kind: .terminal, targetID: "late")
+        let manual = WindowRecord(id: "manual", kind: .terminal, targetID: "manual")
+        let closing = WindowRecord(id: "closing", kind: .terminal, targetID: "closing")
+        Fixture.layouts[base.host!] = WindowLayout(windows: [terminal, late, manual, closing])
+        let rolling = WindowGateway(persistence: WindowPersistence(defaults: defaults), client: Fixture.api, restoringScenes: true)
+        var rollOpens: [String] = []
+        rolling.attachPresenter(UUID()) { if case .open(let record) = $0 { rollOpens.append(record.id) } }
+        await rolling.client.onSessionSnapshot?(runningSnapshot, target)
+        precondition(rollOpens.isEmpty)
+        rolling.observe(id: late.id, isPresented: true, isFocused: true)
+        rolling.close(id: closing.id)
+        try rolling.open(id: manual.id)
+        precondition(rollOpens == [manual.id], "User opens must not wait for native restoration")
+        rolling.finishSceneRestoration()
+        rolling.finishSceneRestoration()
+        precondition(rollOpens == [manual.id, terminal.id], "Only the missing window should open once")
+        await rolling.client.onSessionSnapshot?(runningSnapshot, target)
+        precondition(rollOpens == [manual.id, terminal.id])
+        print("PASS: a Dev roll honors late scenes, explicit opens and closes, and restores only missing windows")
 
         // The reopened replacement is in UIKit's archived open-session inventory,
         // but no view has connected/observed yet. A stale discard must not queue

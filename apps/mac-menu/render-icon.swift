@@ -32,6 +32,16 @@ struct RenderIcon {
                 NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
                 CompanionIcon.image(size: CGFloat(pixels), application: true).draw(
                     in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
+                #if SLOPZOOKA_DEV
+                let badge = NSRect(x: 0.15 * CGFloat(pixels), y: 0.08 * CGFloat(pixels),
+                    width: 0.70 * CGFloat(pixels), height: 0.25 * CGFloat(pixels))
+                NSColor.systemOrange.setFill()
+                NSBezierPath(roundedRect: badge, xRadius: badge.height / 2, yRadius: badge.height / 2).fill()
+                let style = NSMutableParagraphStyle()
+                style.alignment = .center
+                ("DEV" as NSString).draw(in: badge, withAttributes: [.font: NSFont.systemFont(ofSize: badge.height * 0.78, weight: .black),
+                    .foregroundColor: NSColor.black, .paragraphStyle: style])
+                #endif
                 NSGraphicsContext.restoreGraphicsState()
                 let name = "icon_\(size)x\(size)\(scale == 2 ? "@2x" : "").png"
                 try bitmap.representation(using: .png, properties: [:])!.write(

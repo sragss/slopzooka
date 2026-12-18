@@ -291,6 +291,8 @@ app.get("/health", (_req, res) => {
     },
     protocolVersion: PROTOCOL_VERSION,
     name: "slopzooka-mac-companion",
+    devBuild: process.env.SLOPZOOKA_DEV_BUILD,
+    serviceInstanceId: sessionStatus?.instanceId,
     version: PRODUCT_VERSION,
     hostname: os.hostname(),
     localHostName: LOCAL_HOST_NAME,
@@ -918,6 +920,11 @@ wss.on("connection", (ws, request) => {
   });
 });
 
+// A warm rollout must not turn a missing owner into an empty workspace.
+const expectedOwner =
+  process.env.SLOPZOOKA_DEV_BUILD && process.env.SLOPZOOKA_EXPECT_SERVICE;
+if (expectedOwner)
+  sessionStatus = await sessionService.connectOrStart(expectedOwner);
 server.listen(
   {
     port: PORT,
@@ -927,7 +934,7 @@ server.listen(
   // eslint-disable-next-line @typescript-eslint/no-misused-promises -- Startup failures use the process-wide fatal rejection handler.
   async () => {
     try {
-      sessionStatus = await sessionService.connectOrStart();
+      sessionStatus ??= await sessionService.connectOrStart();
       sessionServiceAvailable = true;
     } catch (error) {
       logger.error("Session service startup failed", { error: String(error) });

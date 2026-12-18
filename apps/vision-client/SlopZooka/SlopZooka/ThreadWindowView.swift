@@ -103,7 +103,7 @@ struct ThreadWindowView: View {
                 .accessibilityLabel("Branch Chat")
                 .disabled(branching || !controls.canShowDetails)
             }
-            Button(action: windows.openLauncher) {
+            Button(action: { windows.openLauncher(from: .thread) }) {
                 Label("Open Launcher", systemImage: "square.grid.2x2")
                     .labelStyle(.iconOnly)
                     .font(.subheadline.weight(.semibold))
@@ -227,7 +227,30 @@ private struct ThreadWebViewer: UIViewRepresentable {
             client: client, windows: windows, controls: controls)
     }
 
-    func makeUIView(context: Context) -> WKWebView {
+    // During scene restoration SwiftUI can create the view before it knows the
+    // window size. Give WebKit a real viewport before starting the document.
+    final class TranscriptView: WKWebView {
+        var pendingEntry: URL?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { setNeedsLayout() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let entry = pendingEntry, window != nil, !bounds.isEmpty else { return }
+            pendingEntry = nil
+            loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: TranscriptView, context: Context) -> CGSize? {
+        guard let width = proposal.width, let height = proposal.height, width.isFinite, height.isFinite else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
+    func makeUIView(context: Context) -> TranscriptView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "thread")
@@ -238,18 +261,19 @@ private struct ThreadWebViewer: UIViewRepresentable {
                 source: "window.slzThreadMicClearance = \(clearance);",
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
-        let web = WKWebView(frame: .zero, configuration: configuration)
+        let web = TranscriptView(frame: .zero, configuration: configuration)
         web.navigationDelegate = context.coordinator
         web.isOpaque = false
         web.backgroundColor = .systemBackground
         web.scrollView.contentInsetAdjustmentBehavior = .never
         context.coordinator.attach(web)
-        web.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
+        web.pendingEntry = entry
         return web
     }
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func updateUIView(_ view: TranscriptView, context: Context) {}
 
-    static func dismantleUIView(_ view: WKWebView, coordinator: Controller) {
+    static func dismantleUIView(_ view: TranscriptView, coordinator: Controller) {
+        view.pendingEntry = nil
         coordinator.detach(view)
         view.configuration.userContentController.removeScriptMessageHandler(forName: "thread", contentWorld: .page)
         view.stopLoading()
@@ -479,6 +503,25 @@ private struct ThreadWebViewer: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard CompanionHealthResponse.isDev, view === webView else { return }
+            // Numeric geometry only. Never collect page content or the URL.
+            webView.evaluateJavaScript("""
+                [innerWidth, innerHeight, document.body.clientWidth, document.body.clientHeight,
+                 visualViewport?.width, visualViewport?.height, visualViewport?.scale]
+                """) { [weak self, weak webView] result, _ in
+                guard let self, let webView, view === webView, let window = webView.window else { return }
+                var fields = ["windowId": windowID, "hostId": target.hostID,
+                              "window": NSCoder.string(for: window.bounds.size), "view": NSCoder.string(for: webView.bounds.size),
+                              "scrollZoom": String(describing: webView.scrollView.zoomScale)]
+                if let values = result as? [NSNumber] {
+                    let keys = ["innerWidth", "innerHeight", "bodyWidth", "bodyHeight", "visualWidth", "visualHeight", "scale"]
+                    for (key, number) in zip(keys, values) { fields[key] = number.stringValue }
+                }
+                AppLog("thread-view").info("viewport.loaded", fields)
+            }
+        }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             guard view === webView else { return }

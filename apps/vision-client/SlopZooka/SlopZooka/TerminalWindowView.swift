@@ -70,7 +70,7 @@ struct TerminalWindowView: View {
                 keyboard: { focusRequestToken += 1 },
                 sendKey: { controlKeyRequest = TerminalControlKeyRequest($0) },
                 ask: { windows.openCoordinator(from: payload.id) },
-                launcher: { windows.openLauncher() },
+                launcher: { windows.openLauncher(from: .terminal) },
                 newShell: { Task { await newShell(payload: payload) } },
                 reload: { windows.reload(id: payload.id) },
                 report: { report = Report(hostID: hostID) },

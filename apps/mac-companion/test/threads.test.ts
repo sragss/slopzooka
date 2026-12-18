@@ -387,6 +387,30 @@ test(
                 content: [{ type: "text", text: "Existing Claude history" }],
               },
             },
+            ...["user", "assistant", "user"].map((type, i) => ({
+              type,
+              uuid: "interrupted-" + i,
+              parentUuid: i ? "interrupted-" + (i - 1) : "assistant",
+              isSidechain: false,
+              sessionId: claudeID,
+              cwd,
+              timestamp: now,
+              message: {
+                role: type,
+                content: [
+                  "Run a tool",
+                  [{ type: "tool_use", name: "Bash", id: "test", input: {} }],
+                  [
+                    {
+                      type: "tool_result",
+                      tool_use_id: "test",
+                      is_error: true,
+                      content: "Interrupted",
+                    },
+                  ],
+                ][i],
+              },
+            })),
           ]
             .map((row) => JSON.stringify(row))
             .join("\n") + "\n",
@@ -819,6 +843,7 @@ test(
         claudeHistory.snapshot?.turns[0]?.items.at(-1)?.text,
         "Existing Claude history",
       );
+      assert.equal(claudeHistory.snapshot?.turns.at(-1)?.state, "interrupted");
       assert.equal(claudeHistory.snapshot?.canSend, false);
 
       const create = { workspaceId: "project", requestId: "create-once" };

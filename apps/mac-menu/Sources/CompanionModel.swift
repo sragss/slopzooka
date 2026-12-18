@@ -186,6 +186,8 @@ final class CompanionModel: ObservableObject {
             guard !quitting, startupFailure == nil, status != lastStatus else { continue }
             lastStatus = status
             startupDeadline?.cancel()
+            // The installer pins only the initial connection. Explicit service restarts can change owners.
+            if status.sessionServiceAvailable == true { unsetenv("SLOPZOOKA_EXPECT_SERVICE") }
             ready = true
             state = "Running"
             detail = status.sessionServiceAvailable == false

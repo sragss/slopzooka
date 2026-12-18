@@ -217,6 +217,13 @@ class ThreadHistory {
         typeof message.content === "string"
           ? [{ type: "text", text: message.content }]
           : entries(message.content);
+      // A killed Claude process can leave a final failed tool result with
+      // no assistant answer. A later answer completes the same turn.
+      if (
+        turn &&
+        blocks.some((b) => b.type === "tool_result" && b.is_error === true)
+      )
+        turn.state = "interrupted";
       const items = blocks.flatMap((part, i): ThreadItem[] => {
         const id = `${row.uuid}:${i}`;
         if (part.type === "text")
@@ -243,6 +250,8 @@ class ThreadHistory {
         turn = { id: row.uuid, state: "completed", items: [] };
         turns.push(turn);
       }
+      if (items.some((item) => item.kind === "answer"))
+        turn.state = "completed";
       turn.items.push(...items);
     }
     return {

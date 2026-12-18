@@ -51,10 +51,50 @@ private struct WindowState {
     }
 }
 
+enum SceneKind: String { case launcher, terminal, thread, preview, coordinator, immersive }
+
+/// One SwiftUI presenter can reattach to UIKit. Neither ID is a content ID.
+struct SceneTrace: Equatable {
+    let kind: SceneKind
+    let windowID: String?
+    let presenterID: UUID
+
+    @MainActor var log: AppLog { logger(.shared) }
+
+    @MainActor func logger(_ diagnostics: NativeDiagnostics) -> AppLog {
+        var fields = ["kind": kind.rawValue, "presenterId": presenterID.uuidString]
+        fields["windowId"] = windowID
+        fields["bundleId"] = Bundle.main.bundleIdentifier
+        fields["devBuild"] = Bundle.main.object(forInfoDictionaryKey: "SlopZookaDevBuild") as? String
+        return AppLog("window-scene", fields: fields, diagnostics: diagnostics)
+    }
+
+    struct Attachment: Equatable {
+        let trace: SceneTrace
+        let sceneID: String
+    }
+
+    /// UIView updates repeat during polling. Only report actual transitions.
+    @MainActor static func update(_ current: inout Attachment?, to next: Attachment?,
+                                  previousKind: String?, savedReference: Bool, diagnostics: NativeDiagnostics) {
+        guard current != next else { return }
+        if let old = current {
+            old.trace.logger(diagnostics).info("scene.detached", ["sceneId": old.sceneID])
+        }
+        current = next
+        if let next {
+            next.trace.logger(diagnostics).info("scene.attached", ["sceneId": next.sceneID,
+                "previousKind": previousKind ?? "unknown", "savedReference": String(savedReference)])
+        }
+    }
+}
+
+enum LauncherSource: String { case terminal, thread, wrist, recovery, immersiveExit }
+
 enum WindowCommand: Equatable {
     case open(WindowRecord)
     case close(WindowRecord)
-    case openLauncher
+    case openLauncher(LauncherSource)
     case openCoordinator
     case closeCoordinator
 }
@@ -106,7 +146,11 @@ final class WindowGateway: ObservableObject {
     }
     private var pendingLaunches: [Launch: PendingLaunch] = [:]
 
-    init(persistence: WindowPersistence? = nil, client: CompanionClient? = nil) {
+    private enum Restoration { case waitingForPresenter, settling, ready }
+    private var restoration: Restoration
+
+    init(persistence: WindowPersistence? = nil, client: CompanionClient? = nil, restoringScenes: Bool = false) {
+        restoration = restoringScenes ? .waitingForPresenter : .ready
         self.client = client ?? CompanionClient()
         self.launcher = LauncherState(client: self.client)
         self.persistence = persistence ?? WindowPersistence()
@@ -152,6 +196,13 @@ final class WindowGateway: ObservableObject {
             self.refreshLayouts(except: hostID)
             await self.synchronize(hostID: hostID)?.value
         }
+    }
+
+    func finishSceneRestoration() {
+        guard restoration == .settling else { return }
+        restoration = .ready
+        // Read the latest intent, including closes received during the roll.
+        restoreWindows()
     }
 
     func start() { client.start() }
@@ -510,14 +561,24 @@ final class WindowGateway: ObservableObject {
     }
     // Native discard may arrive on the next launch. A replacement can still be
     // archived, so the adapter supplies all surviving OS sessions, not just views.
-    func discardScene(_ reference: WindowReference, remainingScenes: Set<WindowReference>) {
+    func discardScene(_ reference: WindowReference, remainingScenes: Set<WindowReference>, replacing: Bool = false) {
+        if replacing {
+            log.info("scene.discard.replaced", ["windowId": reference.window.id])
+            return
+        }
         guard !remainingScenes.contains(reference) else {
             log.info("scene.discard.superseded", ["windowId": reference.window.id, "hostId": reference.hostID])
             return
         }
         close(reference, dismiss: false)
     }
-    func openLauncher() { presenters.values.first?(.openLauncher) }
+    func openLauncher(from source: LauncherSource) {
+        guard let present = presenters.values.first else {
+            log.warn("launcher.open.no-presenter", ["source": source.rawValue])
+            return
+        }
+        present(.openLauncher(source))
+    }
     func closeCoordinator() { presenters.values.first?(.closeCoordinator) }
 
     func openCoordinator(from terminalID: String? = nil) {
@@ -587,7 +648,6 @@ final class WindowGateway: ObservableObject {
         guard let id else { return }
         guard windows[id]?.isPresented != isPresented || windows[id]?.isFocused != isFocused
             || windows[id]?.openRequested == nil else { return }
-        log.info("scene.observed", ["windowId": id, "hostId": windows[id]?.reference?.hostID ?? "", "presented": String(isPresented), "focused": String(isFocused)])
         let becameFocused = isPresented && isFocused && windows[id]?.isFocused != true
         var next = windows[id] ?? WindowState()
         // A background OS-restored scene already exists. Late observations after
@@ -601,6 +661,15 @@ final class WindowGateway: ObservableObject {
     }
     func attachPresenter(_ id: UUID, action: @escaping (WindowCommand) -> Void) {
         presenters[id] = action
+        // Dev rolls can deliver the Mac layout before visionOS reattaches the
+        // saved scenes. An early open can bring a restoring window forward.
+        if restoration == .waitingForPresenter {
+            restoration = .settling
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                self?.finishSceneRestoration()
+            }
+        }
         for window in windows.values where window.openRequested == false {
             if let reference = window.reference { action(.close(reference.window)) }
         }
@@ -780,7 +849,8 @@ final class WindowGateway: ObservableObject {
         }
     }
     private func present(_ record: WindowRecord, explicit: Bool = false) {
-        guard (explicit || windows[record.id]?.openRequested != true), let action = presenters.values.first else { return }
+        guard explicit || (restoration == .ready && windows[record.id]?.openRequested != true),
+              let action = presenters.values.first else { return }
         windows[record.id, default: WindowState()].openRequested = true
         action(.open(record))
     }
@@ -807,5 +877,28 @@ final class WindowGateway: ObservableObject {
         guard let resolved = url.url else { throw URLError(.badURL) }
         return PreviewWindowPayload(id: record.id, title: result.frontend.displayTitle,
             urlString: resolved.absoluteString, certificateAuthority: result.certificateAuthority, usesGateway: usesGateway)
+    }
+}
+
+/// Only the first launch of a different Dev build can receive replacement
+/// discards. Native scene metadata identifies the old session. Pending closes
+/// remain authoritative in WindowPersistence and are never cleared here.
+struct SceneReplacement {
+    var isUpgrade: Bool { previous != nil }
+    private let previous: UUID?
+    private let deadline: TimeInterval
+
+    init(build: String?, defaults: UserDefaults, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        let key = "slopzooka.dev.previousBuild"
+        let old = defaults.string(forKey: key).flatMap(UUID.init(uuidString:))
+        let current = build.flatMap(UUID.init(uuidString:))
+        previous = current != nil && old != current ? old : nil
+        deadline = now + 90
+        if let current { defaults.set(current.uuidString, forKey: key) }
+    }
+
+    func covers(_ builds: [String?], now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        guard let previous, now < deadline, builds.count == 1, let stamp = builds[0] else { return false }
+        return UUID(uuidString: stamp) == previous
     }
 }
