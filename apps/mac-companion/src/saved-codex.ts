@@ -68,7 +68,9 @@ export class SavedCodex {
     }
     const revision =
       "history:" +
-      createHash("sha256").update(JSON.stringify(snapshot)).digest("base64url");
+      createHash("sha256")
+        .update(JSON.stringify([key, snapshot]))
+        .digest("base64url");
     this.checkpoints.delete(key);
     if (this.checkpoints.size >= 64)
       this.checkpoints.delete(this.checkpoints.keys().next().value!);

@@ -166,7 +166,7 @@ class ThreadViewer {
   detailsContext?: ThreadContext;
   detailsGeneration = 0;
   readonly id?: string;
-  sentAt?: number;
+  actionVersion = 0;
   refresh?: () => void;
   questionReply?: { questionId: string; answers: string; requestId: string };
 
@@ -208,7 +208,7 @@ class ThreadViewer {
 
   refreshAfterAction() {
     if (!this.active) return;
-    this.sentAt = performance.now();
+    this.actionVersion++;
     this.refresh?.();
   }
 
@@ -1531,11 +1531,14 @@ async function watch(viewing: ThreadViewer): Promise<void> {
   let failures = 0;
   while (!signal.aborted) {
     const start = performance.now();
+    const version = viewing.actionVersion;
     try {
       const update = await viewing.request<ThreadUpdate>("snapshot", {
         after: revision,
       });
       if (signal.aborted) return;
+      // An attach or send can succeed while an older history read is in flight.
+      if (version !== viewing.actionVersion) continue;
       viewing.connected = true;
       turnList.removeAttribute("data-stale");
       if (update.snapshot) {
@@ -1564,7 +1567,6 @@ async function watch(viewing: ThreadViewer): Promise<void> {
           : update.snapshot
             ? 250
             : 1400;
-      if ((viewing.sentAt ?? -1) >= start) continue;
       await new Promise<void>((resolve) => {
         const timer = setTimeout(
           wake,
@@ -1581,6 +1583,7 @@ async function watch(viewing: ThreadViewer): Promise<void> {
       });
     } catch (error) {
       if (signal.aborted) return;
+      if (version !== viewing.actionVersion) continue;
       if (failures === 0 && !viewing.current)
         $("message").textContent = message(error);
       viewing.connected = false;

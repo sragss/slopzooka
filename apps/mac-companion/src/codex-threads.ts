@@ -183,6 +183,8 @@ export class CodexThreads {
   }
 
   private openReader(experimental = false) {
+    // An idle reader must never crowd out a foreground request.
+    if (this.children.size >= 4) this.idleHistory?.connection.stop();
     if (this.stopped || this.children.size >= 4) throw this.unavailable();
     const connection = new CodexConnection(
       this.environment,

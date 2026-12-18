@@ -64,6 +64,8 @@ test("saved viewers converge through racing writes, replacement, read failure an
   for (let i = 0; i < 512; i++)
     assert.deepEqual(await poll(latest.revision), {});
   assert.equal(reads, 3);
+  // A capability change must invalidate even a byte-identical transcript.
+  assert.ok((await saved.update("other-mode", latest.revision, load)).snapshot);
   now += 31_000;
   assert.equal(
     (await poll(latest.revision)).snapshot?.turns[0]?.state,

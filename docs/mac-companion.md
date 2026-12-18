@@ -142,7 +142,12 @@ running turn.
 
 Browser completions appear under thread activity with the title Codex supplied.
 
-Open a saved Codex thread to browse its transcript. **Enable Writing** connects
+Leave a saved Codex thread open to follow it while Desktop or a terminal
+writes. New activity appears in batches as Codex saves it. Scroll up to read
+at your own pace or jump to the bottom to follow along. **Saved history**
+stays read-only even when a progress indicator is moving.
+
+**Enable Writing** connects
 the original chat when its writer is available. If another Codex app holds the
 writer, choose **Branch Chat** to copy the saved history into a separate live
 conversation in the same folder. **Branch in New Worktree** forks the saved
@@ -157,12 +162,10 @@ before it can report a close, idle cleanup releases the writer after ten
 minutes without viewer activity or a running turn.
 
 **Known Codex Desktop limitation.** On macOS, Desktop can keep a chat loaded
-and hold its writer after you select another chat. SlopZooka can display its
-saved transcript while Desktop owns the turn. We want the Mac dashboard and
-Vision Pro to open the same Desktop chat, receive live events, and continue
-the conversation without a fork. That requires an authenticated connection to
-Desktop’s owning App Server or the ability for both apps to use a shared server.
-Revisit when Desktop changes its lock lifecycle or offers shared access.
+and hold its writer after you select another chat. SlopZooka follows saved
+updates, so it can miss intermediate steps or pause during a long command.
+Only the app running that turn can stop it. Sharing live events and continuing
+the original chat while Desktop holds the writer still requires a shared App Server.
 See [Codex issue #37403](https://github.com/openai/codex/issues/37403).
 
 The model picker lists the models and reasoning levels available to the paired Mac. The microphone uses on-device browser dictation when available and puts the result in the composer.
