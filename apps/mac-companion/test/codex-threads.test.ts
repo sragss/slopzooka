@@ -6,6 +6,7 @@ import path from "node:path";
 import http from "node:http";
 import { once } from "node:events";
 import express from "express";
+import { safeLogText } from "../../../packages/protocol/src/diagnostics.js";
 import { CodexThreads } from "../src/codex-threads.js";
 import { headsetCodexLaunch } from "../src/preview-launch.js";
 import { readPreviewConfig } from "../src/preview-control.js";
@@ -297,11 +298,31 @@ test(
         threads: { id: string }[];
       };
       const id = threads[1]!.id;
+      const routes = ["/api/codex/threads", "/api/threads/codex"];
       const results = await Promise.all([
-        resume(id, "first"),
-        resume(id, "second", "/api/threads/codex"),
+        resume(id, "first", routes[0]),
+        resume(id, "second", routes[1]),
       ]);
-      assert.ok(results.every((response) => response.status === 201));
+      const resumeCalls = (calls: any[]) =>
+        calls.filter((call) => call.args?.includes("resume"));
+      if (results.some((response) => response.status !== 201)) {
+        // Snapshot only. A launch can succeed even if its HTTP reply fails.
+        const replies = [];
+        for (const [i, response] of results.entries()) {
+          const body = response.ok
+            ? null
+            : await response.json().catch(() => null);
+          const error =
+            typeof body?.error === "string" ? safeLogText(body.error) : "";
+          replies.push(`${routes[i]} ${response.status} ${error}`.trim());
+        }
+        const info = await sessions.info().catch(() => null);
+        const calls = await f.calls().catch(() => null);
+        assert.fail(
+          `${replies.join(", ")}; sessions=${info?.sessions.length ?? "unknown"}, ` +
+            `launchesObserved=${calls ? resumeCalls(calls).length : "unknown"}`,
+        );
+      }
       const [first, second] = await Promise.all(
         results.map((response) => response.json()),
       );
@@ -329,9 +350,9 @@ test(
       };
       await until(async () => {
         calls = await f.calls();
-        return calls.some((call) => call.args?.includes("resume"));
+        return resumeCalls(calls).length > 0;
       });
-      const launches = calls.filter((call) => call.args?.includes("resume"));
+      const launches = resumeCalls(calls);
       assert.equal(launches.length, 1);
       const args = launches[0].args as string[];
       assert.deepEqual(args.slice(-2), ["resume", id]);
