@@ -103,9 +103,12 @@ private final class NavigationProbe: NSObject, NSApplicationDelegate {
 
                 // Replacing a provisional load must not leave a cancellation error on a healthy page.
                 let superseded = webView.load(URLRequest(url: URL(string: "fixture://preview/slow")!))
-                try await until { navigation.loadState == .loading }
-                webView.load(URLRequest(url: URL(string: "fixture://preview/recovered")!))
-                try await until { webView.url?.path == "/recovered" && navigation.loadState == .idle }
+                try await until { navigation.isCurrent(superseded, in: webView) && navigation.loadState == .loading }
+                let recovered = webView.load(URLRequest(url: URL(string: "fixture://preview/recovered")!))
+                // The URL can change while the cancelled load still owns the idle state.
+                try await until {
+                    navigation.isCurrent(recovered, in: webView) && navigation.loadState == .idle && webView.url?.path == "/recovered"
+                }
                 precondition(!navigation.finished(superseded, in: webView, error: URLError(.cannotConnectToHost)))
                 precondition(navigation.loadState == .idle)
                 webView.load(URLRequest(url: URL(string: "fixture://preview/broken")!))
