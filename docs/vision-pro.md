@@ -336,6 +336,8 @@ Raise the selected wrist to open **Launcher** or one of your three most recent t
 
 Enable **Voice Magic** in the same section and allow hand tracking. Pick an **Effect** or tap the effect on your wrist to cycle through them between holds. SlopZooka remembers your choice.
 
+In **SlopZooka Dev**, the first Orb starts with **Plasma → Star → Solar → Eclipse → Opal**. A Dev update keeps your previous choices. Use a scratch terminal with a blank editor open for your first try. The mic sends real input with Return after two seconds. Tap **×** during the countdown to discard it.
+
 Look at a terminal mic, pinch and hold, then speak. The light follows the midpoint between your thumb and index finger.
 
 - **Orb** pulses with your voice. Try whispering, then speaking up.

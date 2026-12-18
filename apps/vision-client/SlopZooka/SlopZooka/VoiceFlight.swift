@@ -785,12 +785,19 @@ struct VoiceParticleSettings: Equatable, Sendable {
     private static let solarLookKey = "immersiveVoiceSolarLook"
     private static let eclipsePaletteKey = "immersiveVoiceEclipsePalette"
 
-    static func restored(from defaults: UserDefaults) -> Self {
-        Self(renderer: defaults.string(forKey: rendererKey).flatMap(VoiceRenderer.init(rawValue:)) ?? .flow,
-             shape: defaults.string(forKey: shapeKey).flatMap(PlasmaShape.init(rawValue:)) ?? .star,
-             palette: defaults.string(forKey: paletteKey).flatMap(PlasmaPalette.init(rawValue:)) ?? .automatic,
-             solarLook: defaults.string(forKey: solarLookKey).flatMap(SolarLook.init(rawValue:)) ?? .classic,
-             eclipsePalette: defaults.string(forKey: eclipsePaletteKey).flatMap(EclipsePalette.init(rawValue:)) ?? .gold)
+    static func restored(from defaults: UserDefaults, isDev: Bool = false) -> Self {
+        // Only offer Opal on a fresh Dev install. Older installs may have saved just the renderer.
+        if isDev, [rendererKey, shapeKey, paletteKey, solarLookKey, eclipsePaletteKey]
+            .allSatisfy({ defaults.object(forKey: $0) == nil }) {
+            return Self(renderer: .plasma, palette: .solar, solarLook: .eclipse, eclipsePalette: .opal)
+        }
+        return Self(
+            renderer: defaults.string(forKey: rendererKey).flatMap(VoiceRenderer.init(rawValue:)) ?? .flow,
+            shape: defaults.string(forKey: shapeKey).flatMap(PlasmaShape.init(rawValue:)) ?? .star,
+            palette: defaults.string(forKey: paletteKey).flatMap(PlasmaPalette.init(rawValue:)) ?? .automatic,
+            solarLook: defaults.string(forKey: solarLookKey).flatMap(SolarLook.init(rawValue:)) ?? .classic,
+            eclipsePalette: defaults.string(forKey: eclipsePaletteKey).flatMap(EclipsePalette.init(rawValue:)) ?? .gold
+        )
     }
 
     func save(to defaults: UserDefaults) {

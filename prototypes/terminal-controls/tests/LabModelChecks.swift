@@ -576,10 +576,14 @@ struct LabModelChecks {
         func restored() -> VoiceParticleSettings { .restored(from: defaults) }
 
         precondition(restored() == VoiceParticleSettings(renderer: .flow, shape: .star, palette: .automatic))
+        let initialDev = VoiceParticleSettings.restored(from: defaults, isDev: true)
+        precondition(initialDev.activeSolarLook == .eclipse && initialDev.eclipsePalette == .opal)
+        precondition(defaults.persistentDomain(forName: suite)?.isEmpty ?? true)
         // Existing installs only stored the renderer.
         for renderer in VoiceRenderer.allCases {
             defaults.set(renderer.rawValue, forKey: "immersiveVoiceRenderer")
             precondition(restored() == VoiceParticleSettings(renderer: renderer))
+            precondition(VoiceParticleSettings.restored(from: defaults, isDev: true) == restored())
         }
         precondition(PlasmaShape.allCases == [.star, .vortex, .bloom])
         precondition(PlasmaPalette.allCases == [.automatic, .solar, .glacier, .orchid, .jade])
@@ -598,6 +602,7 @@ struct LabModelChecks {
                                                  eclipsePalette: color)
             settings.save(to: defaults)
             precondition(restored() == settings)
+            precondition(VoiceParticleSettings.restored(from: defaults, isDev: true) == settings)
             settings.solarLook = .magnetar
             settings.save(to: defaults)
             precondition(restored().eclipsePalette == color, "Switching stars lost the Eclipse color")

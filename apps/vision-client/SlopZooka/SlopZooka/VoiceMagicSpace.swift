@@ -13,7 +13,7 @@ final class VoiceMagicSpace {
     private static let preference = "immersiveVoiceEffect"
     private(set) var effect = VoiceEffect(rawValue: UserDefaults.standard.string(forKey: preference) ?? "") ?? .orb
 
-    var particles = VoiceParticleSettings.restored(from: .standard) {
+    var particles = VoiceParticleSettings.restored(from: .standard, isDev: CompanionHealthResponse.isDev) {
         didSet { particles.save(to: .standard) }
     }
 
