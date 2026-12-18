@@ -4,8 +4,8 @@ import UIKit
 /// Native scene mechanics live here; window intent and recovery live in WindowGateway.
 struct WindowScene<Content: View>: View {
     @ObservedObject var windows: WindowGateway
+    let kind: SceneKind
     var id: String? = nil
-    var isCoordinator = false
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -19,8 +19,7 @@ struct WindowScene<Content: View>: View {
                         .allowsHitTesting(false).accessibilityLabel("Development build")
                 }
             }
-            .background(SceneIdentity(reference: id.flatMap { windows.reference(for: $0) }, onRestore: windows.remember))
-            .modifier(SceneActions(windows: windows, id: id, isCoordinator: isCoordinator))
+            .modifier(SceneActions(windows: windows, kind: kind, id: id))
     }
 }
 
@@ -29,7 +28,7 @@ struct ImmersiveWorkspaceScene: View {
 
     var body: some View {
         WristWorkspaceView()
-            .modifier(SceneActions(windows: windows))
+            .modifier(SceneActions(windows: windows, kind: .immersive))
             .onAppear { windows.immersiveWorkspace.observe(isPresented: true) }
             .onDisappear { windows.immersiveWorkspace.observe(isPresented: false) }
     }
@@ -38,15 +37,22 @@ struct ImmersiveWorkspaceScene: View {
 /// Both scene types can present windows, even after the launcher has been closed.
 private struct SceneActions: ViewModifier {
     @ObservedObject var windows: WindowGateway
+    let kind: SceneKind
     var id: String? = nil
-    var isCoordinator = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.scenePhase) private var phase
     @State private var presenterID = UUID()
 
+    private var trace: SceneTrace { SceneTrace(kind: kind, windowID: id, presenterID: presenterID) }
+
     func body(content: Content) -> some View {
         content
+            .background {
+                if kind != .immersive {
+                    SceneIdentity(trace: trace, reference: id.flatMap { windows.reference(for: $0) }, onRestore: windows.remember)
+                }
+            }
             .environmentObject(windows)
             .environmentObject(windows.launcher)
             .environmentObject(windows.client)
@@ -54,21 +60,31 @@ private struct SceneActions: ViewModifier {
             .onAppear { update(); windows.start() }
             .onChange(of: phase) { _, _ in update() }
             .onDisappear {
+                trace.log.info("scene.disappeared")
                 windows.detachPresenter(presenterID)
-                if isCoordinator { windows.coordinator.observeScene(presenterID, presented: false) }
+                if kind == .coordinator { windows.coordinator.observeScene(presenterID, presented: false) }
                 windows.observe(id: id, isPresented: false, isFocused: false)
             }
     }
     private func update() {
+        trace.log.info("scene.observed", ["phase": String(describing: phase)])
         // Register observed scenes before reconciling, avoiding duplicate restore requests.
         windows.observe(id: id, isPresented: phase != .background, isFocused: phase == .active)
-        if isCoordinator { windows.coordinator.observeScene(presenterID, presented: phase != .background) }
+        if kind == .coordinator { windows.coordinator.observeScene(presenterID, presented: phase != .background) }
         if phase != .active { windows.detachPresenter(presenterID); return }
-        windows.attachPresenter(presenterID) { command in
+        windows.attachPresenter(presenterID) { [trace] command in
             switch command {
-            case .open(let window): openWindow(id: window.kind.rawValue, value: window.id)
+            case .open(let window):
+                trace.log.info("window.open.dispatched", ["targetKind": window.kind.rawValue, "targetWindowId": window.id])
+                openWindow(id: window.kind.rawValue, value: window.id)
             case .close(let window): dismissWindow(id: window.kind.rawValue, value: window.id)
-            case .openLauncher: openWindow(id: "launcher")
+            case .openLauncher(let source):
+                let launchers = UIApplication.shared.openSessions.filter { $0.userInfo?[kindKey] as? String == SceneKind.launcher.rawValue }
+                trace.log.info("launcher.open.dispatched", ["source": source.rawValue, "knownLaunchers": String(launchers.count)])
+                for session in launchers {
+                    trace.log.info("launcher.open.existing", ["sceneId": session.persistentIdentifier, "connected": String(session.scene != nil)])
+                }
+                openWindow(id: "launcher")
             case .openCoordinator: openWindow(id: CoordinatorState.sceneID, value: CoordinatorState.sceneID)
             case .closeCoordinator: dismissWindow(id: CoordinatorState.sceneID, value: CoordinatorState.sceneID)
             }
@@ -107,7 +123,7 @@ struct ImmersiveWorkspaceControl: View {
                 }
             }, dismiss: {
                 // Keep a way back when the wrist is the last remaining scene.
-                windows.openLauncher()
+                windows.openLauncher(from: .immersiveExit)
                 await dismissImmersiveSpace()
             })
         }
@@ -117,25 +133,41 @@ struct ImmersiveWorkspaceControl: View {
 private let buildKey = "SlopZooka.sceneBuild"
 private let currentBuild = Bundle.main.object(forInfoDictionaryKey: "SlopZookaDevBuild") as? String
 
+private let kindKey = "SlopZooka.sceneKind"
 private let referenceKey = "SlopZooka.windowReference.v1"
 
 private struct SceneIdentity: UIViewRepresentable {
+    let trace: SceneTrace
     let reference: WindowReference?
     let onRestore: (WindowReference) -> Void
     func makeUIView(context: Context) -> IdentityView { IdentityView() }
     func updateUIView(_ view: IdentityView, context: Context) {
+        view.trace = trace
         view.reference = reference
         view.onRestore = onRestore
         view.recordIdentity()
     }
 
     final class IdentityView: UIView {
+        var trace: SceneTrace?
+        private var attached: SceneTrace.Attachment?
         var reference: WindowReference?
         var onRestore: ((WindowReference) -> Void)?
         private var restored = false
         override func didMoveToWindow() { super.didMoveToWindow(); recordIdentity() }
         func recordIdentity() {
-            guard let session = window?.windowScene?.session else { return }
+            guard let trace else { return }
+            let native = window?.windowScene?.session
+            let previous = native?.userInfo?[kindKey] as? String
+            let next = native.map { SceneTrace.Attachment(trace: trace, sceneID: $0.persistentIdentifier) }
+            SceneTrace.update(&attached, to: next, previousKind: previous,
+                              savedReference: native?.userInfo?[referenceKey] != nil, diagnostics: .shared)
+            guard let session = native else { return }
+            if previous != trace.kind.rawValue {
+                var info = session.userInfo ?? [:]
+                info[kindKey] = trace.kind.rawValue
+                session.userInfo = info
+            }
             guard let reference else {
                 if !restored, let data = session.userInfo?[referenceKey] as? Data,
                     let saved = try? JSONDecoder().decode(WindowReference.self, from: data) {
@@ -216,6 +248,10 @@ final class WindowApplicationDelegate: NSObject, UIApplicationDelegate {
         AppLog("window-scene").info("scenes.discarded", ["discarded": String(sessions.count),
             "surviving": String(surviving.count), "archived": String(surviving.filter { $0.scene == nil }.count),
             "identified": String(remaining.count)])
+        for session in sessions {
+            AppLog("window-scene").info("scene.discarded", ["sceneId": session.persistentIdentifier,
+                "kind": session.userInfo?[kindKey] as? String ?? "unknown", "windowId": reference(session)?.window.id ?? ""])
+        }
         for window in Set(sessions.compactMap(reference)) {
             let builds = sessions.filter { reference($0) == window }.map { $0.userInfo?[buildKey] as? String }
             windows.discardScene(window, remainingScenes: remaining, replacing: replacement.covers(builds))
@@ -230,7 +266,7 @@ struct WindowRecoveryView: View {
     var body: some View {
         let reference = id.flatMap { windows.reference(for: $0) }
         let recovery = windows.recovery(for: id)
-        WindowRecoverySurface(detail: recovery.detail, active: recovery.active, openLauncher: { windows.openLauncher() },
+        WindowRecoverySurface(detail: recovery.detail, active: recovery.active, openLauncher: { windows.openLauncher(from: .recovery) },
                               close: reference.map { ref in { windows.close(id: ref.window.id) } }) {
             switch recovery.action {
             case .connect(let hostID):

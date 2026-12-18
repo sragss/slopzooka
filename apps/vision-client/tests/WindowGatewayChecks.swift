@@ -210,6 +210,33 @@ enum Fixture {
 @main
 struct WindowGatewayChecks {
     @MainActor
+    static func checkSceneTrace() throws {
+        let diagnostics = NativeDiagnostics()
+        let launcher = SceneTrace(kind: .launcher, windowID: nil, presenterID: UUID())
+        var attached: SceneTrace.Attachment?
+        for id in ["original", "original", "replacement"] {
+            SceneTrace.update(&attached, to: .init(trace: launcher, sceneID: id),
+                              previousKind: nil, savedReference: false, diagnostics: diagnostics)
+        }
+        SceneTrace.update(&attached, to: nil, previousKind: nil, savedReference: false, diagnostics: diagnostics)
+        let thread = SceneTrace(kind: .thread, windowID: "thread-id", presenterID: UUID())
+        SceneTrace.update(&attached, to: .init(trace: thread, sceneID: "restored"),
+                          previousKind: "thread", savedReference: true, diagnostics: diagnostics)
+        diagnostics.bind(to: "dev")
+        let events = try diagnostics.batch(for: "dev").map { try JSONSerialization.jsonObject(with: $0.data) as! [String: Any] }
+        let fields = events.map { $0["fields"] as! [String: String] }
+        precondition(events.compactMap { $0["event"] as? String } == [
+            "scene.attached", "scene.detached", "scene.attached", "scene.detached", "scene.attached"
+        ])
+        precondition(fields.map { $0["sceneId"] } == ["original", "original", "replacement", "replacement", "restored"])
+        precondition(fields.prefix(4).allSatisfy {
+            $0["kind"] == "launcher" && $0["windowId"] == nil && $0["presenterId"] == launcher.presenterID.uuidString
+        })
+        precondition(fields.last?["windowId"] == "thread-id" && fields.last?["savedReference"] == "true")
+        print("PASS: scene traces distinguish launcher sessions, deduplicate redraws and preserve content IDs")
+    }
+
+    @MainActor
     static func main() async throws {
         if let mode = CommandLine.arguments.dropFirst().first, ["--window-layout-replay", "--window-route-replay", "--terminal-command-replay", "--launch-replay"].contains(mode) {
             do {
@@ -230,6 +257,7 @@ struct WindowGatewayChecks {
             return
         }
         defer { CompanionTestPreferences.clean() }
+        try checkSceneTrace()
         let suite = "WindowGatewayChecks.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         let oldBuild = UUID().uuidString, newBuild = UUID().uuidString
@@ -377,8 +405,8 @@ struct WindowGatewayChecks {
         precondition(!gateway.receiveTerminalNotification(id: terminal.id, sequence: 1, serviceInstanceID: "test"))
         precondition(!gateway.hasUnreadNotification(terminal.id), "reattachment cannot re-alert after selection")
         let lastFocused = gateway.terminalSessions.first!.lastFocusedAt
-        gateway.openLauncher()
-        precondition(commands.last == .openLauncher)
+        gateway.openLauncher(from: .terminal)
+        precondition(commands.last == .openLauncher(.terminal))
         precondition(gateway.previewPayload(for: preview.id)?.url?.scheme == "https")
         Fixture.previewPort = 12346
         gateway.reload(id: preview.id)

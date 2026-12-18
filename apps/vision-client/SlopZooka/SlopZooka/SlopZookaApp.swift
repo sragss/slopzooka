@@ -13,7 +13,7 @@ struct SlopZookaApp: App {
 
     var body: some Scene {
         WindowGroup("Launcher", id: "launcher") {
-            WindowScene(windows: appDelegate.windows) { ContentView() }
+            WindowScene(windows: appDelegate.windows, kind: .launcher) { ContentView() }
                 .environmentObject(appDelegate.voice)
         }
         .defaultSize(width: 910, height: 580)
@@ -23,7 +23,7 @@ struct SlopZookaApp: App {
         .handlesExternalEvents(matching: [LauncherWidgetProject.sceneMatch])
 
         WindowGroup("Ask SlopZooka", id: CoordinatorState.sceneID, for: String.self) { _ in
-            WindowScene(windows: appDelegate.windows, isCoordinator: true) {
+            WindowScene(windows: appDelegate.windows, kind: .coordinator) {
                 CoordinatorView(state: appDelegate.windows.coordinator)
             }
             .environmentObject(appDelegate.voice)
@@ -34,7 +34,7 @@ struct SlopZookaApp: App {
         .defaultLaunchBehavior(.suppressed)
 
         WindowGroup("Terminal", id: "terminal", for: String.self) { sessionID in
-            WindowScene(windows: appDelegate.windows, id: sessionID.wrappedValue) {
+            WindowScene(windows: appDelegate.windows, kind: .terminal, id: sessionID.wrappedValue) {
                 TerminalWindowView(sessionID: sessionID.wrappedValue)
             }
             .environmentObject(appDelegate.voice)
@@ -45,7 +45,7 @@ struct SlopZookaApp: App {
         .defaultLaunchBehavior(.suppressed)
 
         WindowGroup("Preview", id: "preview", for: String.self) { previewID in
-            WindowScene(windows: appDelegate.windows, id: previewID.wrappedValue) {
+            WindowScene(windows: appDelegate.windows, kind: .preview, id: previewID.wrappedValue) {
                 BrowserWindowView(previewID: previewID.wrappedValue)
             }
         }
@@ -55,7 +55,7 @@ struct SlopZookaApp: App {
         .defaultLaunchBehavior(.suppressed)
 
         WindowGroup("Thread", id: "thread", for: String.self) { threadWindowID in
-            WindowScene(windows: appDelegate.windows, id: threadWindowID.wrappedValue) {
+            WindowScene(windows: appDelegate.windows, kind: .thread, id: threadWindowID.wrappedValue) {
                 ThreadWindowView(id: threadWindowID.wrappedValue)
                     .environmentObject(appDelegate.voice)
             }

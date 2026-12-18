@@ -78,7 +78,7 @@ private struct WristLauncherControl: View {
     @EnvironmentObject private var windows: WindowGateway
 
     var body: some View {
-        Button(action: windows.openLauncher) {
+        Button(action: { windows.openLauncher(from: .wrist) }) {
             ZStack {
                 Circle()
                     .fill(RadialGradient(colors: [wristAccent.opacity(0.3), wristAccent.opacity(0.1), .clear],

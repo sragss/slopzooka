@@ -18,10 +18,17 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
         // Stress a wider reservation than the shipping profile in the visual lab.
         let (frame, view) = makeWindow(micClearance: 156)
         let entry = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("index.html")
+        // Start small, then restore a full-sized window without recreating the viewer.
+        frame.setContentSize(NSSize(width: 225, height: 190))
         view.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
         Task { @MainActor in
             do {
                 try await checkControls(status: "connecting", details: "false", available: false)
+                try await check("innerWidth === 225 && innerHeight === 190")
+                frame.setContentSize(NSSize(width: 900, height: 760))
+                try await check("innerWidth === 900 && innerHeight === 760 && document.body.clientWidth === 900 && document.body.clientHeight === 760")
+                frame.setContentSize(NSSize(width: 820, height: 620))
+                try await check("innerWidth === 820 && innerHeight === 620")
                 try await check("!document.querySelector('.dashboard-rail') && document.querySelector('#catalog').hidden && document.querySelector('#toggle-catalog').hidden")
                 try await check("document.querySelector('#title').textContent === '' && document.querySelector('#thread-loading').hidden")
                 awaitingInitialSnapshot = false
