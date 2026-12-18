@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import simd
 
 enum Arrangement: String, CaseIterable, Identifiable {
     case split = "Menu left, controls right"
@@ -22,6 +23,7 @@ enum Arrangement: String, CaseIterable, Identifiable {
 
 enum DictationTreatment: String, CaseIterable, Identifiable {
     case hold = "Hold and release"
+    case magic = "Voice magic"
     case review = "Tap to review"
     var id: Self { self }
 }
@@ -132,6 +134,7 @@ final class LabModel {
     nonisolated static let reviewID = "review-fixture"
     var arrangement: Arrangement = .split
     var dictation: DictationTreatment = .hold
+    var practice = false
     var session: SessionState = .connected
     var frontends: FrontendFixture = .available
     var previewTitle = ""
@@ -281,6 +284,7 @@ final class LabModel {
     func selectDictation(_ treatment: DictationTreatment) {
         stopVoice()
         dictation = treatment
+        capture.animatesMeter = treatment == .magic
     }
 
     func startReview() {
@@ -407,6 +411,8 @@ final class FixtureSpeechCapture: SpeechCapturing {
     var fixture: VoiceScenario = .idle
     var textOverride: String?
     private var playTask: Task<Void, Never>?
+    var animatesMeter = false
+    private var meterTask: Task<Void, Never>?
     var onFixtureReady: (() -> Void)?
 
     func startListening(finishOnPause: Bool) async {
@@ -427,6 +433,7 @@ final class FixtureSpeechCapture: SpeechCapturing {
         guard !Task.isCancelled else { return }
         setState(.listening)
         onAudioLevels?()
+        if animatesMeter { startMeter(scenario) }
         if scenario == .idle {
             playTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(450))
@@ -442,7 +449,16 @@ final class FixtureSpeechCapture: SpeechCapturing {
         }
         let ready = onFixtureReady
         onFixtureReady = nil
-        ready?()
+        if animatesMeter && scenario == .countdown {
+            // Give the immersive scene time to appear and show the simulated
+            // pinch before the staged release. Manual holds never auto-release.
+            playTask = Task {
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                ready?()
+            }
+        } else {
+            ready?()
+        }
     }
 
     func finishListening() {
@@ -465,7 +481,24 @@ final class FixtureSpeechCapture: SpeechCapturing {
 
     func clearTranscript() { transcript = "" }
 
+    private func startMeter(_ scenario: VoiceScenario) {
+        // Script syllables and short pauses without requesting microphone access.
+        meterTask?.cancel()
+        meterTask = Task { [weak self] in
+            let samples = [0.1, 0.4, 0.85, 0.52, 0.68, 0.2, 0.12, 0.75, 0.96, 0.5, 0.28, 0.1, 0.08]
+            var index = 0
+            while !Task.isCancelled, self?.state == .listening {
+                self?.audioLevels.removeFirst()
+                self?.audioLevels.append(scenario == .listening ? 0 : samples[index])
+                self?.onAudioLevels?()
+                index = (index + 1) % samples.count
+                do { try await Task.sleep(for: .milliseconds(115)) } catch { return }
+            }
+        }
+    }
+
     private func setState(_ next: SpeechCaptureState) {
+        if next != .listening { meterTask?.cancel() }
         state = next
         onUpdate?()
     }
@@ -475,5 +508,238 @@ final class FixtureSpeechCapture: SpeechCapturing {
         audioLevels.reverse()
         onAudioLevels?()
         onUpdate?()
+    }
+}
+
+/// Only the offline lab can synthesize a pinch. Coordinates are meters from
+/// the moving terminal marker, so the same loop works at different placements.
+enum MagicRehearsal {
+    static let order: [VoiceEffect] = [.comet, .fireflies, .harp, .orb]
+
+    enum Script: Equatable {
+        case currents, solarOrbit, eclipseOrbit, solarRelease, solarTrails, solarInertia
+        case solarPinch(immediate: Bool)
+    }
+
+    static let releasePoints: [SIMD3<Float>] = [[-0.13, 0.195, 0.22], [0.135, 0.20, 0.20]]
+    static let releaseHold: TimeInterval = 3
+    static let reformHold: TimeInterval = 3.25
+    private static let pinchIntro: TimeInterval = 2
+    static let pinchHold = pinchIntro + releaseHold
+
+    // Both openings end on a breath. Rejoin the same speech and flight
+    // sequence so only the timing of the first words changes between holds.
+    static func pinchLevel(at seconds: TimeInterval, immediate: Bool) -> Float {
+        if seconds < pinchIntro {
+            let onset = immediate ? 0.15 : 1.30
+            return solarLevel(at: seconds - onset + Double(solarBeats[0].start))
+        }
+        return releaseLevel(at: seconds - pinchIntro)
+    }
+
+    // Start partway through the solar phrases so both releases land on
+    // sustained vowels (6.85 and 11.25). The clock continues across recall.
+    static func releaseLevel(at seconds: TimeInterval) -> Float {
+        solarLevel(at: seconds + 4.14)
+    }
+
+    static let flickHold: TimeInterval = 2.35
+    static let flickOffsets: [SIMD3<Float>] = [
+        .zero, [0.112, 0.042, 0], [-0.105, -0.032, -0.050]
+    ]
+
+    // Pass the same release point at rest or at the peak of each stroke.
+    // Leave room on both sides for the star to carry on after the hand opens.
+    static func flickPoint(at seconds: TimeInterval, pass: Int) -> SIMD3<Float> {
+        let center: SIMD3<Float> = [0, 0.226, 0.22]
+        let t = simd_smoothstep(-0.21, 0.21, Float(seconds - flickHold))
+        return center + flickOffsets[pass] * (2 * t - 1)
+    }
+
+    static let inertiaHold: TimeInterval = 6.70
+
+    // Speak at ignition and release. Keep both catches clear of flares.
+    static func inertiaLevel(at seconds: TimeInterval) -> Float {
+        if seconds < 1 { return pinchLevel(at: seconds, immediate: true) }
+        return seconds < 6 ? 0 : pinchLevel(at: seconds - 6, immediate: true)
+    }
+
+    static func inertiaPoint(at seconds: TimeInterval) -> SIMD3<Float> {
+        // A late speed peak and a short brake. Mirror the brake at the
+        // turn so the hand reverses quickly without jumping in position.
+        func stroke(_ start: TimeInterval, _ end: TimeInterval) -> Float {
+            let t = max(0, min(1, Float((seconds - start) / (end - start))))
+            return simd_smoothstep(0, 1, t * t)
+        }
+        let right: SIMD3<Float> = [0.12, 0.224, 0.22]
+        let turn: SIMD3<Float> = [-0.13, 0.281, 0.286]
+        let low: SIMD3<Float> = [0.12, 0.180, 0.210]
+        if seconds < 3.75 {
+            return [right.x * (2 * stroke(1.70, 2.20) - 1), right.y, right.z]
+        }
+        if seconds < 4.30 { return right + (turn - right) * stroke(3.75, 4.30) }
+        if seconds < 6.50 { return low + (turn - low) * stroke(4.85, 4.30) }
+        // Let go at peak speed, halfway through the final sweep.
+        let t = simd_smoothstep(0, 1, Float((seconds - 6.50) / 0.40))
+        return low + SIMD3<Float>(-0.25, 0.08, 0.056) * t
+    }
+
+    static let trailHold: TimeInterval = 10
+
+    // Keep the flick silent to see the trail return without a flare.
+    static func trailLevel(at seconds: TimeInterval) -> Float {
+        for start: TimeInterval in [0, 3.75, 9.56] where seconds >= start && seconds < start + pinchIntro {
+            return pinchLevel(at: seconds - start, immediate: true)
+        }
+        return 0
+    }
+
+    /// Leave the hand still for over a second after each stroke. The last
+    /// gesture continues past release so a live trail enters the send.
+    static func trailPoint(at seconds: TimeInterval) -> SIMD3<Float> {
+        func ease(_ start: TimeInterval, _ end: TimeInterval) -> Float {
+            simd_smoothstep(0, 1, Float((seconds - start) / (end - start)))
+        }
+        let right: SIMD3<Float> = [0.12, 0.224, 0.22]
+        let left: SIMD3<Float> = [-0.13, 0.255, 0.255]
+        if seconds < 3.90 {
+            // Bias the sweep toward the stop to leave a long wake.
+            let t = max(0, min(1, Float((seconds - 2) / 0.65)))
+            return [right.x * (2 * simd_smoothstep(0, 1, t * t) - 1), right.y, right.z]
+        }
+        if seconds < 6.10 {
+            // Tilt the loop in depth. The lower arc passes closer to the viewer.
+            let angle = 2 * Float.pi * ease(3.90, 6.10)
+            let x = cos(angle), y = sin(angle)
+            return [right.x * x, right.y + 0.066 * y, right.z + 0.028 * (1 - x) - 0.034 * y]
+        }
+        if seconds < 9.50 {
+            let t = ease(7.35, 7.82)
+            let arc: SIMD3<Float> = [0, 0.022, 0.016]
+            return right + (left - right) * t + arc * (4 * t * (1 - t))
+        }
+        return left + SIMD3<Float>(0.26, -0.09, -0.06) * ease(9.50, 10.30)
+    }
+
+    static let solarDuration: TimeInterval = 14
+    // Four phrases. The longest syllables land near the start, far side
+    // and end of the orbit. Leave the last two seconds for the flares to fade.
+    private static let solarBeats: [(start: Float, duration: Float, strength: Float)] = [
+        (2.02, 0.65, 1), (2.94, 0.27, 0.78), (3.48, 0.33, 0.83),
+        (4.76, 0.28, 0.24), (5.21, 0.38, 0.68),
+        (6.85, 0.63, 1), (7.77, 0.32, 0.80), (8.36, 0.48, 0.86),
+        (9.54, 0.31, 0.27), (10.02, 0.33, 0.64), (10.67, 0.24, 0.29), (11.25, 0.64, 1)
+    ]
+
+    static func solarLevel(at seconds: TimeInterval) -> Float {
+        for beat in solarBeats {
+            let t = Float(seconds) - beat.start
+            guard t >= 0 && t < beat.duration else { continue }
+            let envelope = min(1, t / 0.07, (beat.duration - t) / 0.16)
+            return beat.strength * envelope * (0.93 + 0.07 * cos(17 * t))
+        }
+        return 0
+    }
+
+    /// Orbit the observer from 2–12 seconds while the star keeps turning
+    /// on its own tilted axis. Apply the inverse view to the star so the
+    /// headset and terminal stay put and both eyes retain their parallax.
+    static func solarRotation(at seconds: TimeInterval) -> simd_float3x3 {
+        let u = min(1, max(0, Float(seconds - 2) / 10))
+        let angle = 2 * Float.pi * u * u * (3 - 2 * u)
+        let yaw = simd_quatf(angle: angle, axis: [0, 1, 0])
+        let pitch = simd_quatf(angle: 0.28 * sin(angle), axis: [1, 0, 0])
+        let spin = simd_quatf(angle: 0.07 * Float(seconds), axis: simd_normalize([0.21, 1, 0.14]))
+        return simd_float3x3((yaw * pitch).inverse * spin)
+    }
+
+    static let eclipseHold: TimeInterval = 10
+
+    // The first syllable lights the gathering wisps. Release on the last long vowel.
+    static func eclipseLevel(at seconds: TimeInterval) -> Float {
+        solarLevel(at: seconds + 1.86)
+    }
+
+    /// Pause at either end of a tilted ellipse. The upper arc comes toward
+    /// the viewer and the lower arc passes closer to the terminal glass.
+    static func eclipsePoint(at seconds: TimeInterval) -> SIMD3<Float> {
+        let t = Float(seconds)
+        let outward = simd_smoothstep(1.05, 4.40, t)
+        let returning = simd_smoothstep(5.10, 8.95, t)
+        let angle = Float.pi * (outward + returning)
+        let c = cos(angle), s = sin(angle)
+        let point: SIMD3<Float> = [-0.230 * c, 0.188 - 0.047 * c + 0.048 * s, 0.233 + 0.065 * s]
+        // Cross the release time at peak speed. The live flight model takes
+        // over from that tangent, including the speech recognition delay.
+        let stroke = simd_smoothstep(-0.245, 0.245, Float(seconds - eclipseHold))
+        // Throw across the normal to the glass so the real and mirrored
+        // streams stay separated until the last knot reaches the target.
+        return point + SIMD3<Float>(-0.065, 0.185, 0.018) * stroke
+    }
+
+    /// A full camera revolution independent of both the gesture and the spin.
+    /// Return to the front before the flick without moving the headset view.
+    static func eclipseCamera(at seconds: TimeInterval) -> simd_float3x3 {
+        let angle = 2 * Float.pi * simd_smoothstep(0.85, 9.35, Float(seconds))
+        let yaw = simd_quatf(angle: angle, axis: [0, 1, 0])
+        let pitch = simd_quatf(angle: 0.32 * sin(angle), axis: [1, 0, 0])
+        return simd_float3x3(yaw * pitch)
+    }
+
+    static func eclipseSpin(at seconds: TimeInterval) -> simd_float3x3 {
+        VoiceEffectFrame.eclipseSpin(Float(seconds))
+    }
+
+    /// Identical phrase for the three volumes. Leave both ends quiet so
+    /// continuous motion is easy to distinguish from voice response.
+    static func volumeLevel(at seconds: TimeInterval) -> Float {
+        var level: Float = 0.08
+        for beat: Float in [1.2, 1.64, 2.24, 3.75, 4.19, 5.3] {
+            let t = Float(seconds) - beat
+            guard t >= 0 && t < 0.56 else { continue }
+            level += min(1, 20 * t) * exp(-6 * t) * (0.98 + 0.24 * sin(beat * 5))
+        }
+        return min(level, 1)
+    }
+
+    /// Start still, trace a loop and settle before release. All
+    /// renderers get the same timing, color palette and microphone fixture.
+    static func comparisonPoint(at seconds: TimeInterval) -> SIMD3<Float> {
+        let t = min(1, max(0, (seconds - 0.7) / 2.45))
+        return point(at: 3.4 * (t * t * (3 - 2 * t)))
+    }
+
+    static func point(at seconds: TimeInterval, style: VoiceEffect = .comet) -> SIMD3<Float> {
+        let phase = Float(seconds) * 2 * .pi / 3.4
+        switch style {
+        case .comet:
+            return [0.155 * cos(phase), 0.242 + 0.083 * sin(2 * phase), 0.24 + 0.05 * sin(phase)]
+        case .fireflies:
+            let sweep = min(.pi, phase * 0.72)
+            return [-0.16 * cos(sweep), 0.222 + 0.052 * sin(2 * sweep), 0.24]
+        case .harp:
+            let pull = min(.pi, phase * 0.56)
+            return [-0.18 * cos(pull), 0.245 + 0.052 * sin(phase), 0.24 + 0.04 * sin(pull)]
+        case .orb:
+            return [0.055 * sin(phase), 0.235 + 0.025 * cos(phase), 0.24]
+        }
+    }
+}
+
+/// Pause the simulation while turning the same object in place. This also
+/// exercises views that a stationary simulator camera can't reach on its own.
+extension VoiceEffectFrame {
+    mutating func inspectPlasma(elapsed: TimeInterval) {
+        let t = min(1, max(0, Float(elapsed - 4) / 9))
+        let angle = 2 * Float.pi * (t - 0.08 * sin(2 * .pi * t))
+        let turn = simd_quatf(angle: angle, axis: [0, 1, 0])
+        let tilt = simd_quatf(angle: 0.38 * sin(angle * 2), axis: [1, 0, 0])
+        plasmaRotation = simd_float3x3(turn * tilt)
+        plasmaInspection = elapsed < 13 ? min(4, Float(elapsed)) : nil
+        // Approach while the surface is alive. Keep magnification locked
+        // through the full turn so a change of scale can't hide a depth jump.
+        let zoom = max(0, min(1, Float(min(elapsed, 16.4 - elapsed) / 1.55)))
+        let ease = zoom * zoom * (3 - 2 * zoom)
+        plasmaScale = 1 + (0.8 + 1.55 * ease) * (1 - progress)
     }
 }

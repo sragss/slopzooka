@@ -8,28 +8,28 @@ enum Wrist: String, CaseIterable { case left, right }
 struct WristWorkspaceView: View {
     @EnvironmentObject private var windows: WindowGateway
     @EnvironmentObject private var workspace: ImmersiveWorkspaceState
+    @Environment(\.voiceSpace) private var space
+    @EnvironmentObject private var voice: TerminalVoiceController
+    @AppStorage("wristCompact") private var compact = false
     @AppStorage("wristMenuHand") private var wrist: Wrist = .left
 
     var body: some View {
         let terminalCount = min(windows.terminalSessions.count, 3)
+        let dictating = voice.mode == .terminal && (voice.heldTargetID != nil || voice.sendDeadline != nil ||
+            voice.captureState == .finishing || voice.isSubmitting)
         RealityView { content in
             let anchor = AnchorEntity()
             let menu = Entity()
-            menu.addChild(attachment("launcher", view: WristLauncherControl()))
+            menu.addChild(attachment("tools", view: WristTools()))
             for index in 0..<3 {
                 menu.addChild(attachment("terminal-\(index)", view: WristTerminalControl(index: index)))
             }
-            menu.addChild(attachment("empty", view: Text("Open the launcher to choose a repo.")
-                .font(.subheadline).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center).frame(width: 240)))
-            menu.addChild(attachment("exit", view: ImmersiveWorkspaceControl(exitOnly: true)
-                .font(.subheadline).buttonStyle(.bordered).controlSize(.regular)))
             anchor.addChild(menu)
-            configure(anchor, terminalCount: terminalCount)
+            configure(anchor, terminalCount: terminalCount, hidden: dictating)
             content.add(anchor)
         } update: { content in
             if let anchor = content.entities.first as? AnchorEntity {
-                configure(anchor, terminalCount: terminalCount)
+                configure(anchor, terminalCount: terminalCount, hidden: dictating)
             }
         }
     }
@@ -38,12 +38,14 @@ struct WristWorkspaceView: View {
         let entity = Entity()
         entity.name = name
         entity.components.set(ViewAttachmentComponent(rootView: view
-            .environmentObject(windows).environmentObject(workspace)))
+            .environmentObject(windows).environmentObject(workspace)
+            .environment(\.voiceSpace, space)))
         return entity
     }
 
-    private func configure(_ anchor: AnchorEntity, terminalCount: Int) {
+    private func configure(_ anchor: AnchorEntity, terminalCount: Int, hidden: Bool) {
         guard let menu = anchor.children.first else { return }
+        menu.isEnabled = !hidden
         #if targetEnvironment(simulator)
         let anchoring = AnchoringComponent(.head, trackingMode: .once)
         menu.position = [0, -0.15, -0.65]
@@ -61,42 +63,56 @@ struct WristWorkspaceView: View {
 
         // Separate attachments give the controls real depth and independent hit surfaces.
         // Reposition existing entities so tracking updates never rebuild their SwiftUI state.
-        menu.findEntity(named: "launcher")?.position = [0, 0.095, 0.035]
-        menu.findEntity(named: "exit")?.position = [0, -0.085, 0.015]
-        menu.findEntity(named: "empty")?.isEnabled = terminalCount == 0
+        menu.findEntity(named: "tools")?.position = [0, 0, 0.025]
         for index in 0..<3 {
             guard let tile = menu.findEntity(named: "terminal-\(index)") else { continue }
-            tile.isEnabled = index < terminalCount
+            tile.isEnabled = !compact && index < terminalCount
             let column = Float(index) - Float(terminalCount - 1) / 2
-            tile.position = [column * 0.105, abs(column) * 0.012, 0.02 - abs(column) * 0.018]
+            tile.position = [column * 0.105, 0.085 + abs(column) * 0.012, 0.02 - abs(column) * 0.018]
             tile.orientation = simd_quatf(angle: -column * 0.22, axis: [0, 1, 0])
         }
     }
 }
 
-private struct WristLauncherControl: View {
+private struct WristTools: View {
+    @Environment(\.voiceSpace) private var space
+    @AppStorage("immersiveVoiceMagic") private var magic = false
     @EnvironmentObject private var windows: WindowGateway
+    @AppStorage("wristCompact") private var compact = false
 
     var body: some View {
-        Button(action: { windows.openLauncher(from: .wrist) }) {
-            ZStack {
-                Circle()
-                    .fill(RadialGradient(colors: [wristAccent.opacity(0.3), wristAccent.opacity(0.1), .clear],
-                        center: .topLeading, startRadius: 0, endRadius: 120))
-                    .padding(8)
-                Circle().trim(from: 0.08, to: 0.92)
-                    .stroke(AngularGradient(colors: [wristAccent.opacity(0.1), wristAccent, .white, wristAccent.opacity(0.1)],
-                        center: .center), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(90)).padding(5)
-                VStack(spacing: 7) {
-                    Image(systemName: "square.grid.2x2.fill").font(.system(size: 30, weight: .medium))
-                    Text("Launcher").font(.caption.weight(.semibold))
-                }
+        HStack(spacing: 8) {
+            Button(action: { windows.openLauncher(from: .wrist) }) {
+                Label("Launcher", systemImage: "square.grid.2x2.fill")
+                    .font(.headline).padding(.horizontal, 16).frame(height: 64)
             }
-            .frame(width: 120, height: 120)
+            .buttonStyle(WristControlStyle(shape: Capsule()))
+            if magic, let space {
+                Button {
+                    space.select(space.effect.next)
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: space.effect.symbol).foregroundStyle(space.effect.tint)
+                        Text(space.effect.rawValue).font(.caption2.weight(.semibold))
+                    }
+                    .frame(width: 88, height: 64)
+                }
+                .buttonStyle(WristControlStyle(shape: AppCorners.surface))
+                .accessibilityLabel("Voice Magic, \(space.effect.rawValue)")
+                .accessibilityHint("Switch to \(space.effect.next.rawValue)")
+            }
+            if !windows.terminalSessions.isEmpty {
+                Button { compact.toggle() } label: {
+                    Label(compact ? "Show recent terminals" : "Hide recent terminals",
+                          systemImage: compact ? "chevron.up" : "chevron.down")
+                        .labelStyle(.iconOnly).frame(width: 64, height: 64)
+                }
+                .buttonStyle(WristControlStyle(shape: Circle()))
+            }
+            ImmersiveWorkspaceControl(exitOnly: true)
+                .labelStyle(.iconOnly).controlSize(.large).buttonStyle(.bordered)
+                .help("Exit immersive mode")
         }
-        .buttonStyle(WristControlStyle(shape: Circle()))
-        .accessibilityLabel("Open Launcher")
     }
 }
 
@@ -120,12 +136,13 @@ private struct WristTerminalControl: View {
                             Image(systemName: "arrow.up.right").font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
-                        Text(session.payload.displayTitle)
+                        Text(session.payload.headerTitle)
                             .font(.caption.weight(.medium)).lineLimit(2)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(session.isFocused ? "ACTIVE" : "TERMINAL")
+                        Text(session.payload.workspaceName ?? session.payload.projectName ?? "Terminal")
+                            .lineLimit(1).truncationMode(.middle)
                             .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                            .tracking(1.5).foregroundStyle(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     .padding(14).frame(width: 132, height: 132, alignment: .topLeading)
                     .background(wristAccent.opacity(session.isFocused ? 0.13 : 0.04),
@@ -133,6 +150,7 @@ private struct WristTerminalControl: View {
                 }
                 .buttonStyle(WristControlStyle(shape: AppCorners.surface))
                 .accessibilityLabel("Open terminal, \(session.payload.displayTitle)")
+                .accessibilityValue(session.isFocused ? "Active" : "")
                 if let error {
                     Text(error).font(.caption2).foregroundStyle(.orange).frame(width: 160)
                 }

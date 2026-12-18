@@ -4,6 +4,9 @@ struct LauncherSettingsView: View {
     @EnvironmentObject private var workspace: ImmersiveWorkspaceState
     @EnvironmentObject private var voice: TerminalVoiceController
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.voiceSpace) private var space
+    @AppStorage("immersiveVoiceMagic") private var voiceMagic = false
+    @AppStorage("wristCompact") private var compact = false
     @AppStorage("wristMenuHand") private var wrist: Wrist = .left
     @AppStorage(TerminalZoom.defaultStepsKey) private var defaultTerminalZoomSteps = TerminalZoom.initialDefaultSteps
     @AppStorage(TerminalKeyboard.optionAsMetaKey) private var optionAsMeta = false
@@ -44,14 +47,26 @@ struct LauncherSettingsView: View {
                 }
                 Section {
                     ImmersiveWorkspaceControl()
-                    if workspace.isPresented {
-                        Picker("Wrist", selection: $wrist) {
-                            ForEach(Wrist.allCases, id: \.self) { wrist in
-                                Text(wrist.rawValue.capitalized).tag(wrist)
+                    Picker("Wrist", selection: $wrist) {
+                        ForEach(Wrist.allCases, id: \.self) { wrist in
+                            Text(wrist.rawValue.capitalized).tag(wrist)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Toggle("Compact wrist menu", isOn: $compact)
+                    Toggle("Voice Magic", isOn: $voiceMagic)
+                    if voiceMagic, let space {
+                        Picker("Effect", selection: Binding(get: { space.effect }, set: space.select)) {
+                            ForEach(VoiceEffect.allCases, id: \.self) { style in
+                                Label(style.rawValue, systemImage: style.symbol).tag(style)
                             }
                         }
-                        .pickerStyle(.segmented)
-                        .disabled(workspace.isTransitioning)
+                        .disabled(voice.targetID != nil)
+                        VoiceParticlePickers(space: space)
+                            .disabled(voice.targetID != nil)
+                        Text(space.effect.instruction).font(.footnote)
+                        Text(space.trackingNotice ?? "Allow hand tracking, pinch and hold the terminal mic, then speak. Release to send. Hold again within two seconds to recall.")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                     if workspace.isTransitioning {
                         ProgressView("Updating immersive mode…")
@@ -60,9 +75,9 @@ struct LauncherSettingsView: View {
                         Text(error).foregroundStyle(.orange)
                     }
                 } header: {
-                    Text("Presentation")
+                    Text("Immersive workspace")
                 } footer: {
-                    Text("Adds wrist controls while keeping your room visible. Other apps are hidden until you turn this off.")
+                    Text("Raise your chosen wrist to open the launcher or return to recent terminals. Your room stays visible. Other apps are hidden until you exit from your wrist or here.")
                 }
             }
             .navigationTitle("Settings")
