@@ -1,5 +1,11 @@
 import type { ThreadTurn } from "../../../packages/protocol/src/threads.js";
 
+// Display activity follows the turn. Only the local writer owns busy/interrupt.
+export function runningTurn(turns?: ThreadTurn[]): ThreadTurn | undefined {
+  const last = turns?.at(-1);
+  return last?.state === "running" ? last : undefined;
+}
+
 export function prependThreadHistory(
   older: ThreadTurn[],
   newer: ThreadTurn[],

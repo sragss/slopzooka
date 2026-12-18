@@ -14,6 +14,7 @@ class ThreadRendererFixture: NSObject, WKScriptMessageHandlerWithReply {
     var updated = false
     var unavailable = false
     var saved = false
+    var savedProgress = false
     var provider = "codex"
     var dictationHints: [String] = []
     var sentOptions: [String: String]?
@@ -146,7 +147,7 @@ class ThreadRendererFixture: NSObject, WKScriptMessageHandlerWithReply {
             replyHandler(nil, "fixture connection dropped")
             return
         }
-        let revision = saved ? "history:3" : moreAnswerText ? "fixture:more" : updated ? "fixture:2" : hasOlderTurns ? "fixture:older" : "fixture:1"
+        let revision = saved ? "history:\(updated)-\(savedProgress)" : moreAnswerText ? "fixture:more" : updated ? "fixture:2" : hasOlderTurns ? "fixture:older" : "fixture:1"
         if body["after"] == revision { replyHandler("{}", nil); return }
         var active: [[String: Any]] = [
             ["id": "prompt", "kind": "prompt", "text": "Check the release notes against the changes and send me the review.", "sources": [["id":"prompt:source:0", "name":"notes.png"]]],
@@ -193,6 +194,9 @@ class ThreadRendererFixture: NSObject, WKScriptMessageHandlerWithReply {
                 wait
             ], at: active.firstIndex { $0["id"] as? String == "summary-mail" }!)
         }
+        if savedProgress {
+            active.append(["id": "external", "kind": "activity", "label": "Tool", "text": "External progress"])
+        }
         let items = active + (updated ? [
             ["id": "summary-tracker", "kind": "summary", "text": "Updating the tracker", "completedLabel": "Updated the tracker"],
             ["id": "write-tracker", "kind": "activity", "label": "Files", "text": "tracker.md"],
@@ -205,8 +209,8 @@ class ThreadRendererFixture: NSObject, WKScriptMessageHandlerWithReply {
                 "\u{E200}visualize\u{E202}{\"path\":\"/workspace/slopzooka/work/header-options.html\"}\u{E201}"]] : [])
         var snapshot: [String: Any] = [
             "thread": ["provider": provider, "id": "fixture", "title": "Review the release notes", "cwd": "/workspace/slopzooka", "updatedAt": 1, "canResumeTerminal": true],
-            "revision": revision, "turns": [["id": "turn", "state": updated && !saved ? "completed" : "running", "items": items, "startedAt": Date().timeIntervalSince1970 * 1000 - 24_000, "durationMs": 24_000]],
-            "approvals": [], "busy": !updated, "canSend": !saved, "canEnableWriting": saved, "canAttachImages": !saved,
+            "revision": revision, "turns": [["id": "turn", "state": updated ? "completed" : "running", "items": items, "startedAt": Date().timeIntervalSince1970 * 1000 - 24_000, "durationMs": 24_000]],
+            "approvals": [], "busy": !updated && !saved, "canSend": !saved, "canEnableWriting": saved, "canAttachImages": !saved,
             "questions": [["id": "question-fixture", "questions": questions]]]
         if hasOlderTurns { snapshot["hasOlderTurns"] = true }
         let data = try! JSONSerialization.data(withJSONObject: ["snapshot": snapshot])

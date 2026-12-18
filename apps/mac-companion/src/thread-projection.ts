@@ -15,6 +15,7 @@ import {
   validThreadImageId,
 } from "../../../packages/protocol/src/threads.js";
 import {
+  type CodexConnection,
   CodexResponseTooLarge,
   entries,
   object,
@@ -449,9 +450,10 @@ export async function readCodexTurns(
   codex: CodexThreads,
   threadId: string,
   agentNames = new Map<string, string>(),
+  reader?: CodexConnection,
 ): Promise<{ turns: ThreadTurn[]; hasOlderTurns: boolean }> {
-  const read = (itemsView: "full" | "summary") =>
-    codex.withReader(async (rpc) => {
+  const read =
+    (itemsView: "full" | "summary") => async (rpc: CodexConnection) => {
       const result = await rpc.request("thread/turns/list", {
         threadId,
         limit: codexRecentHistoryLimit,
@@ -468,8 +470,11 @@ export async function readCodexTurns(
             ) ?? [],
         );
       return { turns, hasOlderTurns: !!string(result.nextCursor) };
-    });
-  return read("full").catch(() => read("summary"));
+    };
+  const full = read("full");
+  return (reader ? full(reader) : codex.withReader(full)).catch(() =>
+    codex.withReader(read("summary")),
+  );
 }
 
 export async function readCodexHistoryPage(
