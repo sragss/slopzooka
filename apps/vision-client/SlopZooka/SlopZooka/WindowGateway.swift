@@ -146,7 +146,11 @@ final class WindowGateway: ObservableObject {
     }
     private var pendingLaunches: [Launch: PendingLaunch] = [:]
 
-    init(persistence: WindowPersistence? = nil, client: CompanionClient? = nil) {
+    private enum Restoration { case waitingForPresenter, settling, ready }
+    private var restoration: Restoration
+
+    init(persistence: WindowPersistence? = nil, client: CompanionClient? = nil, restoringScenes: Bool = false) {
+        restoration = restoringScenes ? .waitingForPresenter : .ready
         self.client = client ?? CompanionClient()
         self.launcher = LauncherState(client: self.client)
         self.persistence = persistence ?? WindowPersistence()
@@ -192,6 +196,13 @@ final class WindowGateway: ObservableObject {
             self.refreshLayouts(except: hostID)
             await self.synchronize(hostID: hostID)?.value
         }
+    }
+
+    func finishSceneRestoration() {
+        guard restoration == .settling else { return }
+        restoration = .ready
+        // Read the latest intent, including closes received during the roll.
+        restoreWindows()
     }
 
     func start() { client.start() }
@@ -650,6 +661,15 @@ final class WindowGateway: ObservableObject {
     }
     func attachPresenter(_ id: UUID, action: @escaping (WindowCommand) -> Void) {
         presenters[id] = action
+        // Dev rolls can deliver the Mac layout before visionOS reattaches the
+        // saved scenes. An early open can bring a restoring window forward.
+        if restoration == .waitingForPresenter {
+            restoration = .settling
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                self?.finishSceneRestoration()
+            }
+        }
         for window in windows.values where window.openRequested == false {
             if let reference = window.reference { action(.close(reference.window)) }
         }
@@ -829,7 +849,8 @@ final class WindowGateway: ObservableObject {
         }
     }
     private func present(_ record: WindowRecord, explicit: Bool = false) {
-        guard (explicit || windows[record.id]?.openRequested != true), let action = presenters.values.first else { return }
+        guard explicit || (restoration == .ready && windows[record.id]?.openRequested != true),
+              let action = presenters.values.first else { return }
         windows[record.id, default: WindowState()].openRequested = true
         action(.open(record))
     }
@@ -863,6 +884,7 @@ final class WindowGateway: ObservableObject {
 /// discards. Native scene metadata identifies the old session. Pending closes
 /// remain authoritative in WindowPersistence and are never cleared here.
 struct SceneReplacement {
+    var isUpgrade: Bool { previous != nil }
     private let previous: UUID?
     private let deadline: TimeInterval
 

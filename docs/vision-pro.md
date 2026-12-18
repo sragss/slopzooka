@@ -306,7 +306,9 @@ Every scene can start recovery, including when the launcher is closed. Existing 
 
 Reloading a preview keeps its current content available while reconnecting. Reloading again, or closing and reopening it, starts fresh recovery without waiting for an older stalled request. Late rename replies cannot restore a terminal whose session has ended.
 
-visionOS owns physical placement and room locking. Recovery preserves content IDs and reuses scenes that visionOS restores. A reopened window can have a different native session or position. Check placement and lock state on the headset after an install.
+visionOS owns physical placement and room locking. Recovery preserves content IDs and reuses scenes that visionOS restores. On the first launch after a Dev update, automatic opens wait three seconds from the first active scene. Manual opens still work immediately. **Open Launcher** requests the same launcher each time.
+
+With a single active launcher, SlopZooka suggests placing the first new terminal to its leading side and the first new thread to its trailing side. These are initial placement hints. A reopened window can have a different native session or position. Check placement and lock state on the headset after an install.
 
 ## Diagnostics
 

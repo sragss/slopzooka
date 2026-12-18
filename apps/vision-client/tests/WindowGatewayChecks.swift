@@ -263,12 +263,13 @@ struct WindowGatewayChecks {
         let oldBuild = UUID().uuidString, newBuild = UUID().uuidString
         precondition(!SceneReplacement(build: oldBuild, defaults: defaults).covers([nil]))
         let replacement = SceneReplacement(build: newBuild, defaults: defaults, now: 0)
+        precondition(replacement.isUpgrade)
         precondition(replacement.covers([oldBuild], now: 1))
         precondition(!replacement.covers([newBuild], now: 1))
         precondition(!replacement.covers([nil], now: 1))
         precondition(!replacement.covers([oldBuild, oldBuild], now: 1))
         precondition(!replacement.covers([oldBuild], now: 90))
-        precondition(!SceneReplacement(build: newBuild, defaults: defaults).covers([oldBuild]))
+        precondition(!SceneReplacement(build: newBuild, defaults: defaults).isUpgrade)
         defer { defaults.removePersistentDomain(forName: suite) }
         let base = URL(string: "http://fixture.invalid:7777")!
         let hostID = "host-1"
@@ -456,6 +457,28 @@ struct WindowGatewayChecks {
         await background.client.onSessionSnapshot?(HostSessionsResponse(sessions: [session]), target)
         precondition(missingOpens == 1, "A restored background scene must not be pulled forward")
         print("PASS: missing sessions stay unavailable and restored background scenes stay in place")
+
+        // Mac layout beats the native scenes on a Dev upgrade. Re-read the
+        // latest layout when the grace period ends, even without a launcher.
+        let late = WindowRecord(id: "late", kind: .terminal, targetID: "late")
+        let manual = WindowRecord(id: "manual", kind: .terminal, targetID: "manual")
+        let closing = WindowRecord(id: "closing", kind: .terminal, targetID: "closing")
+        Fixture.layouts[base.host!] = WindowLayout(windows: [terminal, late, manual, closing])
+        let rolling = WindowGateway(persistence: WindowPersistence(defaults: defaults), client: Fixture.api, restoringScenes: true)
+        var rollOpens: [String] = []
+        rolling.attachPresenter(UUID()) { if case .open(let record) = $0 { rollOpens.append(record.id) } }
+        await rolling.client.onSessionSnapshot?(runningSnapshot, target)
+        precondition(rollOpens.isEmpty)
+        rolling.observe(id: late.id, isPresented: true, isFocused: true)
+        rolling.close(id: closing.id)
+        try rolling.open(id: manual.id)
+        precondition(rollOpens == [manual.id], "User opens must not wait for native restoration")
+        rolling.finishSceneRestoration()
+        rolling.finishSceneRestoration()
+        precondition(rollOpens == [manual.id, terminal.id], "Only the missing window should open once")
+        await rolling.client.onSessionSnapshot?(runningSnapshot, target)
+        precondition(rollOpens == [manual.id, terminal.id])
+        print("PASS: a Dev roll honors late scenes, explicit opens and closes, and restores only missing windows")
 
         // The reopened replacement is in UIKit's archived open-session inventory,
         // but no view has connected/observed yet. A stale discard must not queue

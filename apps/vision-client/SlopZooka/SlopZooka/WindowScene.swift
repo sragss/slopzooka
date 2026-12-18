@@ -84,7 +84,7 @@ private struct SceneActions: ViewModifier {
                 for session in launchers {
                     trace.log.info("launcher.open.existing", ["sceneId": session.persistentIdentifier, "connected": String(session.scene != nil)])
                 }
-                openWindow(id: "launcher")
+                openWindow(id: "launcher", value: LauncherIdentity.main)
             case .openCoordinator: openWindow(id: CoordinatorState.sceneID, value: CoordinatorState.sceneID)
             case .closeCoordinator: dismissWindow(id: CoordinatorState.sceneID, value: CoordinatorState.sceneID)
             }
@@ -196,7 +196,7 @@ final class WindowApplicationDelegate: NSObject, UIApplicationDelegate {
 
     override init() {
         replacement = SceneReplacement(build: currentBuild, defaults: .standard)
-        let windows = WindowGateway()
+        let windows = WindowGateway(restoringScenes: replacement.isUpgrade)
         self.windows = windows
         voice = TerminalVoiceController(capture: SpeechCaptureController(),
             isAvailable: { [weak windows] id, mode in
