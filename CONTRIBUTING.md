@@ -49,6 +49,10 @@ Pair once over Local Network. Look for the orange DEV badge in every Dev window.
   `DEVELOPMENT_TEAM=<team> pnpm dev:roll --device <device-id>` with the
   [Dev signing setup](docs/vision-pro.md#build-and-run-on-vision-pro).
   This targets that device in place of the simulator. Never uninstall to update.
+- **Optimized visionOS client** — add `--release` to either simulator or headset
+  rolls to test Swift and Metal performance with the same Dev app, widget and
+  pairing. For example, `pnpm dev:roll --release` targets the simulator. Omit
+  the flag to return to Debug.
 - **Signing** — use a consistent Mac identity (see [signing](docs/mac-companion.md#signing-and-distribution)).
   Dev disables Direct and the shared Portless alias. Use the Mac's LAN address and port 7780 for manual pairing.
 
