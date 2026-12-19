@@ -140,6 +140,8 @@ final class ThreadRendererLab: ThreadRendererFixture, NSApplicationDelegate {
             if (control.hidden) continue;
             const {left, right, top, bottom} = control.getBoundingClientRect();
             const option = control.querySelector('.question-number');
+            if (option && (bottom - top < 44 || right - left < control.parentElement.clientWidth - 1))
+              throw new Error('Expected a full-width choice with a gaze target at least 44px high');
             const name = option ? 'Option ' + option.textContent : control === response ? 'the response field' :
               control.getAttribute('aria-label') || control.textContent.trim();
             controlOverflowPx = Math.max(controlOverflowPx, card.left - left, right - card.right,

@@ -1,5 +1,6 @@
 import { headsetCodexLaunch } from "./preview-launch.js";
-import { Coordinator } from "./coordinator.js";
+import { Coordinator, coordinatorConfigFile } from "./coordinator.js";
+import { WORKER_CAPABILITY } from "./codex-workers.js";
 import { installCoordinatorRoutes } from "./coordinator-http.js";
 import { CompanionTransport, connectionMethod } from "./companion-transport.js";
 import { WindowPreviews, windowPresentation } from "./window-previews.js";
@@ -147,11 +148,19 @@ const bindPreview = headsetCodexLaunch({
 const coordinator = new Coordinator({
   threads: codexThreads,
   home: workspacePaths().slopzookaHome,
-  configFile: process.env.SLOPZOOKA_COORDINATOR_CONFIG,
+  configFile: await coordinatorConfigFile(
+    workspacePaths().slopzookaHome,
+    process.env.SLOPZOOKA_COORDINATOR_CONFIG,
+    process.env.SLOPZOOKA_DEV_BUILD ? os.homedir() : undefined,
+  ),
   service: sessionService,
   logger: diagnostics.logger("coordinator"),
   ...previewRuntime,
 });
+
+const devAskConfigured = process.env.SLOPZOOKA_DEV_BUILD
+  ? await coordinator.configured()
+  : undefined;
 
 // Pairing codes are intentionally printed only to the local console, never the log file.
 let displayedPairingCode = pairing.code;
@@ -292,6 +301,15 @@ app.get("/health", (_req, res) => {
     protocolVersion: PROTOCOL_VERSION,
     name: "slopzooka-mac-companion",
     devBuild: process.env.SLOPZOOKA_DEV_BUILD,
+    devAsk:
+      devAskConfigured === undefined
+        ? undefined
+        : !devAskConfigured
+          ? "unconfigured"
+          : sessionServiceAvailable &&
+              sessionStatus?.capabilities?.includes(WORKER_CAPABILITY)
+            ? "configured"
+            : "service-unavailable",
     serviceInstanceId: sessionStatus?.instanceId,
     version: PRODUCT_VERSION,
     hostname: os.hostname(),

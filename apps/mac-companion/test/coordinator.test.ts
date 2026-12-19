@@ -10,7 +10,7 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
-import { Coordinator } from "../src/coordinator.js";
+import { Coordinator, coordinatorConfigFile } from "../src/coordinator.js";
 import { normalizedName } from "../src/names.js";
 const clientId = randomUUID();
 import type { LogFields } from "../src/log-events.js";
@@ -92,6 +92,41 @@ async function fixture(
     },
   };
 }
+test("Dev Ask uses the development profile only for a missing Dev file", async (t) => {
+  const user = await fs.mkdtemp("/tmp/slz-ask-profile-");
+  t.after(() => fs.rm(user, { recursive: true, force: true }));
+  const home = user + "/.slopzooka-dev";
+  await fs.mkdir(home);
+  const local = home + "/coordinator.json";
+  const profile = user + "/.slopzooka/coordinator-development/config.json";
+  assert.equal(await coordinatorConfigFile(home, undefined, user), profile);
+  assert.equal(await coordinatorConfigFile(home, undefined), local);
+  assert.equal(
+    await coordinatorConfigFile(user, undefined, user),
+    user + "/coordinator.json",
+  );
+  assert.equal(await coordinatorConfigFile(home, "/custom", user), "/custom");
+  await fs.symlink("missing", local);
+  assert.equal(await coordinatorConfigFile(home, undefined, user), local);
+  await fs.unlink(local);
+  await fs.writeFile(local, "{}", { mode: 0o600 });
+  assert.equal(await coordinatorConfigFile(home, undefined, user), local);
+});
+
+test("Dev readiness uses the coordinator's private-file validation", async (t) => {
+  const f = await fixture([], async () => {
+    throw new Error("Unexpected worker request");
+  });
+  t.after(f.close);
+  await fs.chmod(f.home + "/coordinator.json", 0o644);
+  assert.equal(await f.coordinator.configured(), false);
+  const valid = await fixture([], async () => {
+    throw new Error("Unexpected worker request");
+  });
+  t.after(valid.close);
+  assert.equal(await valid.coordinator.configured(), true);
+});
+
 test("Ask stays unavailable until its default configuration file exists", async () => {
   const f = await fixture([], async () => {
     throw new Error("Unconfigured Ask must not request worker state");

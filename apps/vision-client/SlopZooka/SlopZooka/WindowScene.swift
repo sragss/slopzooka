@@ -50,7 +50,8 @@ private struct SceneActions: ViewModifier {
         content
             .background {
                 if kind != .immersive {
-                    SceneIdentity(trace: trace, reference: id.flatMap { windows.reference(for: $0) }, onRestore: windows.remember)
+                    SceneIdentity(trace: trace, reference: id.flatMap { windows.reference(for: $0) },
+                                  pendingBranch: id.flatMap { windows.branchProgress(for: $0)?.intent.id }, onRestore: windows.remember)
                 }
             }
             .environmentObject(windows)
@@ -77,6 +78,8 @@ private struct SceneActions: ViewModifier {
             case .open(let window):
                 trace.log.info("window.open.dispatched", ["targetKind": window.kind.rawValue, "targetWindowId": window.id])
                 openWindow(id: window.kind.rawValue, value: window.id)
+            case .openBranch(let id): openWindow(id: "thread", value: id)
+            case .closeBranch(let id): dismissWindow(id: "thread", value: id)
             case .close(let window): dismissWindow(id: window.kind.rawValue, value: window.id)
             case .openLauncher(let source):
                 let launchers = UIApplication.shared.openSessions.filter { $0.userInfo?[kindKey] as? String == SceneKind.launcher.rawValue }
@@ -134,16 +137,19 @@ private let buildKey = "SlopZooka.sceneBuild"
 private let currentBuild = Bundle.main.object(forInfoDictionaryKey: "SlopZookaDevBuild") as? String
 
 private let kindKey = "SlopZooka.sceneKind"
+private let pendingBranchKey = "SlopZooka.pendingBranch"
 private let referenceKey = "SlopZooka.windowReference.v1"
 
 private struct SceneIdentity: UIViewRepresentable {
     let trace: SceneTrace
     let reference: WindowReference?
+    let pendingBranch: String?
     let onRestore: (WindowReference) -> Void
     func makeUIView(context: Context) -> IdentityView { IdentityView() }
     func updateUIView(_ view: IdentityView, context: Context) {
         view.trace = trace
         view.reference = reference
+        view.pendingBranch = pendingBranch
         view.onRestore = onRestore
         view.recordIdentity()
     }
@@ -152,9 +158,52 @@ private struct SceneIdentity: UIViewRepresentable {
         var trace: SceneTrace?
         private var attached: SceneTrace.Attachment?
         var reference: WindowReference?
+        var pendingBranch: String?
         var onRestore: ((WindowReference) -> Void)?
         private var restored = false
-        override func didMoveToWindow() { super.didMoveToWindow(); recordIdentity() }
+        private var sizePreference: DevSceneSize?
+        private var lastSize: CGSize?
+        private var initialSize: CGSize?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            NotificationCenter.default.removeObserver(self, name: UIScene.didActivateNotification, object: nil)
+            if let scene = window?.windowScene {
+                NotificationCenter.default.addObserver(self, selector: #selector(updateSize),
+                    name: UIScene.didActivateNotification, object: scene)
+            }
+            recordIdentity()
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            updateSize()
+        }
+
+        @objc private func updateSize() {
+            guard currentBuild != nil, let trace, let scene = window?.windowScene,
+                  scene.activationState == .foregroundActive else { return }
+            // A streamed Mac window has its own aspect-aware sizing adapter.
+            if trace.kind == .preview {
+                guard let reference, !reference.window.targetID.hasPrefix("window:") else { return }
+            }
+            let size = scene.effectiveGeometry.coordinateSpace.bounds.size
+            guard size.width > 0, size.height > 0 else { return }
+            if sizePreference == nil {
+                sizePreference = DevSceneSize(kind: trace.kind, id: trace.windowID, build: currentBuild)
+                if let target = sizePreference?.priorSize, target != size {
+                    initialSize = size
+                    scene.requestGeometryUpdate(.Vision(size: target)) { error in
+                        AppLog("window-scene").error("scene.size.failed", error: error)
+                    }
+                    // Never overwrite the previous dimensions with the first default layout.
+                    return
+                }
+            }
+            guard let sizePreference, size != initialSize, size != lastSize else { return }
+            initialSize = nil
+            lastSize = size
+            sizePreference.save(size)
+        }
         func recordIdentity() {
             guard let trace else { return }
             let native = window?.windowScene?.session
@@ -163,12 +212,21 @@ private struct SceneIdentity: UIViewRepresentable {
             SceneTrace.update(&attached, to: next, previousKind: previous,
                               savedReference: native?.userInfo?[referenceKey] != nil, diagnostics: .shared)
             guard let session = native else { return }
+            updateSize()
             if previous != trace.kind.rawValue {
                 var info = session.userInfo ?? [:]
                 info[kindKey] = trace.kind.rawValue
                 session.userInfo = info
             }
             guard let reference else {
+                if let pendingBranch, session.userInfo?[referenceKey] == nil,
+                   session.userInfo?[pendingBranchKey] as? String != pendingBranch ||
+                   session.userInfo?[buildKey] as? String != currentBuild {
+                    var info = session.userInfo ?? [:]
+                    info[pendingBranchKey] = pendingBranch
+                    info[buildKey] = currentBuild
+                    session.userInfo = info
+                }
                 if !restored, let data = session.userInfo?[referenceKey] as? Data,
                     let saved = try? JSONDecoder().decode(WindowReference.self, from: data) {
                     restored = true
@@ -181,6 +239,7 @@ private struct SceneIdentity: UIViewRepresentable {
             guard session.userInfo?[referenceKey] as? Data != data ||
                 session.userInfo?[buildKey] as? String != currentBuild else { return }
             var info = session.userInfo ?? [:]
+            info[pendingBranchKey] = nil
             info[referenceKey] = data
             info[buildKey] = currentBuild
             session.userInfo = info
@@ -199,6 +258,7 @@ final class WindowApplicationDelegate: NSObject, UIApplicationDelegate {
         let windows = WindowGateway(restoringScenes: replacement.isUpgrade)
         self.windows = windows
         voice = TerminalVoiceController(capture: SpeechCaptureController(),
+            draftDirectory: URL.applicationSupportDirectory.appending(path: "VoiceDrafts"),
             isAvailable: { [weak windows] id, mode in
                 guard let windows else { return false }
                 if mode == .coordinator { return id == CoordinatorState.sceneID && windows.coordinator.canReceiveVoice(client: windows.client) }
@@ -252,6 +312,16 @@ final class WindowApplicationDelegate: NSObject, UIApplicationDelegate {
             AppLog("window-scene").info("scene.discarded", ["sceneId": session.persistentIdentifier,
                 "kind": session.userInfo?[kindKey] as? String ?? "unknown", "windowId": reference(session)?.window.id ?? ""])
         }
+        for id in Set(sessions.compactMap({ $0.userInfo?[pendingBranchKey] as? String })) {
+            guard !surviving.contains(where: { $0.userInfo?[pendingBranchKey] as? String == id || reference($0)?.window.id == id }) else { continue }
+            let builds = sessions.filter { $0.userInfo?[pendingBranchKey] as? String == id }.map { $0.userInfo?[buildKey] as? String }
+            let replacing = replacement.covers(builds)
+            if let resolved = windows.reference(for: id) {
+                windows.discardScene(resolved, remainingScenes: remaining, replacing: replacing)
+            } else {
+                windows.discardPendingBranch(id, replacing: replacing)
+            }
+        }
         for window in Set(sessions.compactMap(reference)) {
             let builds = sessions.filter { reference($0) == window }.map { $0.userInfo?[buildKey] as? String }
             windows.discardScene(window, remainingScenes: remaining, replacing: replacement.covers(builds))
@@ -286,30 +356,48 @@ struct WindowRecoveryView: View {
 /// Source geometry, not encoder pixel size, controls streamed-window aspect.
 /// Later geometry changes preserve the user's current diagonal scale.
 struct PreviewGeometry: UIViewRepresentable {
+    let id: String
     let size: CGSize
-    func makeUIView(context: Context) -> GeometryView { GeometryView() }
+    func makeUIView(context: Context) -> GeometryView {
+        let view = GeometryView()
+        view.sizePreference = DevSceneSize(kind: .preview, id: id, build: currentBuild)
+        return view
+    }
     func updateUIView(_ view: GeometryView, context: Context) { view.sourceSize = size; view.apply() }
     final class GeometryView: UIView {
         var sourceSize = CGSize.zero
+        var sizePreference: DevSceneSize?
+        private var savedSize: CGSize?
         private var lastAspect: CGFloat?
         private var pendingAspect: CGFloat?
         private let geometryKey = "SlopZooka.previewAspect.v1"
-        override func layoutSubviews() { super.layoutSubviews(); lockAspectWhenSized() }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            lockAspectWhenSized()
+            guard let sizePreference, let scene = window?.windowScene, pendingAspect == nil, lastAspect != nil,
+                  scene.activationState == .foregroundActive else { return }
+            let size = scene.effectiveGeometry.coordinateSpace.bounds.size
+            if savedSize != size {
+                savedSize = size
+                sizePreference.save(size)
+            }
+        }
         override func didMoveToWindow() { super.didMoveToWindow(); apply() }
         func apply() {
             guard let scene = window?.windowScene, sourceSize.width > 0, sourceSize.height > 0 else { return }
             let aspect = sourceSize.width / sourceSize.height
             guard aspect.isFinite, aspect >= 0.1, aspect <= 10, lastAspect != aspect else { return }
+            let restoredSize = lastAspect == nil ? sizePreference?.priorSize : nil
             let prior = lastAspect ?? (scene.session.userInfo?[geometryKey] as? Double).map { CGFloat($0) }
             lastAspect = aspect
             let current = scene.effectiveGeometry.coordinateSpace.bounds.size
-            if prior == aspect, current.height > 0, abs(current.width / current.height - aspect) < 0.01 {
+            if restoredSize == nil, prior == aspect, current.height > 0, abs(current.width / current.height - aspect) < 0.01 {
                 scene.requestGeometryUpdate(.Vision(resizingRestrictions: .uniform)) { error in
                     AppLog("window-scene").error("preview.geometry.failed", error: error)
                 }
                 return
             }
-            let diagonal = prior == nil ? 850 : hypot(current.width, current.height)
+            let diagonal = restoredSize.map { hypot($0.width, $0.height) } ?? (prior == nil ? 850 : hypot(current.width, current.height))
             let height = diagonal / sqrt(aspect * aspect + 1)
             let target = CGSize(width: height * aspect, height: height)
             // Establish the new size before uniform resizing freezes its ratio.

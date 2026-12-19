@@ -113,6 +113,7 @@ struct CompanionClientChecks {
             try await disconnected.endSession(hostID: "fixture", id: "session")
             preconditionFailure("Expected transport failure")
         } catch let error as URLError { precondition(error.code == .networkConnectionLost) }
+        try await coordinatedPollChecks()
         try await sessionRefreshChecks()
         try await routeChecks()
         try await credentialChecks()
@@ -157,6 +158,76 @@ struct CompanionClientChecks {
         await restored.reconnectWindowHost("window-owner")
         precondition(restored.current?.id == "window-owner" && restored.isReady)
         precondition(checkedPorts == [7778, 7778], "Window recovery checks its owner even when the launcher selected another port")
+    }
+
+    @MainActor
+    static func coordinatedPollChecks() async throws {
+        let base = URL(string: "http://poll.invalid:7777")!
+        let target = ThreadWindowTarget(hostID: "mac", provider: .codex, threadID: UUID().uuidString)
+        var offline = true
+        var probes = 0
+        var posts = 0
+        var reads = 0
+        var release: CheckedContinuation<Void, Never>?
+        let client = CompanionClient(defaults: CompanionTestPreferences.defaults, credentials: testCredentials()) { request in
+            if request.httpMethod == "POST" {
+                posts += 1
+                throw URLError(.networkConnectionLost)
+            }
+            let path = request.url!.path
+            if path == "/health" {
+                probes += 1
+                await withCheckedContinuation { release = $0 }
+                if offline { throw URLError(.cannotConnectToHost) }
+                return try json(healthJSON("mac", endpoint: base), for: request)
+            }
+            reads += 1
+            if offline { throw URLError(.networkConnectionLost) }
+            if path == "/api/sessions" { return try json(["sessions": []], for: request) }
+            if path == "/api/frontends" { return try json(["frontends": []], for: request) }
+            return try json([:], for: request)
+        }
+        try client.accept(fixtureHealth("mac", endpoint: base), endpoint: base, authenticated: true)
+        func poll() -> Task<ThreadUpdate, Error> {
+            Task { try await client.threadUpdate(target, after: "previous", viewerID: UUID()) }
+        }
+        _ = try? await poll().value
+        let first = (0..<4).map { _ in poll() }
+        while release == nil { await Task.yield() }
+        _ = try? await client.submitInput(hostID: "mac", sessionID: "terminal", commandID: "single", text: "fixture")
+        precondition(posts == 1 && probes == 1 && reads == 1)
+        release?.resume()
+        release = nil
+        for task in first {
+            do { _ = try await task.value; preconditionFailure("Offline probes must not admit reads") }
+            catch let error as URLError { precondition(error.code == .cannotConnectToHost) }
+        }
+        offline = false
+        let second = (0..<4).map { _ in poll() }
+        let catalogs = Task { await client.refreshFrontends(hostID: "mac") }
+        let sessions = Task { await client.refreshSessions() }
+        while release == nil { await Task.yield() }
+        second[0].cancel()
+        precondition(probes == 2 && reads == 1)
+        release?.resume()
+        release = nil
+        _ = try? await second[0].value
+        for task in second.dropFirst() { _ = try await task.value }
+        await catalogs.value
+        await sessions.value
+        precondition(client.isReady && probes == 2 && reads == 6 && posts == 1)
+        offline = true
+        _ = try? await poll().value
+        let stale = poll()
+        while release == nil { await Task.yield() }
+        try client.accept(fixtureHealth("mac", endpoint: base), endpoint: base, authenticated: true)
+        offline = false
+        _ = try await poll().value
+        release?.resume()
+        do { _ = try await stale.value; preconditionFailure("Stale probe must not restart an old poll") }
+        catch let error as URLError { precondition(error.code == .cancelled) }
+        precondition(client.isReady && probes == 3 && reads == 8 && posts == 1)
+        print("PASS: concurrent polls share one recovery check per route and never replay actions")
     }
 
     @MainActor

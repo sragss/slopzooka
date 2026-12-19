@@ -54,12 +54,29 @@ Changing methods reconnects the existing windows while Mac terminals keep runnin
 
 ## Launcher
 
+Dev remembers each window’s last size on this device for the next roll. New
+windows use their usual defaults. visionOS still controls room placement and
+can constrain the requested size. A shared Mac window keeps its source aspect ratio.
+
 Drag a bottom corner to resize the launcher. The list uses the extra space as you make the window wider or taller.
 
 The app uses a graphite and silver palette. Listening indicators and app icons use soft silver; native controls and the Mac companion dashboard use graphite shades to keep button labels readable. The microphone uses native visionOS glass with a neutral icon when idle and a silver waveform while listening. Motion and status text distinguish listening from idle.
 
+While a list loads for the first time, dim placeholders mark where its rows
+will appear. Refreshing a catalog keeps the rows you already have on screen.
+If **Running** can’t load sessions, choose **Refresh** to try again. If startup
+fails or the Mac needs pairing, open **Connection Settings** from the launcher.
+During a connection outage, windows on the same Mac share a connection check
+before resuming background updates. They never resend a message as part of that check.
+
 The sidebar remembers your last selection. Use **Settings** for app preferences.
 
+In **Threads**, **Running**, **Repos** and **Worktrees**, search and refresh stay
+above the list as you scroll. Search filters the current tab. Select a row to
+open it or run its labeled action. The **…** menu on the right holds extra
+actions when available.
+
+- **Threads** opens a saved conversation.
 - **Repos** creates a new worktree when you tap a repo marked **New Worktree**.
 - **Worktrees** opens the selected tool in an existing checkout, including any
   uncommitted edits. The action on each row shows what will open.
@@ -93,7 +110,8 @@ the next tap in **Repos** starts a fresh launch. After restarting the headset
 app, check **Running** and **Worktrees** first. **New Shell** always starts a separate session.
 
 **Threads** is a launcher tab for local Codex and Claude Code conversations. Tap
-a thread to read it. **Pinned** and **Recent** show five threads each. Choose
+a thread to read it. The page fills the window as you resize it. The transcript
+stays centered, and the composer leaves room for the microphone. **Pinned** and **Recent** show five threads each. Choose
 **Show more** to reveal the next five in that section. Search covers all threads
 in the launcher catalog. Choose **New Codex thread** and a SlopZooka project to send
 messages and watch progress live. The composer shows **Stop turn** while Codex
@@ -106,9 +124,14 @@ Open a saved Codex thread to browse its transcript. Use **Enable Writing** to
 continue the original when its writer is available. If Codex Desktop or a
 terminal holds it, use **Branch Chat** above the composer to continue the saved
 history in a new live thread. To isolate the files too, choose **Branch in
-New Worktree** in the thread menu or window toolbar. The fork opens with saved
-history and its own Codex checkout. Desktop can hold a writer even when
-another chat is selected.
+New Worktree** in the thread menu or window toolbar. Both actions open a
+new window immediately. It shows progress while the Mac prepares the chat,
+then displays the fork in place. If the request fails, choose **Retry** in
+that window. If an update interrupts the request, the window returns with a
+reminder to check **Threads** or retry the original request. It won’t start a
+second request on its own. Closing it prevents a late reply from reopening it. The Mac may
+still finish creating the chat or checkout. Desktop can hold a writer even
+when another chat is selected.
 
 In a writable Codex window, hold the large microphone beside the composer to dictate a prompt.
 Release to start the two-second countdown around the draft. Hold again to add
@@ -127,15 +150,31 @@ The model picker lists the models and reasoning levels available to the paired M
 
 When more history is available, **Load older messages** appears at the top of
 the Codex thread.
-Structured questions appear above the composer. Select an answer
-or dictate a custom response when the question allows one. In narrow cards,
+Structured questions appear above the composer. In a Codex window, tap
+anywhere on a choice to answer immediately. For a group of questions, each
+tap advances to the next question and the last tap submits the group.
+Choose **Send** for a typed or dictated custom response. In narrow cards,
 the response field moves above **Skip** and **Send**.
 If the connection drops during submission, you can retry the same answer from
 the card. SlopZooka recognizes the retry if the Mac already accepted it.
 
+The empty **Message Codex** field extends across the rounded composer. The
+attachment, model and send controls keep their own targets. New replies and
+tool groups fade in briefly unless Reduce Motion is on.
+
 Use the plus button or paste to add PNG, JPEG, GIF, or WebP images to a draft.
 Hover over or focus a thumbnail to remove it. Sent images open from the
 message transcript.
+
+The headset saves unsent **Message Codex** text locally for the same Mac and
+thread. Reopening the thread restores the last saved text without sending it.
+Erase it or send it successfully to clear the saved copy. Check the transcript
+before resending if delivery was uncertain. Reattach files after reopening.
+Image-only drafts aren’t saved.
+
+Inline images stay in place while the reply grows. Tap an image to enlarge it.
+If the first read fails, the preview tries once more automatically. Use
+**Retry preview** if it still can’t load.
 
 Use the row menu's **Resume in Terminal** to continue a Claude Code conversation
 with its installed CLI in the original folder. This also works for saved Codex
@@ -154,7 +193,10 @@ requests are resolved. New requests play the terminal's spatial chime from
 the chat window. Turn off **Spatial approval chime** under **Settings → Threads**
 to mute it. Existing requests appear silently when you open or restore a window.
 
-Thread messages can show diagrams, math, highlighted code, and local media. Tap
+Thread messages can show diagrams, math, highlighted code, and local media.
+When Codex embeds a PNG, JPEG, GIF, or WebP from the current workspace’s
+`.build/` or `outputs/` folder in a reply, tap the image to enlarge it. The
+file needs to remain on the Mac where the thread started. Tap
 **Run preview** to start an interactive example. Active tool labels shimmer
 while their tools run. Tap a running summary to inspect its individual tool
 calls. Viewed image thumbnails open at full size. Tool
@@ -250,13 +292,19 @@ Web preview headers include the repo and worktree when the Mac can match the loc
 
 Pinch the worktree or window text in the terminal header to use SlopZooka's voice rename overlay. Say a name and pause, or tap **Save Name**. Tap **×** to cancel. A worktree rename updates sibling windows and repo listings. Naming works while the terminal renderer reconnects. Send, save, or cancel an existing voice draft before switching voice tasks. Terminal naming uses the Mac session service's rename support. An older running service may need an update and restart after its sessions end.
 
-Look at the large glass microphone at the terminal’s bottom right, then **pinch and hold** while speaking. Keep holding through pauses or while looking at another window. In narrow windows, the transcript shifts aside to keep the microphone and **×** clear. Long drafts fade at the top edge of the glass as the latest words scroll into view.
+Look at the large glass microphone at the bottom right of a terminal or thread, then **pinch and hold** while speaking. The transcript floats slightly in front of the window and moves with it. The microphone and **×** stay on the window. Keep holding through pauses or while looking at another window. In narrow windows, the transcript shifts aside to keep the microphone and **×** clear. Long drafts fade at the top edge of the glass as the latest words scroll into view.
 
 Release to finish transcription. A silver line traces the inside edge of the glass draft for **two seconds**, then the message sends with Return. During the countdown, hold the same mic again to append more words, or tap the **×** above the microphone to discard the message. The **×** stays available while the draft can be canceled. The next release starts a fresh countdown. Ask also has a two-second cancel window. A short mechanical click and a pulse around the window confirm delivery. The transcript fades out in place.
 
 Pauses and long recordings keep appending to the same draft while you hold. Long drafts scroll to the newest words at the bottom; older text fades at the top, and you can scroll back to review it. Recording and recognition handoffs keep the same card without a separate Send button. The waveform follows microphone energy with smooth motion between measurements; no audio is retained for this visual feedback. Reduce Motion disables that interpolation. A listening border marks the destination. The same control works in normal and immersive modes, with no automatic head or eye targeting. Renaming and bug reports keep their own save/review controls.
 
-Listening never restores on launch. Losing the connection or backgrounding the destination cancels a pending countdown and keeps the draft. If visionOS interrupts a pinch, the draft stays available on its original mic. Reconnect, then hold and release the same microphone to continue and send, or use **×** to discard. Terminal delivery gives a silent connection four seconds per attempt and retries once if the terminal is still available. **Retry** appears when delivery remains unconfirmed and preserves the command ID and destination to avoid duplicate input. Reconnecting never starts the microphone or sends on its own.
+If the Mac disconnects while you’re holding the mic, **keep holding and talking**. If the connection returns before you release, the usual countdown applies. Releasing while offline keeps an unsent draft, even if the Mac reconnects while transcription finishes. A disconnect during the countdown cancels the send and keeps the draft.
+
+Backgrounding the window or interrupting the pinch also pauses dictation. You can use another thread or terminal’s mic while the draft stays in its original window. Once connected, hold and release the original mic to continue and send, or use **×** there to discard only that draft. Listening never resumes on launch or reconnect.
+
+A full headset app update stops recording. When the original terminal or thread returns, its **paused draft** shows the last recognized words saved before the update. Check the end of the draft, then hold the mic to append or tap **×** to discard. Words spoken while the app is closed won’t be captured. The app saves unsent text locally on the headset, excludes it from backups, and removes it when you cancel or delivery starts. It saves no audio. Deleting the app removes these drafts.
+
+Terminal delivery gives a silent connection four seconds per attempt and retries once if the terminal is still available. **Retry** appears when delivery remains unconfirmed and preserves the command ID and destination to avoid duplicate input. Reconnecting never starts the microphone or sends on its own.
 
 ## Immersive mode
 

@@ -9,6 +9,7 @@ struct TerminalVoiceButton: View {
     @EnvironmentObject private var voice: TerminalVoiceController
     @State private var showingPendingDraft = false
 
+    private var canHold: Bool { isAvailable || voice.heldTargetID == id }
     private var pendingTarget: String? { voice.pendingDeliveryTarget(excluding: id) }
 
     var body: some View {
@@ -34,8 +35,8 @@ struct TerminalVoiceButton: View {
                         if voice.heldTargetID == id { voice.endHold(id) }
                         else { voice.beginHold(id, mode: mode) }
                     }
-                    .opacity(isAvailable ? 1 : 0.45)
-                    .disabled(!isAvailable || voice.isSubmitting || voice.needsRetry)
+                    .opacity(canHold ? 1 : 0.45)
+                    .disabled(!canHold || voice.isSubmitting || voice.needsRetry)
             }
         }
         .onChange(of: pendingTarget) { _, _ in showingPendingDraft = false }
@@ -217,7 +218,9 @@ struct TerminalVoiceOverlay: ViewModifier {
     @Environment(\.labVoiceCheckpoint) private var checkpoint
     #endif
 
-    private var canCancel: Bool { voice.targetID == id && voice.mode == mode && !voice.isSubmitting }
+    private var paused: String? { voice.targetID == id ? nil : voice.pausedDraft(id, mode: mode) }
+    private var showsDraft: Bool { voice.targetID == id || paused != nil }
+    private var canCancel: Bool { paused != nil || (voice.targetID == id && voice.mode == mode && !voice.isSubmitting) }
 
     func body(content: Content) -> some View {
         content
@@ -230,23 +233,25 @@ struct TerminalVoiceOverlay: ViewModifier {
                 GeometryReader { geometry in
                     let draft = WindowVoiceControlLayout.draft(in: geometry.size.width, hasWindowMic: mode.usesWindowMicrophone)
                     // Keep the glass mounted and fade it in place.
-                    TerminalVoiceDraft(id: id, transcriptOnly: mode.usesWindowMicrophone && voice.mode != .rename)
+                    TerminalVoiceDraft(id: id, transcriptOnly: mode.usesWindowMicrophone && (paused != nil || voice.mode != .rename),
+                                       pausedText: paused)
                         .transaction { $0.animation = nil }
                         .frame(width: draft.width)
+                        .offset(z: showsDraft && mode.usesWindowMicrophone ? 36 : 0)
                         .padding(.leading, draft.leading)
                         .frame(maxHeight: .infinity)
                         .padding(.vertical, WindowVoiceControlLayout.edgeInset)
-                        .opacity(voice.targetID == id ? 1 : 0)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: voice.targetID == id)
+                        .opacity(showsDraft ? 1 : 0)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsDraft)
                 }
-                .allowsHitTesting(voice.targetID == id)
-                .accessibilityHidden(voice.targetID != id)
+                .allowsHitTesting(showsDraft)
+                .accessibilityHidden(!showsDraft)
             }
             .overlay(alignment: .bottomTrailing) {
                 if mode.usesWindowMicrophone {
                     VStack(spacing: 0) {
                         VoiceDraftCancelButton(isVisible: canCancel) {
-                            if canCancel { voice.stop() }
+                            if canCancel { voice.cancelWindowDraft(id, mode: mode) }
                         }
                         TerminalVoiceButton(id: id, isAvailable: isAvailable, mode: mode)
                             #if TERMINAL_LAB && targetEnvironment(simulator)
@@ -258,7 +263,7 @@ struct TerminalVoiceOverlay: ViewModifier {
                 }
             }
             .onChange(of: voice.mode == .rename ? canRename : isAvailable) { _, available in
-                if !available { voice.targetUnavailable(id) }
+                voice.connectionChanged(id, available: available)
             }
             .overlay {
                 WindowAttentionBorder(color: voiceAccent, lineWidth: 4)
@@ -302,6 +307,7 @@ struct TerminalVoiceOverlay: ViewModifier {
 private struct TerminalVoiceDraft: View {
     let id: String
     var transcriptOnly = false
+    var pausedText: String?
     @EnvironmentObject private var voice: TerminalVoiceController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var retainedTranscript = ""
@@ -314,7 +320,7 @@ private struct TerminalVoiceDraft: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if voice.mode == .rename {
+            if pausedText == nil, voice.mode == .rename {
                 Text("Name this \(voice.renameTarget.rawValue)").font(.title2.weight(.semibold))
             }
             if !transcriptOnly { statusRow }
@@ -326,12 +332,14 @@ private struct TerminalVoiceDraft: View {
                 .labTerminalBounds("transcriptViewport", visible: voice.targetID == id)
                 #endif
                 .frame(height: transcriptOnly ? 136 + inset : (voice.mode == .rename || voice.mode == .draft ? 148 : 80))
-            if transcriptOnly, voice.targetID == id, let issue = voice.dictationIssue {
+            if pausedText != nil {
+                Text("Draft paused. Hold this mic to continue.").font(.caption)
+            } else if transcriptOnly, voice.targetID == id, let issue = voice.dictationIssue {
                 Text(issue).font(.caption)
             }
             // Recognition handoffs briefly pass through idle/preparing. They are
             // still part of the hold, and never expose a separate Send action.
-            if voice.mode != nil && (!voice.usesHoldToTalk || voice.needsRetry) {
+            if pausedText == nil, voice.mode != nil && (!voice.usesHoldToTalk || voice.needsRetry) {
                 HStack {
                     Spacer()
                     if voice.canResume && !voice.usesHoldToTalk {
@@ -421,7 +429,7 @@ private struct TerminalVoiceDraft: View {
 
     // stop() clears voice state immediately. Keep the last words and terminal
     // card height steady while the now-inert surface fades out.
-    private var visibleTranscript: String { voice.targetID == id ? draft : retainedTranscript }
+    private var visibleTranscript: String { pausedText ?? (voice.targetID == id ? draft : retainedTranscript) }
     private var hasVisibleText: Bool { !visibleTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private var visibleStatusText: String {

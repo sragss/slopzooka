@@ -296,6 +296,8 @@ export class FrontendService {
     ].filter(
       (listener) =>
         listener.pid !== process.pid &&
+        // The native window provider accepts one-time media tickets, never HTTP.
+        listener.command !== "window-host" &&
         !this.portlessPorts.has(listener.port) &&
         listener.port !== Number(process.env.SLOPZOOKA_PORT ?? 7777) &&
         ![...this.proxies.values()].some(

@@ -55,6 +55,8 @@
 }
 [hidden] { display: none !important; }
 body { display: flex; height: 100dvh; margin: 0; overflow: hidden; }
+/* The embedded shell follows all four WebView edges. Only its panes scroll. */
+body[data-native-thread] { position: absolute; inset: 0; height: auto; }
 button, select, input, textarea { font: inherit; }
 button, select { cursor: pointer; }
 button:disabled { opacity: .48; cursor: default; }
@@ -315,6 +317,27 @@ footer:has(#composer[hidden]):has(#message:empty):has(#approvals:empty) { displa
 #composer:focus-within { border-color: color-mix(in srgb, var(--muted) 52%, var(--line)); }
 #input { display: block; width: 100%; min-width: 0; min-height: 2.85rem; max-height: 26vh; padding: .72rem .95rem .25rem; resize: none; color: inherit; background: none; field-sizing: content; }
 #input:focus-visible { outline: none; }
+/* WebKit derives the gaze region from the actual form control. Give it the
+   full rounded footprint, reserving the last line for independent buttons. */
+body[data-native-thread] #composer-fields { --tools-height: 2.8rem; }
+body[data-native-thread] #input { border-radius: calc(var(--slz-radius-surface) - 1px); }
+/* Once typing starts, keep scrolling text entirely above the toolbar. */
+body[data-native-thread] #input:placeholder-shown {
+  min-height: calc(2.85rem + var(--tools-height));
+  max-height: calc(26vh + var(--tools-height));
+  padding-bottom: calc(.25rem + var(--tools-height));
+}
+body[data-native-thread] #input:placeholder-shown + .composer-tools {
+  position: relative;
+  margin-top: calc(-1 * var(--tools-height));
+  min-height: var(--tools-height);
+  pointer-events: none;
+}
+body[data-native-thread] #input:placeholder-shown + .composer-tools button { pointer-events: auto; }
+body[data-native-thread] #composer:has(#input:enabled:is(:focus, :hover)):not([data-locked]) {
+  border-color: color-mix(in srgb, var(--ink) 32%, var(--line));
+  background: color-mix(in srgb, var(--ink) 4%, var(--composer));
+}
 #input::placeholder { color: var(--muted); opacity: 1; }
 #add-image { font-size: 1.42rem; line-height: 1; }
 .draft-image-strip, .prompt-image-strip { display: flex; flex-wrap: wrap; gap: .6rem; }
@@ -383,6 +406,31 @@ body[data-native-voice] #model-options {
 .hljs-title, .hljs-built_in { color: var(--accent); }
 
 .inline-preview { display: block; max-width: min(100%, 29rem); min-height: 2rem; margin-block: .8rem; }
+.inline-preview > button { display: block; max-width: 100%; cursor: zoom-in; border-radius: var(--slz-radius-compact); }
+.inline-preview[aria-busy], .inline-preview > .preview-retry {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: clamp(6rem, 18vh, 10rem);
+  border-radius: var(--slz-radius-compact);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: .84rem;
+  cursor: pointer;
+}
+.inline-preview[aria-busy] { cursor: default; }
+.inline-preview > .preview-retry:hover { background: var(--hover); }
+:is(.inline-preview, .viewed-thumbnail > .viewed-preview-image)[aria-busy]::before {
+  content: "";
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid var(--line);
+  border-top-color: var(--muted);
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.inline-preview, .viewed-thumbnail > .viewed-preview-image)[aria-busy]::before { animation: thread-loading-spin .85s linear infinite; }
+}
 .inline-preview :is(img, video) { display: block; max-width: 100%; max-height: 31rem; border-radius: var(--slz-radius-compact); border: 1px solid var(--line); }
 .audio-preview { display: grid; gap: .55rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--slz-radius-compact); padding: .67rem .82rem; }
 .audio-preview audio { width: 100%; }
@@ -447,7 +495,7 @@ summary::after { flex: none; }
 }
 .viewed-thumbnail:hover { border-color: var(--muted); }
 .viewed-thumbnail img { width: 100%; height: 100%; object-fit: contain; }
-.viewed-thumbnail[data-unavailable] { color: var(--muted); }
+
 .file-preview-body > img { display: block; margin-inline: auto; max-width: 100%; }
 
 #turns[data-stale] .text-shimmer { animation: none; background: none; -webkit-text-fill-color: currentColor; }
@@ -516,6 +564,9 @@ a.details-row { color: var(--ink); text-decoration: none; }
 .question-title { line-height: 1.4; }
 .question-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: .2rem; }
 .question-option { display: flex; align-items: center; gap: .65rem; min-height: 2.3rem; padding: .23rem .45rem; border-radius: var(--slz-radius-compact); text-align: left; }
+body[data-native-thread] .thread-question { max-height: 64dvh; overflow-y: auto; }
+body[data-native-thread] .question-options { gap: .4rem; }
+:where(body[data-native-thread]) .question-option { --hover: color-mix(in srgb, var(--ink) 12%, transparent); width: 100%; min-height: max(48px, 2.8rem); padding-block: .45rem; background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .question-option:hover:not(:disabled), .question-option[aria-pressed="true"], .question-heading button:hover { background: var(--hover); }
 .question-number { flex: none; display: grid; place-items: center; width: 1.3rem; height: 1.3rem; border: 1px solid var(--line); border-radius: .3rem; color: var(--muted); font-size: .75rem; }
 .question-option small { display: block; margin-top: .12rem; color: var(--muted); }

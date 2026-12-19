@@ -35,7 +35,9 @@ struct FrontendListView: View {
                     DisclosureGroup("Details") { Text(error).textSelection(.enabled) }
                 }.font(.caption)
             }
-            if visibleFrontends.allSatisfy({ $0.isService }) && catalog.warning == nil {
+            if workspaceId == nil && !client.hasFrontendCatalog(for: hostID) {
+                LauncherLoadingRows(section: .frontends)
+            } else if visibleFrontends.allSatisfy({ $0.isService }) && catalog.warning == nil {
                 Text(workspaceId == nil
                     ? "Ask your agent to start a web app on your Mac, or add a URL."
                     : "No frontends for this worktree yet. Ask your agent to start a web app on your Mac.").font(.caption)
@@ -60,17 +62,13 @@ struct FrontendListView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 ForEach(native.sources) { source in
-                    Button {
+                    LauncherRow(enabled: native.presentation.available && hostID != nil) {
                         guard let hostID else { return }
                         do { try windows.openWindowPreview(source, hostID: hostID) }
                         catch { self.error = error.localizedDescription }
                     } label: {
-                        VStack(alignment: .leading) {
-                            Text(source.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            Text("\(source.application) · Full Mac window").font(.caption).foregroundStyle(.secondary)
-                        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                    }.buttonStyle(.plain).modifier(LauncherRowSurface())
-                        .disabled(!native.presentation.available || hostID == nil)
+                        previewLabel(source.title, detail: "\(source.application) · Full Mac window", icon: "macwindow")
+                    } actions: {}
                 }
             }
             let services = visibleFrontends.filter { $0.isService }
@@ -86,51 +84,36 @@ struct FrontendListView: View {
         }
     }
 
-    @ViewBuilder
-    private func frontendRow(_ frontend: FrontendSummary) -> some View {
-        HStack(spacing: 0) {
-            Button {
-                open(frontend)
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "globe")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 40, height: 40)
-                        .background(.quaternary, in: Circle())
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(frontend.displayTitle)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                        if let availability = frontend.presentation, !availability.available {
-                            Text(availability.message ?? "Unavailable on this connection")
-                                .font(.caption).foregroundStyle(.orange)
-                        } else if frontend.status == "starting" || frontend.status == "stopped" {
-                            Text(frontend.status == "stopped" ? "Stopped" : "Waiting for response")
-                                .font(.caption).foregroundStyle(.orange)
-                        } else {
-                            Text(frontend.source == "local" ? frontend.hostname : (frontend.project ?? (frontend.transport == "direct" ? "Web" : "On your Mac")))
-                                .font(.caption).foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 8)
-                    Image(systemName: "arrow.up.forward")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape([.interaction, .hoverEffect], AppCorners.surface)
-            }
-            .buttonStyle(.plain)
-            .disabled(hostID.map { client.frontendOpenError(id: frontend.id, hostID: $0) != nil } != false)
-            .hoverEffectDisabled()
+    private func previewLabel(_ title: String, detail: String, icon: String, warning: Bool = false) -> some View {
+        LauncherRowLabel(title: title, detail: detail, warning: warning) {
+            Image(systemName: icon)
+                .font(.body.weight(.semibold)).foregroundStyle(.secondary)
+                .frame(width: 40, height: 40)
+                .background(.quaternary, in: Circle())
+                .accessibilityHidden(true)
+        } accessory: {
+            Image(systemName: "arrow.up.forward").foregroundStyle(.secondary).accessibilityHidden(true)
         }
-        .modifier(LauncherRowSurface())
+    }
+
+    private func frontendRow(_ frontend: FrontendSummary) -> some View {
+        let warning: String? = {
+            if let availability = frontend.presentation, !availability.available {
+                return availability.message ?? "Unavailable on this connection"
+            }
+            switch frontend.status {
+            case "starting": return "Waiting for response"
+            case "stopped": return "Stopped"
+            default: return nil
+            }
+        }()
+        let detail = frontend.source == "local" ? frontend.hostname : (frontend.project ?? (frontend.transport == "direct" ? "Web" : "On your Mac"))
+        let enabled = hostID.map { client.frontendOpenError(id: frontend.id, hostID: $0) == nil } ?? false
+        return LauncherRow(enabled: enabled) {
+            open(frontend)
+        } label: {
+            previewLabel(frontend.displayTitle, detail: warning ?? detail, icon: "globe", warning: warning != nil)
+        } actions: {}
         .contextMenu {
             if frontend.source == "manual" {
                 Button("Remove URL", role: .destructive) { Task { await remove(frontend) } }

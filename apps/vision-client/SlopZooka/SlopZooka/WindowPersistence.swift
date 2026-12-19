@@ -46,6 +46,18 @@ struct WindowLayout: Codable {
     }
 }
 
+/// A branch has a request identity before it has a thread identity. Only the
+/// latter belongs in the shared layout. The request must never be auto-replayed.
+struct BranchIntent: Codable {
+    let hostID: String
+    let threadID: String
+    let worktree: Bool
+    let requestID: UUID
+
+    var id: String { "branch:\(requestID.uuidString)" }
+    var source: ThreadWindowTarget { ThreadWindowTarget(hostID: hostID, provider: .codex, threadID: threadID) }
+}
+
 /// The companion is authoritative. Locally we persist only unacknowledged intent,
 /// so an offline close or a rebuild during a request cannot resurrect a window.
 @MainActor
@@ -60,6 +72,7 @@ final class WindowPersistence {
     // Older apps can still read the open/close outbox without mistaking a
     // pending label for an instruction to open a window.
     private let namesKey = "windowNameOutbox.v1"
+    private let branchesKey = "pendingBranchWindows.v1"
     private var pending: [String: [String: Change]] = [:]
     private var pendingNames: [String: [String: WindowRecord]] = [:]
     private var snapshots: [String: WindowLayout] = [:]
@@ -76,12 +89,47 @@ final class WindowPersistence {
         } catch { loadError = error }
     }
 
+    // Keep these separate from durable opens. A process replacement can
+    // happen before the Mac replies or even before the scene first appears.
+    var pendingBranches: [BranchIntent] {
+        (defaults.dictionary(forKey: branchesKey) ?? [:]).compactMap { id, value in
+            guard let data = value as? Data, let branch = try? JSONDecoder().decode(BranchIntent.self, from: data),
+                  branch.id == id, !branch.hostID.isEmpty, UUID(uuidString: branch.threadID) != nil else { return nil }
+            // The resolved outbox entry wins if the process stopped between
+            // writing its canonical record and removing the pending marker.
+            if pending[branch.hostID]?[id] != nil {
+                removeBranch(id)
+                return nil
+            }
+            return branch
+        }
+    }
+
+    func saveBranch(_ branch: BranchIntent) throws {
+        if let loadError { throw loadError }
+        var branches = defaults.dictionary(forKey: branchesKey) ?? [:]
+        branches[branch.id] = try JSONEncoder().encode(branch)
+        defaults.set(branches, forKey: branchesKey)
+    }
+
+    func removeBranch(_ id: String) {
+        guard var branches = defaults.dictionary(forKey: branchesKey), branches.removeValue(forKey: id) != nil else { return }
+        if branches.isEmpty { defaults.removeObject(forKey: branchesKey) }
+        else { defaults.set(branches, forKey: branchesKey) }
+    }
+
     func windows(hostID: String) -> [WindowRecord] {
         var records = Dictionary(uniqueKeysWithValues: (snapshots[hostID]?.windows ?? []).map { ($0.id, $0) })
         for change in pending[hostID]?.values ?? [:].values {
             let id = change.window.id
             let existing = records[id].flatMap { $0.sameContent(as: change.window) ? $0 : nil }
             if change.isOpen {
+                // A launcher tap can beat the first layout fetch after relaunch.
+                // Prefer the Mac's existing branch scene for the same chat.
+                if change.window.kind == .thread, records.values.contains(where: {
+                    $0.id != id && $0.kind == .thread && $0.targetID == change.window.targetID &&
+                    pending[hostID]?[$0.id]?.isOpen != false
+                }) { continue }
                 records[id] = change.window
                 records[id]?.previewReloadID = existing?.previewReloadID
                 if let existing { records[id]?.name = existing.name }
@@ -103,6 +151,7 @@ final class WindowPersistence {
         let hostID = reference.hostID, window = reference.window
         pending[hostID, default: [:]][window.id] = Change(window: window, isOpen: isOpen)
         try save()
+        if window.kind == .thread { removeBranch(window.id) }
         if !isOpen, pendingNames[hostID]?.removeValue(forKey: window.id) != nil { try saveNames() }
     }
 

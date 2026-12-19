@@ -13,7 +13,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import ExcelJS from "exceljs";
-import { threadArtifact } from "../src/thread-artifacts.js";
+import {
+  threadArtifact,
+  workspaceThreadImage,
+} from "../src/thread-artifacts.js";
 import { threadContext } from "../src/thread-context.js";
 
 test("thread files stay in the owning chat and spreadsheet drafts recalculate", async () => {
@@ -143,6 +146,86 @@ test("thread context reports tracked changes against the active branch", async (
       path.basename(cwd),
     );
     assert.equal((await threadContext(linked)).repository?.branch, "linked");
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("workspace image permissions require a real assistant image in the current workspace", async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "slz-workspace-images-"));
+  const thread = {
+    id: "00000000-0000-4000-8000-000000000001",
+    provider: "codex" as const,
+    title: "Fixture",
+    updatedAt: 1,
+    canResumeTerminal: true,
+    cwd,
+  };
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=";
+  const read = (
+    relative: string,
+    text: string,
+    kind: "answer" | "commentary" | "prompt" | "activity" = "answer",
+  ) =>
+    workspaceThreadImage(thread, "workspace-image/" + relative, [
+      { id: "item", kind, text },
+    ]);
+  const name = ".build/launcher-review/compare threads.png";
+  const target = path.join(cwd, name);
+  const image = "![Launcher](<" + target + ">)";
+  try {
+    await mkdir(path.dirname(target), { recursive: true });
+    await mkdir(path.join(cwd, "outputs"));
+    await writeFile(target, Buffer.from(png, "base64"));
+    await writeFile(
+      path.join(cwd, "outputs/review.png"),
+      Buffer.from(png, "base64"),
+    );
+    assert.deepEqual(await read(name, image), {
+      name: "compare threads.png",
+      type: "image/png",
+      base64: png,
+    });
+    assert.equal(
+      (
+        await read(
+          "outputs/review.png",
+          "![Test](./outputs/review.png)",
+          "commentary",
+        )
+      ).base64,
+      png,
+    );
+    for (const kind of ["prompt", "activity"] as const)
+      await assert.rejects(read(name, image, kind));
+    for (const text of [
+      "",
+      target,
+      image.slice(1),
+      "`" + image + "`",
+      "```\n" + image + "\n```",
+      "![Other](outputs/review.png)",
+    ]) {
+      await assert.rejects(read(name, text));
+    }
+    await symlink(target, path.join(cwd, "outputs/alias.png"));
+    await symlink(path.dirname(target), path.join(cwd, "outputs/directory"));
+    await writeFile(path.join(cwd, "outputs/spoof.png"), "not an image");
+    await writeFile(path.join(cwd, "outside.png"), Buffer.from(png, "base64"));
+    for (const file of [
+      "outputs/alias.png",
+      "outputs/directory/compare threads.png",
+      "outputs/spoof.png",
+      "outputs/../outside.png",
+      "outside.png",
+    ]) {
+      await assert.rejects(read(file, "![Image](<" + file + ">)"));
+    }
+    await assert.rejects(
+      read("outputs/review.png", "![Image](/different/outputs/review.png)"),
+    );
+    await assert.rejects(threadArtifact(thread, "workspace-image/" + name, {}));
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

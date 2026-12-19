@@ -41,6 +41,30 @@ test("lsof parsing handles IPv4, IPv6-only wildcard, and duplicate descriptors",
   );
 });
 
+test("frontend discovery never probes the native window media listener", async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "slz-media-"));
+  let attempts = 0;
+  const server = net.createServer((socket) => {
+    attempts++;
+    socket.destroy();
+  });
+  const port = await listen(server);
+  const manager = new FrontendService(logger, {
+    home,
+    stateDir: home,
+    listeners: async () => [
+      { pid: process.pid + 1, command: "window-host", host: "127.0.0.1", port },
+    ],
+  });
+  t.after(async () => {
+    await manager.stop();
+    await close(server);
+    await fs.rm(home, { recursive: true, force: true });
+  });
+  await manager.getCatalog();
+  assert.equal(attempts, 0);
+});
+
 test(
   "unregistered local servers stream, upgrade, stop and recover without Portless; saved URLs persist",
   { timeout: 15000 },

@@ -11,7 +11,15 @@ struct TerminalSessionState: Identifiable {
     let lastFocusedAt: Date
 }
 
+struct BranchProgress {
+    let intent: BranchIntent
+    var source: ThreadWindowTarget { intent.source }
+    var worktree: Bool { intent.worktree }
+    var error: String?
+}
+
 private struct WindowState {
+    var branch: BranchProgress?
     enum Content {
         case terminal(TerminalWindowPayload)
         case preview(PreviewWindowPayload, revision: Int)
@@ -53,6 +61,36 @@ private struct WindowState {
 
 enum SceneKind: String { case launcher, terminal, thread, preview, coordinator, immersive }
 
+/// Preferences for Dev scene replacement only. These never cause a window to open.
+/// The gateway's stable ID survives a replacement of the native scene session.
+struct DevSceneSize {
+    private let key: String
+    private let build: String
+    private let defaults: UserDefaults
+
+    init?(kind: SceneKind, id: String?, build: String?, defaults: UserDefaults = .standard) {
+        guard let build, UUID(uuidString: build) != nil, kind != .immersive else { return nil }
+        guard kind == .launcher || kind == .coordinator || id?.isEmpty == false else { return nil }
+        self.key = "slopzooka.dev.size.\(kind.rawValue).\(id ?? "")"
+        self.build = build
+        self.defaults = defaults
+    }
+
+    var priorSize: CGSize? {
+        guard let record = defaults.dictionary(forKey: key), let stamp = record["build"] as? String,
+              stamp != build, let width = record["width"] as? Double, let height = record["height"] as? Double,
+              width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
+    func save(_ size: CGSize) {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
+        defaults.set(["build": build, "width": size.width, "height": size.height], forKey: key)
+    }
+
+    func clear() { defaults.removeObject(forKey: key) }
+}
+
 /// One SwiftUI presenter can reattach to UIKit. Neither ID is a content ID.
 struct SceneTrace: Equatable {
     let kind: SceneKind
@@ -93,6 +131,8 @@ enum LauncherSource: String { case terminal, thread, wrist, recovery, immersiveE
 
 enum WindowCommand: Equatable {
     case open(WindowRecord)
+    case openBranch(String)
+    case closeBranch(String)
     case close(WindowRecord)
     case openLauncher(LauncherSource)
     case openCoordinator
@@ -137,7 +177,6 @@ final class WindowGateway: ObservableObject {
         case project(String, LauncherState.WorkspaceSource, LaunchTarget)
         case workspace(String, String, WorktreeAction)
         case resume(ThreadWindowTarget)
-        case branch(ThreadWindowTarget, worktree: Bool)
     }
     private final class PendingLaunch {
         let id = UUID().uuidString
@@ -155,6 +194,10 @@ final class WindowGateway: ObservableObject {
         self.launcher = LauncherState(client: self.client)
         self.persistence = persistence ?? WindowPersistence()
         launcher.gateway = self
+        for branch in self.persistence.pendingBranches {
+            windows[branch.id] = WindowState(branch: BranchProgress(intent: branch,
+                error: "The app restarted before the Mac confirmed this branch. Check Threads or retry the same request."))
+        }
         self.client.onRouteRetiring = { [weak self] hostID in
             guard let self else { return }
             self.layoutSyncs.removeValue(forKey: hostID)?.task.cancel()
@@ -277,6 +320,7 @@ final class WindowGateway: ObservableObject {
     func remember(_ reference: WindowReference) {
         let id = reference.window.id
         guard windows[id]?.reference == nil else { return }
+        resolvePendingBranch(reference)
         windows[id, default: WindowState()].reference = reference
         prepareThreadViewer(reference.window)
     }
@@ -414,7 +458,7 @@ final class WindowGateway: ObservableObject {
         guard UUID(uuidString: source.threadID) != nil else { throw CompanionError(message: "Invalid thread identifier.") }
         let hostID = source.hostID
         let target = "\(source.provider.rawValue):\(source.threadID)"
-        let id = "\(hostID):thread:\(target)"
+        let id = existingThreadID(source) ?? "\(hostID):thread:\(target)"
         if let startedAt, (windows[id]?.lastCloseRevision ?? 0) > startedAt { return }
         remember(WindowReference(hostID: hostID, window: WindowRecord(id: id, kind: .thread, targetID: target)))
         try open(id: id)
@@ -482,14 +526,76 @@ final class WindowGateway: ObservableObject {
                 sessionID: id, selected: selected, codexWorktree: codexWorktree)
         }
     }
+    private func existingThreadID(_ target: ThreadWindowTarget) -> String? {
+        persistence.windows(hostID: target.hostID).first {
+            $0.kind == .thread && $0.targetID == "\(target.provider.rawValue):\(target.threadID)"
+        }?.id ?? windows.keys.first(where: { threadTarget(for: $0) == target })
+    }
+
+    func branchProgress(for id: String) -> BranchProgress? { windows[id]?.branch }
+
     func branchThread(_ source: ThreadWindowTarget, worktree: Bool = false) async throws {
-        try await launch(.branch(source, worktree: worktree)) { pending, startedAt in
-            let response = try await client.branchThread(source, requestID: pending.id, worktree: worktree)
-            try Task.checkCancellation()
-            try openThread(response.thread, hostID: source.hostID, startedAt: startedAt)
+        guard source.provider == .codex, UUID(uuidString: source.threadID) != nil else {
+            throw CompanionError(message: "Invalid branch source.")
+        }
+        let existing = windows.values.compactMap(\.branch).first { $0.source == source && $0.worktree == worktree }
+        if let existing, existing.error == nil { return }
+        guard let presenter = presenters.values.first else {
+            throw CompanionError(message: "Open a window before branching this chat.")
+        }
+        // Only a user gesture reaches this write. A replacement restores the
+        // same scene and request as an explicit Retry, never as a running task.
+        let intent = existing?.intent ?? BranchIntent(hostID: source.hostID, threadID: source.threadID,
+                                                       worktree: worktree, requestID: UUID())
+        let id = intent.id
+        if existing == nil { try persistence.saveBranch(intent) }
+        windows[id, default: WindowState()].branch = BranchProgress(intent: intent)
+        if windows[id]?.openRequested != true {
+            windows[id]?.openRequested = true
+            presenter(.openBranch(id))
+        }
+        guard windows[id]?.branch != nil else { return }
+        let startedAt = closeRevision
+        do {
+            let response = try await client.branchThread(source, requestID: intent.requestID.uuidString, worktree: worktree)
+            guard windows[id]?.branch != nil else { return }
+            let thread = response.thread
+            guard thread.provider == .codex, UUID(uuidString: thread.id) != nil, thread.id != source.threadID else {
+                throw CompanionError(message: "The Mac returned an invalid branch.")
+            }
+            let target = ThreadWindowTarget(hostID: source.hostID, provider: thread.provider, threadID: thread.id)
+            if let other = existingThreadID(target) {
+                // The catalog can expose a completed fork before its reply arrives.
+                if (windows[other]?.lastCloseRevision ?? 0) <= startedAt { try openThread(target) }
+                close(id: id)
+            } else {
+                let record = WindowRecord(id: id, kind: .thread, targetID: thread.key)
+                let reference = WindowReference(hostID: source.hostID, window: record)
+                try persistence.set(reference, isOpen: true)
+                remember(reference)
+                synchronize(hostID: source.hostID)
+            }
+        } catch {
+            windows[id]?.branch?.error = error.localizedDescription
+            return
         }
         if worktree { await launcher.loadWorkspaces(hostID: source.hostID) }
     }
+
+    private func resolvePendingBranch(_ reference: WindowReference) {
+        let id = reference.window.id
+        guard let pending = windows[id]?.branch, reference.hostID == pending.source.hostID,
+              reference.window.kind == .thread else { return }
+        windows[id]?.branch = nil
+        persistence.removeBranch(id)
+    }
+
+    func discardPendingBranch(_ id: String, replacing: Bool = false) {
+        guard !replacing, windows[id]?.branch != nil else { return }
+        persistence.removeBranch(id)
+        windows[id] = nil
+    }
+
     func threadTarget(for id: String) -> ThreadWindowTarget? {
         guard let reference = reference(for: id), reference.window.kind == .thread else { return nil }
         let parts = reference.window.targetID.split(separator: ":", maxSplits: 1).map(String.init)
@@ -527,6 +633,11 @@ final class WindowGateway: ObservableObject {
         try open(id: id)
     }
     func close(id: String) {
+        if windows[id]?.branch != nil {
+            discardPendingBranch(id)
+            presenters.values.first?(.closeBranch(id))
+            return
+        }
         guard let reference = windows[id]?.reference else { return }
         close(reference)
     }
@@ -544,6 +655,9 @@ final class WindowGateway: ObservableObject {
     // Applies acknowledged remote intent as well as local closes; it never writes a layout.
     private func retire(_ reference: WindowReference, dismiss: Bool = true) {
         let id = reference.window.id
+        if let kind = SceneKind(rawValue: reference.window.kind.rawValue) {
+            DevSceneSize(kind: kind, id: id, build: Bundle.main.object(forInfoDictionaryKey: "SlopZookaDevBuild") as? String)?.clear()
+        }
         let viewerID = windows[id]?.threadViewerID
         windows[id]?.threadViewerID = nil
         if let viewerID, let target = threadTarget(for: id), target.provider == .codex {
@@ -831,6 +945,7 @@ final class WindowGateway: ObservableObject {
         for hostID in hostID.map({ [$0] }) ?? Array(client.knownHostIDs) {
             for record in persistence.windows(hostID: hostID) {
                 let reference = WindowReference(hostID: hostID, window: record)
+                resolvePendingBranch(reference)
                 let previous = windows[record.id]?.reference
                 // Presentation metadata can change without replacing the scene.
                 if let reloadID = record.previewReloadID, windows[record.id]?.appliedPreviewReloadID != reloadID {
@@ -845,6 +960,11 @@ final class WindowGateway: ObservableObject {
                     markTerminalUnavailable(id: record.id)
                 }
                 present(record)
+            }
+            guard restoration == .ready, let presenter = presenters.values.first else { continue }
+            for (id, window) in windows where window.branch?.source.hostID == hostID && window.openRequested != true {
+                windows[id]?.openRequested = true
+                presenter(.openBranch(id))
             }
         }
     }

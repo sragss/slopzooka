@@ -51,7 +51,8 @@ private final class LauncherScene {
         if scenario == "launcher.empty" || scenario == "launcher.long-names" {
             section = .repos
         } else {
-            guard let tab = ContentView.LauncherSection.allCases.first(where: { "launcher." + $0.labID == scenario })
+            let tabScenario = scenario.hasSuffix("-loading") ? String(scenario.dropLast("-loading".count)) : scenario
+            guard let tab = ContentView.LauncherSection.allCases.first(where: { "launcher." + $0.labID == tabScenario })
             else { throw InvalidRequest() }
             section = tab
         }
@@ -80,17 +81,18 @@ private final class LauncherScene {
         var errorDescription: String? { "Invalid launcher scenario, size, repository count or action." }
     }
 
-    // Reject a loading frame, a stale tab, or a layout from the previous size.
+    // Reject a stale loading state, a stale tab, or a layout from the previous size.
     func ready(_ sample: LauncherObservation) -> Bool {
         let frames = sample.frames
-        guard monitor.isReady(for: size), sample.section == section.labID, let window = frames["window"],
+        guard (frames["loading"] != nil) == scenario.hasSuffix("-loading"),
+              monitor.isReady(for: size), sample.section == section.labID, let window = frames["window"],
               abs(window.width - size.width) < 0.005, abs(window.height - size.height) < 0.005,
               frames["sidebar"] != nil, frames["header"] != nil, frames["connection"] != nil,
               frames["title"] != nil, frames["content"] != nil, frames["viewport"] != nil else { return false }
-        if section == .repos || section == .worktrees || section == .threads {
+        if section != .frontends {
             guard frames["search"] != nil else { return false }
         }
-        if section == .repos || section == .worktrees {
+        if section == .repos || section == .worktrees || section == .threads {
             guard frames["controls"] != nil else { return false }
         }
         return frames[scenario == "launcher.empty" ? "empty" : "row"] != nil

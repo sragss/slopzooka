@@ -3,6 +3,7 @@ import {
   threadArtifact,
   threadPreviewCSP,
   viewedThreadImage,
+  workspaceThreadImage,
 } from "./thread-artifacts.js";
 import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
@@ -46,6 +47,7 @@ import {
 import type { SessionServiceClient } from "./session-service-client.js";
 import type { WorkspaceService } from "./workspace.js";
 import { ThreadImages } from "./thread-images.js";
+import { workspaceImagePrefix } from "./thread-image-reference.js";
 import type { headsetCodexLaunch } from "./preview-launch.js";
 import { resumeThreadTerminal } from "./codex-http.js";
 import { ThreadIconCache } from "./thread-icons.js";
@@ -809,12 +811,40 @@ export function installThreadRoutes(
       typeof reference === "string" &&
       reference.length <= 400 &&
       reference.startsWith(workspaceVisualizationPrefix);
+    const workspaceImage =
+      typeof reference === "string" &&
+      reference.length <= 400 &&
+      reference.startsWith(workspaceImagePrefix);
     const snapshot =
       owned ??
-      (workspacePreview
+      (workspacePreview || workspaceImage
         ? await history.snapshot(target, false, instance, false)
         : undefined);
     const thread = snapshot?.thread ?? (await history.codexSummary(target.id));
+    if (workspaceImage && snapshot) {
+      const { itemId } = req.body;
+      const items = snapshot.turns
+        .filter((turn) => !turnId || turn.id === turnId)
+        .flatMap((turn) => turn.items)
+        .filter((item) => !itemId || item.id === itemId);
+      // History pages can outlive the bounded snapshot. Resolve only the
+      // specified item in this thread, never accept client-provided Markdown.
+      if (!items.length && validId(turnId) && validId(itemId)) {
+        const result = await codex.withReader((rpc) =>
+          rpc.request("thread/items/read", {
+            threadId: target.id,
+            turnId,
+            itemIds: [itemId],
+          }),
+        );
+        const item = codexItem(object(entries(result.data)[0]?.item));
+        if (item?.id === itemId) items.push(item);
+      }
+      res
+        .set("Cache-Control", "no-store")
+        .json(await workspaceThreadImage(thread, reference, items));
+      return;
+    }
     if (workspacePreview) {
       // A workspace outside the generated Codex directories can serve only HTML
       // referenced by a visualization marker in this thread's assistant output.

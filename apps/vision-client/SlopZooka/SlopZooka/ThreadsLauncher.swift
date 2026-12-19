@@ -9,7 +9,6 @@ struct ThreadsLauncher: View {
     @EnvironmentObject private var launcher: LauncherState
 
     @State private var message: String?
-    @State private var opening = false
     @State private var pinnedLimit = Self.pageSize
     @State private var recentLimit = Self.pageSize
 
@@ -25,19 +24,9 @@ struct ThreadsLauncher: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Menu("New Codex thread", systemImage: "plus") {
-                    ForEach(catalog?.workspaces ?? []) { workspace in
-                        Button(workspace.title) { start(workspace.id) }
-                    }
-                }
-                .disabled(opening || catalog?.canStartCodex != true || catalog?.workspaces.isEmpty != false)
-                Spacer()
-                Button("Refresh threads", systemImage: "arrow.clockwise") { Task { await load() } }
-                    .labelStyle(.iconOnly)
-            }
+        VStack(alignment: .leading, spacing: 10) {
             if let message { Text(message).font(.footnote).foregroundStyle(.orange) }
+            if let error = launcher.threadState.error { LauncherNotice(message: error, failure: true) }
             if let catalog {
                 ForEach(catalog.warnings.keys.sorted(), id: \.self) { provider in
                     if let warning = catalog.warnings[provider] { Text(warning).font(.footnote) }
@@ -49,15 +38,13 @@ struct ThreadsLauncher: View {
                     Text("Open a project first to start a new thread.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                if matching.isEmpty { Text("No matching threads").foregroundStyle(.secondary) }
+                if matching.isEmpty { LauncherNotice(message: "No matching threads.") }
                 rows("Active", matching.filter { $0.live == true })
                 rows("Pinned", matching.filter { $0.live != true && $0.pinned == true }, limit: $pinnedLimit)
                 rows("Recent", matching.filter { $0.live != true && $0.pinned != true }
                     .sorted { $0.updatedAt > $1.updatedAt }, limit: $recentLimit)
-            } else if case .failure(let error) = launcher.threadState {
-                Text(error).font(.footnote).foregroundStyle(.secondary)
-            } else if message == nil {
-                ProgressView("Loading threads…")
+            } else if launcher.threadState.error == nil {
+                LauncherLoadingRows(section: .threads)
             }
         }
         .task(id: client.current?.revision) { await load() }
@@ -68,41 +55,15 @@ struct ThreadsLauncher: View {
         let searching = !launcher.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let visibleCount = searching ? threads.count : (limit?.wrappedValue ?? threads.count)
         if !threads.isEmpty {
-            Text(title).font(.headline)
-            LazyVStack(spacing: 8) {
+            LauncherHeading(title: title, count: threads.count)
+            LazyVStack(spacing: 10) {
                 ForEach(threads.prefix(visibleCount), id: \.key) { thread in
-                    HStack(spacing: 0) {
-                        Button {
-                            do { try windows.openThread(thread, hostID: hostID) }
-                            catch { message = error.localizedDescription }
-                        } label: {
-                            let repository = launcher.threadRepository(thread)
-                            let project = repository?.replacingOccurrences(of: "~local/", with: "", options: .anchored)
-                                ?? URL(fileURLWithPath: thread.cwd).lastPathComponent
-                            HStack(spacing: 12) {
-                                RepositoryAvatar(owner: repository.flatMap(launcher.threadAvatarOwner),
-                                                 hostID: hostID, fallbackIcon: repository == nil ? "text.bubble" : "folder")
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(thread.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                    Text("\(thread.provider.title) · \(project)")
-                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                                Spacer(minLength: 4)
-                                TimelineView(.periodic(from: .now, by: 60)) { context in
-                                    #if LAUNCHER_LAB
-                                    Text(thread.age(at: LauncherFixtures.now))
-                                    #else
-                                    Text(thread.age(at: context.date))
-                                    #endif
-                                }
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            .padding(.leading, 12)
-                            .padding(.trailing, 8)
-                            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-                            .launcherRowAction()
-                        }
-                        .buttonStyle(.plain)
+                    LauncherRow {
+                        do { try windows.openThread(thread, hostID: hostID) }
+                        catch { message = error.localizedDescription }
+                    } label: {
+                        ThreadRowLabel(thread: thread, hostID: hostID, context: thread.provider.title)
+                    } actions: {
                         LauncherRowMenu(title: "Thread actions") {
                             if thread.provider == .codex {
                                 ForEach([false, true], id: \.self) { worktree in
@@ -127,7 +88,6 @@ struct ThreadsLauncher: View {
                             .disabled(!thread.canResumeTerminal || thread.live == true)
                         }
                     }
-                    .modifier(LauncherRowSurface(interactive: false))
                 }
                 if let limit, visibleCount < threads.count {
                     Button {
@@ -155,6 +115,50 @@ struct ThreadsLauncher: View {
         await launcher.loadThreads(hostID: hostID)
     }
 
+}
+
+struct ThreadRowLabel: View {
+    @EnvironmentObject private var launcher: LauncherState
+    let thread: ThreadSummary
+    let hostID: String
+    let context: String
+
+    var body: some View {
+        let repository = launcher.threadRepository(thread)
+        let project = repository?.replacingOccurrences(of: "~local/", with: "", options: .anchored)
+            ?? URL(fileURLWithPath: thread.cwd).lastPathComponent
+        LauncherRowLabel(title: thread.title, detail: project.isEmpty ? context : "\(context) · \(project)") {
+            RepositoryAvatar(owner: repository.flatMap(launcher.threadAvatarOwner),
+                             hostID: hostID, fallbackIcon: repository == nil ? "text.bubble" : "folder")
+        } accessory: {
+            TimelineView(.periodic(from: .now, by: 60)) { tick in
+                #if LAUNCHER_LAB
+                Text(thread.age(at: LauncherFixtures.now))
+                #else
+                Text(thread.age(at: tick.date))
+                #endif
+            }
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+}
+
+struct NewThreadMenu: View {
+    let hostID: String
+    @EnvironmentObject private var windows: WindowGateway
+    @EnvironmentObject private var launcher: LauncherState
+    @State private var opening = false
+
+    var body: some View {
+        let catalog = launcher.threadState.value
+        Menu("New Codex thread", systemImage: "plus") {
+            ForEach(catalog?.workspaces ?? []) { workspace in
+                Button(workspace.title) { start(workspace.id) }
+            }
+        }
+        .disabled(opening || catalog?.canStartCodex != true || catalog?.workspaces.isEmpty != false)
+    }
+
     private func start(_ workspaceID: String) {
         guard !opening else { return }
         opening = true
@@ -162,8 +166,8 @@ struct ThreadsLauncher: View {
             defer { opening = false }
             do {
                 try await windows.launchWorkspace(workspaceID: workspaceID, hostID: hostID, action: .open(.codexThread))
-                await load()
-            } catch { message = error.localizedDescription }
+                await launcher.loadThreads(hostID: hostID)
+            } catch { launcher.feedback = LaunchFeedback(message: error.localizedDescription, style: .error) }
         }
     }
 }

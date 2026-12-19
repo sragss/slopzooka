@@ -50,7 +50,7 @@ const suites = {
   SpeechCaptureWorkerChecks: ["SpeechCaptureWorker"],
   TerminalZoomChecks: ["TerminalZoom"],
   TerminalNotificationChecks: ["TerminalNotifications"],
-  ThreadRendererChecks: ["CompanionModels", "CompanionTransport"],
+  ThreadRendererChecks: ["CompanionModels", "CompanionTransport", "ThreadComposerDraftStore"],
 };
 try {
   for (const [suite, sources] of Object.entries(suites)) {

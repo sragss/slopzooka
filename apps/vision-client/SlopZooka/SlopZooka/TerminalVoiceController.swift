@@ -92,12 +92,12 @@ enum WindowName {
     }
 }
 
-/// Owns transient voice intent only. WindowGateway resolves IDs and delivers input.
+/// Owns dictation drafts. WindowGateway resolves IDs and delivers input.
 /// Hold-to-talk, naming, and composition share capture, draft, and delivery.
 @MainActor
 final class TerminalVoiceController: ObservableObject {
     private let log = AppLog("voice")
-    enum Mode {
+    nonisolated enum Mode: String, Codable {
         case terminal, thread, coordinator, rename, draft
         var isHoldToTalk: Bool { self == .terminal || self == .thread || self == .coordinator }
         var usesWindowMicrophone: Bool { self == .terminal || self == .thread }
@@ -136,6 +136,16 @@ final class TerminalVoiceController: ObservableObject {
     private let deliver: (TerminalVoiceCommand) async throws -> Void
     private let rename: (String, String, NameTarget) async throws -> Void
     private let hostID: (String) -> String?
+    // One recorder, but an interrupted, unsent draft belongs to its window.
+    // A command with an uncertain receipt always stays with the active owner.
+    nonisolated private struct DraftKey: Hashable, Codable {
+        let hostID: String?
+        let id: String
+        let mode: Mode
+    }
+    private let archive: DraftArchive?
+    private var activeDraft: DraftKey?
+    @Published private var pausedDrafts: [DraftKey: String] = [:]
     private var committedText = ""
     private var pendingCommand: TerminalVoiceCommand?
     private var captureTask: Task<Void, Never>?
@@ -144,7 +154,7 @@ final class TerminalVoiceController: ObservableObject {
     private var isSuspended = false
     private var finishDraft: ((String) -> Void)?
 
-    init(capture: any SpeechCapturing,
+    init(capture: any SpeechCapturing, draftDirectory: URL? = nil,
         waitBeforeSend: @escaping () async throws -> Void = { try await Task.sleep(for: .seconds(sendDelay)) },
         isAvailable: @escaping (String, Mode) -> Bool,
         canRetry: ((TerminalVoiceCommand) -> Bool)? = nil,
@@ -152,11 +162,16 @@ final class TerminalVoiceController: ObservableObject {
         hostID: @escaping (String) -> String? = { _ in nil },
         deliver: @escaping (TerminalVoiceCommand) async throws -> Void) {
         self.capture = capture
+        archive = draftDirectory.map { DraftArchive(directory: $0) }
         self.waitBeforeSend = waitBeforeSend
         self.availability = isAvailable
         self.retryAvailability = canRetry
         self.deliver = deliver
         self.rename = rename
+        if let archive {
+            do { pausedDrafts = try archive.load() }
+            catch { log.warn("draft.restore.failed") }
+        }
         self.hostID = hostID
         capture.onUpdate = { [weak self] in self?.captureUpdated() }
         capture.onAudioLevels = { [weak self] in
@@ -206,6 +221,19 @@ final class TerminalVoiceController: ObservableObject {
     func endTerminalHold(_ id: String) { endHold(id) }
     func cancelTerminalHold(_ id: String) { cancelHold(id) }
 
+    func pausedDraft(_ id: String, mode: Mode) -> String? {
+        pausedDrafts[DraftKey(hostID: hostID(id), id: id, mode: mode)]
+    }
+
+    func cancelWindowDraft(_ id: String, mode: Mode) {
+        if targetID == id, self.mode == mode, !isSubmitting { stop() }
+        else {
+            let key = DraftKey(hostID: hostID(id), id: id, mode: mode)
+            guard pausedDrafts.removeValue(forKey: key) != nil else { return }
+            _ = saveDrafts()
+        }
+    }
+
     func beginHold(_ id: String, mode requestedMode: Mode) {
         guard requestedMode.isHoldToTalk, heldTargetID == nil, !isSubmitting,
             pendingCommand == nil, availability(id, requestedMode) else { return }
@@ -215,6 +243,10 @@ final class TerminalVoiceController: ObservableObject {
             if captureState == .finishing {
                 heldTargetID = id
                 submitWhenFinished = false
+                // This explicit hold can follow an offline release whose final
+                // result is still coming in. Resume only on the new gesture.
+                isSuspended = false
+                error = nil
                 return
             }
             cancelCountdown()
@@ -231,6 +263,12 @@ final class TerminalVoiceController: ObservableObject {
         guard heldTargetID == id, targetID == id, usesHoldToTalk else { return }
         log.info("hold.released", ["sessionId": id])
         heldTargetID = nil
+        // Release while offline keeps the final recognition result for review,
+        // even if the route returns before recognition finishes.
+        if mode?.usesWindowMicrophone == true && !isAvailable(id) {
+            isSuspended = true
+            error = "Draft paused. Reconnect and hold again to continue."
+        }
         switch captureState {
         case .listening:
             // Finish even if no partial text has arrived yet; the final callback
@@ -240,11 +278,11 @@ final class TerminalVoiceController: ObservableObject {
         case .finishing:
             // A recognition-task rotation may already be ending this segment.
             submitWhenFinished = true
-        case .idle:
-            if hasText { scheduleSend() } else { stop() }
-        case .preparing:
+        case .idle, .preparing:
             // A quick tap or late permission grant must not leave capture armed.
-            if hasText { scheduleSend() } else { stop() }
+            if !hasText { stop() }
+            else if isSuspended { stopCaptureKeepingDraft() }
+            else { scheduleSend() }
         case .failed, .unavailable:
             pause()
         }
@@ -293,7 +331,11 @@ final class TerminalVoiceController: ObservableObject {
         log.info("capture.requested", ["sessionId": id, "hostId": hostID(id) ?? "", "mode": String(describing: requestedMode)])
         guard !isSubmitting, availability(id, requestedMode) else { return }
         if mode == requestedMode && targetID == id && renameTarget == nameTarget { stop(); return }
-        guard !hasText && pendingCommand == nil else {
+        if requestedMode.usesWindowMicrophone, isSuspended, hasText, pendingCommand == nil,
+           let activeDraft {
+            pausedDrafts[activeDraft] = transcript
+            log.info("draft.paused", ["sessionId": activeDraft.id])
+        } else if hasText || pendingCommand != nil {
             error = "Send, save, or cancel the current draft before switching voice input."
             return
         }
@@ -301,6 +343,15 @@ final class TerminalVoiceController: ObservableObject {
         mode = requestedMode
         renameTarget = nameTarget
         targetID = id
+        if requestedMode.usesWindowMicrophone {
+            let key = DraftKey(hostID: hostID(id), id: id, mode: requestedMode)
+            activeDraft = key
+            if let saved = pausedDrafts.removeValue(forKey: key) {
+                committedText = saved
+                transcript = saved
+                log.info("draft.resumed", ["sessionId": id])
+            }
+        }
         startCapture()
     }
 
@@ -338,6 +389,10 @@ final class TerminalVoiceController: ObservableObject {
     /// Permission replies, recognition callbacks, and acknowledgements from an old
     /// interaction must never mutate a newer interaction or change its destination.
     func stop() {
+        if activeDraft != nil {
+            activeDraft = nil
+            _ = saveDrafts()
+        }
         heldTargetID = nil
         cancelCountdown()
         generation = UUID()
@@ -361,6 +416,17 @@ final class TerminalVoiceController: ObservableObject {
         else { stop() }
     }
 
+    // A held mic records locally. Losing the route is different from losing
+    // the gesture or the window, both of which must still stop recording.
+    func connectionChanged(_ id: String, available: Bool) {
+        guard targetID == id else { return }
+        if heldTargetID == id, mode?.usesWindowMicrophone == true {
+            error = available ? nil : "Still listening. Release offline to keep a draft."
+        } else if !available {
+            targetUnavailable(id)
+        }
+    }
+
     func targetUnavailable(_ id: String) {
         guard targetID == id, mode != nil else { return }
         heldTargetID = nil
@@ -372,7 +438,8 @@ final class TerminalVoiceController: ObservableObject {
     }
 
     private func startCapture() {
-        guard let id = targetID, isAvailable(id), mode != nil, !isSubmitting, !isSuspended else { return }
+        guard let id = targetID, let mode, !isSubmitting, !isSuspended,
+              isAvailable(id) || (heldTargetID == id && mode.usesWindowMicrophone) else { return }
         captureTask?.cancel()
         let token = generation
         let finishOnPause = mode == .rename
@@ -395,13 +462,25 @@ final class TerminalVoiceController: ObservableObject {
             }
         }
         let text = [committedText, capture.transcript].filter { !$0.isEmpty }.joined(separator: " ")
-        if transcript != text { transcript = text }
+        if transcript != text {
+            transcript = text
+            // An install can terminate the app without any scene callback. Save
+            // recognition changes, never meter ticks or transient reset callbacks.
+            if activeDraft != nil, captureState == .listening || captureState == .finishing {
+                _ = saveDrafts(background: true)
+            }
+        }
     }
 
     private func captureFinished() {
         guard mode != nil else { return }
         committedText = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         capture.clearTranscript()
+        if isSuspended {
+            submitWhenFinished = false
+            if !hasText && pendingCommand == nil && !isSubmitting { stop() }
+            return
+        }
         if submitWhenFinished || mode == .rename {
             submitWhenFinished = false
             if usesHoldToTalk {
@@ -493,6 +572,17 @@ final class TerminalVoiceController: ObservableObject {
                 .replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
                 .replacingOccurrences(of: "\u{2028}", with: "\n"),
             destination: mode?.destination ?? .terminal)
+        // Once delivery starts, the text can no longer safely become a new
+        // draft. Drain earlier writes and retire it before contacting the Mac.
+        if let key = activeDraft {
+            activeDraft = nil
+            guard saveDrafts() else {
+                activeDraft = key
+                pause()
+                error = "Couldn’t clear the saved draft. Hold again to retry or cancel."
+                return
+            }
+        }
         pendingCommand = command
         stopCaptureKeepingDraft()
         error = nil
@@ -518,6 +608,65 @@ final class TerminalVoiceController: ObservableObject {
                 self.isSubmitting = false
                 self.error = "\(error.localizedDescription) Retry sends the same message."
             }
+        }
+    }
+}
+
+extension TerminalVoiceController {
+    private func saveDrafts(background: Bool = false) -> Bool {
+        guard let archive else { return true }
+        var snapshot = pausedDrafts
+        if let activeDraft, activeDraft.hostID != nil, hasText { snapshot[activeDraft] = transcript }
+        do {
+            try archive.save(snapshot, background: background)
+            return true
+        } catch {
+            log.warn("draft.save.failed")
+            return false
+        }
+    }
+
+    /// Only unsubmitted text crosses launches. No audio, send intent, timers,
+    /// or recognition state ever enter the archive.
+    nonisolated private struct DraftArchive: Sendable {
+        private static let queue = DispatchQueue(label: "SlopZooka.voice-drafts")
+        let directory: URL
+        private var file: URL { directory.appendingPathComponent("drafts-v1.json") }
+
+        func load() throws -> [DraftKey: String] {
+            try Self.queue.sync {
+                guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
+                return try JSONDecoder().decode([DraftKey: String].self, from: Data(contentsOf: file))
+            }
+        }
+
+        func save(_ drafts: [DraftKey: String], background: Bool) throws {
+            if background {
+                Self.queue.async {
+                    do { try write(drafts) }
+                    catch { Task { @MainActor in AppLog("voice").warn("draft.save.failed") } }
+                }
+            } else {
+                try Self.queue.sync { try write(drafts) }
+            }
+        }
+
+        private func write(_ drafts: [DraftKey: String]) throws {
+            let manager = FileManager.default
+            if drafts.isEmpty {
+                if manager.fileExists(atPath: file.path) { try manager.removeItem(at: file) }
+                return
+            }
+            if !manager.fileExists(atPath: directory.path) {
+                try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+            }
+            #if os(visionOS)
+            var folder = directory
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try folder.setResourceValues(values)
+            #endif
+            try JSONEncoder().encode(drafts).write(to: file, options: [.atomic, .completeFileProtection])
         }
     }
 }

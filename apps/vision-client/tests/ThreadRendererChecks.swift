@@ -14,6 +14,33 @@ struct ThreadRendererChecks {
 
 @MainActor
 final class Probe: ThreadRendererFixture, NSApplicationDelegate {
+    private let draftDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private var loseSendReply = false
+    private var drafts: ThreadComposerDraftStore {
+        ThreadComposerDraftStore(target: .init(hostID: "studio", provider: .codex, threadID: "fixture"),
+                                 directory: draftDirectory)!
+    }
+
+    override func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                                       replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        if let body = message.body as? [String: String] {
+            if body["action"] == "composer-draft" {
+                precondition(provider == "codex")
+                drafts.receive(body, replyHandler: replyHandler)
+                return
+            }
+            if body["action"] == "send", let id = UUID(uuidString: body["draftId"] ?? "") {
+                try! drafts.sending(id, confirmed: false)
+                if loseSendReply {
+                    replyHandler(nil, "Delivery uncertain")
+                    return
+                }
+                try! drafts.sending(id, confirmed: true)
+            }
+        }
+        super.userContentController(controller, didReceive: message, replyHandler: replyHandler)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Stress a wider reservation than the shipping profile in the visual lab.
         let (frame, view) = makeWindow(micClearance: 156)
@@ -24,21 +51,59 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
         Task { @MainActor in
             do {
                 try await checkControls(status: "connecting", details: "false", available: false)
-                try await check("innerWidth === 225 && innerHeight === 190")
+                func checkSurface(_ width: Int, _ height: Int) async throws {
+                    try await self.check("""
+                    innerWidth === \(width) && innerHeight === \(height) &&
+                    [document.body, document.querySelector('#conversation')].every(node => {
+                      const rect = node.getBoundingClientRect();
+                      return rect.left === 0 && rect.top === 0 &&
+                        rect.right === innerWidth && rect.bottom === innerHeight;
+                    })
+                    """)
+                }
+                try await checkSurface(225, 190)
                 frame.setContentSize(NSSize(width: 900, height: 760))
-                try await check("innerWidth === 900 && innerHeight === 760 && document.body.clientWidth === 900 && document.body.clientHeight === 760")
+                try await checkSurface(900, 760)
                 frame.setContentSize(NSSize(width: 820, height: 620))
-                try await check("innerWidth === 820 && innerHeight === 620")
+                try await checkSurface(820, 620)
                 try await check("!document.querySelector('.dashboard-rail') && document.querySelector('#catalog').hidden && document.querySelector('#toggle-catalog').hidden")
                 try await check("document.querySelector('#title').textContent === '' && document.querySelector('#thread-loading').hidden")
+                _ = try await view.evaluateJavaScript("""
+                window.entries = [];
+                const animateBlock = Element.prototype.animate;
+                Element.prototype.animate = function(frames, options) {
+                  if (this.matches('.commentary, .answer, details')) entries.push(this.tagName);
+                  return animateBlock.call(this, frames, options);
+                }; 0
+                """)
                 awaitingInitialSnapshot = false
                 try await check("document.getElementById('title').textContent === 'Review the release notes' && document.querySelector('.commentary')?.textContent.includes('workspace') && document.querySelector('summary .text-shimmer')?.textContent === 'Running git diff --stat' && Array.from(document.querySelectorAll('.text-shimmer')).some(node => node.textContent === 'Writing notes.md') && document.querySelector('summary[data-kind=Images]')?.textContent === 'Viewed 2 images' && document.querySelectorAll('#turns .turn > .commentary').length === 2 && document.querySelector('#send').getAttribute('aria-label') === 'Stop turn'")
                 guard try await view.evaluateJavaScript("document.querySelector('#load-older').hidden") as? Bool == true else {
                     throw NSError(domain: "A first turn displayed Load older messages", code: 1)
                 }
+                try await check("entries.length === 0")
+                insertLiveBlocks = true
+                try await check("""
+                (() => {
+                  const input = document.querySelector('#input');
+                  const frame = document.querySelector('#composer').getBoundingClientRect();
+                  const field = input.getBoundingClientRect();
+                  const tools = document.querySelector('.composer-tools').getBoundingClientRect();
+                  return parseFloat(getComputedStyle(input).borderRadius) > 0 &&
+                    Math.abs(field.bottom - frame.bottom) <= 2 &&
+                    document.elementFromPoint(tools.left + 6, tools.top + tools.height / 2) === input &&
+                    ['add-image', 'model-picker', 'send'].every(id => {
+                      const button = document.getElementById(id);
+                      const r = button.getBoundingClientRect();
+                      return button.hidden || button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+                    });
+                })()
+                """)
                 hasOlderTurns = true
                 try await check("!document.querySelector('#load-older').hidden")
                 try await check("document.querySelector('.question-title')?.textContent === 'How should older messages load?' && document.querySelector('.question-send').disabled")
+                try await check("entries.length === (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 2)")
+                _ = try await view.evaluateJavaScript("entries.length = 0")
                 try await submitQuestion(view, loadOlder: true)
                 try await retryQuestion(view)
                 try await check("document.querySelector('#turns .turn:first-child').textContent.includes('An older prompt') && document.querySelector('#turns .turn:last-child').textContent.includes('release notes')")
@@ -86,8 +151,20 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
                 try await check("document.querySelector('#send').disabled")
                 try await checkControls(status: "reconnecting", details: "false")
                 unavailable = false
+                failFirstImageRead = true
                 updated = true
-                try await check("!!document.querySelector('.answer h2') && document.querySelector('details').open && document.querySelector('summary').textContent === 'Worked for 24s' && !document.querySelector('.text-shimmer') && !document.querySelector('.answer script') && !document.querySelector('.answer img')")
+                try await check("!!document.querySelector('.answer h2') && document.querySelector('details').open && document.querySelector('summary').textContent === 'Worked for 24s' && !document.querySelector('.text-shimmer') && !document.querySelector('.answer script') && document.querySelectorAll('.answer .inline-preview').length === 1")
+                _ = try await view.evaluateJavaScript("document.querySelector('.answer .inline-preview').scrollIntoView({block:'center'}); 0")
+                try await check("document.querySelector('.inline-preview[aria-busy=true]')?.textContent === ''")
+                try await check("document.querySelectorAll('.answer img').length === 1 && document.querySelector('.answer img')?.alt === 'Threads before and after' && document.querySelector('.answer img').naturalWidth > 0")
+                precondition(workspaceImageReads == 2, "One failed image read should recover without user input")
+                _ = try await view.evaluateJavaScript("window.loadedPreview = document.querySelector('.inline-preview img'); 0")
+                moreAnswerText = true
+                try await check("document.querySelector('.answer').textContent.includes('Finished checking.') && document.querySelector('.inline-preview img') === window.loadedPreview && window.loadedPreview.naturalWidth > 0")
+                _ = try await view.evaluateJavaScript("document.querySelector('.inline-preview button').click(); 0")
+                try await check("document.querySelector('dialog img')?.naturalWidth > 0")
+                _ = try await view.evaluateJavaScript("document.querySelector('dialog').close(); 0")
+                precondition(workspaceImageReads == 2)
                 try await check("Array.from(document.querySelectorAll('summary[data-kind=Summary]')).map(row => row.textContent).join('|') === 'Send eight approved emails|Updated the tracker' && document.querySelector('summary[data-kind=Summary]').parentElement.open")
                 try await check("""
                 Array.from(document.querySelectorAll('.activity-item')).some(row =>
@@ -99,6 +176,7 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
                 _ = try await view.evaluateJavaScript("Array.from(document.querySelectorAll('#details-body button')).find(b => b.textContent.includes('Daily notes')).click(); 0")
                 try await check("document.querySelector('dialog h1')?.textContent === 'Day preview'")
                 _ = try await view.evaluateJavaScript("document.querySelector('dialog').close(); window.dispatchEvent(new Event('slz-toggle-thread-details')); 0")
+                try await check("entries.length === 0")
                 try await check("document.querySelector('.delivery a').href === 'https://example.com/report' && document.querySelector('.code-block figcaption').textContent.includes('sh')")
                 try await check("document.querySelector('.table-scroll table')?.rows.length === 2 && getComputedStyle(document.querySelector('td.cell-end')).textAlign === 'end' && getComputedStyle(document.querySelector('td.cell-center')).textAlign === 'center' && !document.querySelector('td[style]')")
                 try await check("!!document.querySelector('.preview-math math')")
@@ -143,15 +221,19 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
                 """
                 try await check(composerClearsMic)
                 frame.setContentSize(NSSize(width: 620, height: 620))
+                try await checkSurface(620, 620)
                 try await check("innerWidth === 620 && (\(centered)) && (\(composerClearsMic))")
                 frame.setContentSize(NSSize(width: 620, height: 800))
+                try await checkSurface(620, 800)
                 try await check("innerWidth === 620 && innerHeight > 620 && (\(centered)) && (\(composerClearsMic))")
                 frame.setContentSize(NSSize(width: 480, height: 800))
+                try await checkSurface(480, 800)
                 try await check("innerWidth === 480 && (\(composerClearsMic)) && document.querySelector('#composer').getBoundingClientRect().width >= 300")
                 frame.setContentSize(NSSize(width: 900, height: 620))
+                try await checkSurface(900, 620)
                 try await check("innerWidth === 900 && (\(centered)) && (\(composerClearsMic))")
                 frame.setContentSize(NSSize(width: 820, height: 620))
-                try await check("innerWidth === 820")
+                try await checkSurface(820, 620)
                 try await check("document.querySelector('textarea').value === 'Follow up'")
                 _ = try await view.evaluateJavaScript("document.querySelector('.prompt-image-strip').scrollIntoView({block: 'center'}); 0")
                 try await check("document.querySelector('.prompt-image-strip img')?.naturalWidth > 0")
@@ -185,17 +267,55 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
                 saved = true
                 try await check("document.querySelector('#connection').textContent === 'Saved history' && !document.querySelector('.text-shimmer, .working')")
                 try await checkControls(status: "saved", details: "false")
+                precondition(workspaceImageReads == 2, "A status change should preserve the loaded preview")
                 try await check("document.querySelector('#composer-fields').inert && !document.querySelector('#branch-saved-chat').hidden")
                 _ = try await view.evaluateJavaScript("document.querySelector('#enable-writing').click(); 0")
                 try await check("document.querySelector('#lock-message').textContent === 'This thread is open in another Codex app.' && document.querySelector('#enable-writing').textContent === '↻'")
                 _ = try await view.evaluateJavaScript("document.querySelector('#branch-saved-chat').click(); 0")
                 try await check("!document.querySelector('#branch-saved-chat').disabled")
                 precondition(seen.filter { $0.0 == "attach" || $0.0 == "branch" }.map { $0.0 } == ["attach", "branch"])
+                saved = false
+                questions[0]["options"] = [
+                    ["label": "Automatic", "description": String(repeating: "Fetch earlier messages. ", count: 36)],
+                    ["label": "Button"]
+                ]
+                questions.append(["id": "note", "title": "Add a note", "options": [], "allowOther": true])
+                view.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
+                try await check("document.querySelector('.question-heading')?.textContent.includes('1 of 2')")
+                _ = try await view.evaluateJavaScript("""
+                const card = document.querySelector('.thread-question');
+                card.scrollTop = card.scrollHeight;
+                if (card.scrollTop === 0 || card.getBoundingClientRect().bottom > innerHeight ||
+                    card.querySelector('.question-send').getBoundingClientRect().bottom > card.getBoundingClientRect().bottom)
+                  throw Error('The last controls on a long card must be reachable');
+                card.scrollTop = 0;
+                const firstChoice = document.querySelector('.question-option');
+                firstChoice.click();
+                firstChoice.click();
+                0
+                """)
+                try await check("document.querySelector('.question-title')?.textContent === 'Add a note'")
+                _ = try await view.evaluateJavaScript("""
+                const note = document.querySelector('.question-footer textarea');
+                note.value = 'Keep the current position';
+                note.dispatchEvent(new Event('input'));
+                0
+                """)
+                try await check("!document.querySelector('.question-send').disabled")
+                precondition(questionRequests.count == 2, "A partial answer group must stay local")
+                _ = try await view.evaluateJavaScript("document.querySelector('.question-send').click(); 0")
+                try await check("!document.querySelector('.thread-question')")
+                precondition(questionRequests.count == 3)
+                precondition(questionRequests[2].answers.map(\.id) == ["choice", "note"])
+                precondition(questionRequests[2].answers.map(\.answer) == ["Automatic", "Keep the current position"])
+                try await checkDraftRecovery(view, entry: entry)
                 provider = "claude"
                 view.configuration.userContentController.removeAllUserScripts()
                 view.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
                 try await check("document.querySelector('#provider').textContent === 'Claude Code' && !document.body.hasAttribute('data-native-voice')")
                 try await check("document.querySelector('#composer').getBoundingClientRect().right > innerWidth - 156")
+                _ = try await view.evaluateJavaScript("document.querySelector('.question-option').click(); 0")
+                try await check("document.querySelector('.question-option')?.getAttribute('aria-pressed') === 'true' && !document.querySelector('.question-send').disabled")
                 try await checkDashboard(view, entry: entry)
                 print("PASS: bundled real WebKit renderer reconnects by revision, renders safe Markdown, keeps activity expanded, and sends, interrupts, and copies through its bridge")
                 exit(0)
@@ -204,6 +324,61 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
                 exit(1)
             }
         }
+    }
+
+    private func checkDraftRecovery(_ view: WKWebView, entry: URL) async throws {
+        defer { try? FileManager.default.removeItem(at: draftDirectory) }
+        func reload() async throws {
+            _ = try await view.evaluateJavaScript("window.leaving = true; 0")
+            view.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
+            try await check("!window.leaving && !document.querySelector('#composer').hidden")
+        }
+        func edit(_ value: String) async throws {
+            _ = try await view.callAsyncJavaScript("""
+            const input = document.getElementById('input');
+            input.value = value;
+            input.dispatchEvent(new Event('input'));
+            """, arguments: ["value": value], in: nil, contentWorld: .page)
+        }
+        let initial = try drafts.load()
+        precondition(initial == nil, "Confirmed text and attachments must be retired")
+        try await edit("  Keep this draft  ")
+        let original = try drafts.load()!
+        precondition(original.text == "  Keep this draft  ")
+        for (host, id) in [("laptop", "fixture"), ("studio", "other")] {
+            let other = ThreadComposerDraftStore(target: .init(hostID: host, provider: .codex, threadID: id),
+                                                 directory: draftDirectory)!
+            let unrelated = try other.load()
+            precondition(unrelated == nil)
+        }
+        try await reload()
+        try await check("document.querySelector('#input').value === '  Keep this draft  '")
+        _ = try await view.evaluateJavaScript("""
+        const attachment = new DataTransfer();
+        attachment.items.add(new File([new Uint8Array([1])], "attach.png", {type: "image/png"}));
+        document.querySelector('#image-picker').files = attachment.files;
+        document.querySelector('#image-picker').dispatchEvent(new Event('change'));
+        0
+        """)
+        try await check("document.querySelectorAll('.draft-image').length === 1")
+        try await reload()
+        try await check("document.querySelector('#input').value === '  Keep this draft  ' && document.querySelector('#message').textContent.includes('Reattach') && !document.querySelector('.draft-image')")
+        try await edit("Newer draft")
+        try drafts.sending(original.id, confirmed: true)
+        let newer = try drafts.load()
+        precondition(newer?.text == "Newer draft", "Late delivery cannot remove the next edit")
+        loseSendReply = true
+        _ = try await view.evaluateJavaScript("document.querySelector('#composer').requestSubmit(); 0")
+        try await check("document.querySelector('#message').textContent.includes('Delivery uncertain')")
+        loseSendReply = false
+        try await reload()
+        try await check("document.querySelector('#input').value === 'Newer draft' && document.querySelector('#message').textContent.includes('wasn’t confirmed')")
+        precondition(seen.filter { $0.0 == "send" }.count == 1, "Recovery cannot initiate another send")
+        try await edit("")
+        try await reload()
+        try await check("document.querySelector('#input').value === '' && document.querySelector('#send').disabled")
+        let erased = try drafts.load()
+        precondition(erased == nil)
     }
 
     private func checkDashboard(_ view: WKWebView, entry: URL) async throws {
@@ -224,7 +399,9 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
           }
           if (path.endsWith('/viewer-close')) return Response.json({});
           const thread = threads.find(t => path.includes('/' + t.id + '?'));
-          return Response.json({snapshot: {thread, revision: '1', turns: [], approvals: [], canSend: true}});
+          const questions = [{id: 'browser', questions: [{id: 'pick', title: 'Pick one',
+            options: [{label: 'Automatic'}, {label: 'Button'}], allowOther: true}]}];
+          return Response.json({snapshot: {thread, revision: '1', turns: [], approvals: [], questions, canSend: true}});
         };
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         view.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
@@ -239,5 +416,7 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
         try await check("catalogLoads === 2 && document.querySelector('#title').textContent === 'First' && document.querySelector('#input').value === 'New draft'")
         _ = try await view.evaluateJavaScript("document.querySelector('#branch-chat').click(); 0")
         try await check("document.querySelector('#title').textContent === 'Branch'")
+        _ = try await view.evaluateJavaScript("document.querySelector('.question-option').click(); 0")
+        try await check("document.querySelector('.question-option')?.getAttribute('aria-pressed') === 'true' && !document.querySelector('.question-send').disabled")
     }
 }

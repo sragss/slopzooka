@@ -764,6 +764,54 @@ test(
       });
       assert.equal(olderPage.nextCursor, undefined);
       const artifactRoute = pinnedRoute + "/artifact";
+      const gallery = path.join(cwd, ".build", "launcher-review");
+      await fs.mkdir(gallery, { recursive: true });
+      for (const name of [
+        "compare-threads.png",
+        "earlier.png",
+        "unmentioned.png",
+      ])
+        await fs.copyFile(
+          path.join(cwd, "fixture.png"),
+          path.join(gallery, name),
+        );
+      const image = {
+        reference: "workspace-image/.build/launcher-review/compare-threads.png",
+        turnId: "saved-turn",
+        itemId: "saved-answer",
+      };
+      const comparison = await first.request(artifactRoute, image);
+      assert.equal(comparison.status, 200);
+      assert.deepEqual(await comparison.json(), {
+        name: "compare-threads.png",
+        type: "image/png",
+        base64: await fs.readFile(path.join(cwd, "fixture.png"), "base64"),
+      });
+      const earlierImage = {
+        reference: "workspace-image/.build/launcher-review/earlier.png",
+        turnId: "earlier-turn",
+        itemId: "earlier-image",
+      };
+      assert.equal(
+        (await first.request(artifactRoute, earlierImage)).status,
+        200,
+      );
+      for (const body of [image, earlierImage]) {
+        assert.equal(
+          (await first.request(lockedRoute + "/artifact", body)).status,
+          404,
+        );
+      }
+      assert.equal(
+        (
+          await first.request(artifactRoute, {
+            ...image,
+            reference: "workspace-image/.build/launcher-review/unmentioned.png",
+            text: "![Untrusted](.build/launcher-review/unmentioned.png)",
+          })
+        ).status,
+        404,
+      );
       const reference = "workspace-visualization/output/sampler.html";
       const browserPreview = await first.request(artifactRoute, { reference });
       assert.equal(browserPreview.status, 200);
@@ -833,6 +881,7 @@ test(
         (await first.request(artifactRoute, { reference })).status,
         200,
       );
+      assert.equal((await first.request(artifactRoute, image)).status, 200);
       const claude = catalog.threads.find((row) => row.provider === "claude")!;
       assert.equal(claude?.id, claudeID);
       const claudeRoute = `/api/threads/claude/${claudeID}`;

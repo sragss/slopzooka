@@ -30,7 +30,7 @@ struct NativePreviewView: View {
         }
         .background(.black)
         .clipShape(AppCorners.surface)
-        .background(PreviewGeometry(size: model.contentSize ?? CGSize(width: payload.source.contentWidth, height: payload.source.contentHeight)))
+        .background(PreviewGeometry(id: id, size: model.contentSize ?? CGSize(width: payload.source.contentWidth, height: payload.source.contentHeight)))
         .ornament(attachmentAnchor: .scene(.top), contentAlignment: .bottom) {
             let title = windows.previewName(for: id) ?? "\(payload.source.application) · \(payload.source.title)"
             HStack {

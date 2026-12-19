@@ -11,7 +11,25 @@ struct ThreadWindowView: View {
 
     var body: some View {
         @Bindable var controls = controls
-        if let id, let target = windows.threadTarget(for: id), client.pairedHostIDs.contains(target.hostID),
+        if let id, let branch = windows.branchProgress(for: id) {
+            if let error = branch.error {
+                WindowLoadView("Couldn’t branch chat", detail: error, active: false) {
+                    HStack {
+                        Button("Close") { windows.close(id: id) }
+                        Button("Retry") {
+                            Task {
+                                do { try await windows.branchThread(branch.source, worktree: branch.worktree) }
+                                catch { branchError = error.localizedDescription }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                WindowLoadView(branch.worktree ? "Branching in a new worktree" : "Branching chat")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else if let id, let target = windows.threadTarget(for: id), client.pairedHostIDs.contains(target.hostID),
             let viewerID = windows.threadViewerID(for: id),
             let entry = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "thread") {
             let transcript = ThreadWebViewer(entry: entry, windowID: id, target: target, viewerID: viewerID,
@@ -227,10 +245,21 @@ private struct ThreadWebViewer: UIViewRepresentable {
             client: client, windows: windows, controls: controls)
     }
 
-    // During scene restoration SwiftUI can create the view before it knows the
-    // window size. Give WebKit a real viewport before starting the document.
-    final class TranscriptView: WKWebView {
+    // SwiftUI sizes the surface. WebKit content never participates in measuring it.
+    // Use the same bounds for first navigation, scene restoration and live resize.
+    final class ThreadSurface: UIView {
+        let webView: WKWebView
         var pendingEntry: URL?
+        weak var observer: Controller?
+
+        init(webView: WKWebView, entry: URL) {
+            self.webView = webView
+            pendingEntry = entry
+            super.init(frame: .zero)
+            addSubview(webView)
+        }
+
+        required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -239,18 +268,24 @@ private struct ThreadWebViewer: UIViewRepresentable {
 
         override func layoutSubviews() {
             super.layoutSubviews()
+            if webView.frame != bounds {
+                webView.frame = bounds
+                if pendingEntry == nil, window != nil, !bounds.isEmpty {
+                    observer?.viewportResized()
+                }
+            }
             guard let entry = pendingEntry, window != nil, !bounds.isEmpty else { return }
             pendingEntry = nil
-            loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
+            webView.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
         }
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: TranscriptView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ThreadSurface, context: Context) -> CGSize? {
         guard let width = proposal.width, let height = proposal.height, width.isFinite, height.isFinite else { return nil }
         return CGSize(width: width, height: height)
     }
 
-    func makeUIView(context: Context) -> TranscriptView {
+    func makeUIView(context: Context) -> ThreadSurface {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "thread")
@@ -261,19 +296,22 @@ private struct ThreadWebViewer: UIViewRepresentable {
                 source: "window.slzThreadMicClearance = \(clearance);",
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
-        let web = TranscriptView(frame: .zero, configuration: configuration)
+        let web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = context.coordinator
         web.isOpaque = false
         web.backgroundColor = .systemBackground
         web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.scrollView.bounces = false
         context.coordinator.attach(web)
-        web.pendingEntry = entry
-        return web
+        let surface = ThreadSurface(webView: web, entry: entry)
+        if CompanionHealthResponse.isDev { surface.observer = context.coordinator }
+        return surface
     }
-    func updateUIView(_ view: TranscriptView, context: Context) {}
+    func updateUIView(_ view: ThreadSurface, context: Context) {}
 
-    static func dismantleUIView(_ view: TranscriptView, coordinator: Controller) {
-        view.pendingEntry = nil
+    static func dismantleUIView(_ surface: ThreadSurface, coordinator: Controller) {
+        surface.pendingEntry = nil
+        let view = surface.webView
         coordinator.detach(view)
         view.configuration.userContentController.removeScriptMessageHandler(forName: "thread", contentWorld: .page)
         view.stopLoading()
@@ -285,11 +323,13 @@ private struct ThreadWebViewer: UIViewRepresentable {
         private let entry: URL
         private let windowID: String
         private let target: ThreadWindowTarget
+        private let composerDraft: ThreadComposerDraftStore?
         private let viewerID: UUID
         private let client: CompanionClient
         private let windows: WindowGateway
         private let controls: ThreadWindowControls
         private weak var view: WKWebView?
+        private var resizeSample: Task<Void, Never>?
         private var previewDocuments: [String: Data] = [:]
         private var approvalObservation = ThreadApprovalObservation()
         private var snapshotRequest = 0
@@ -301,6 +341,7 @@ private struct ThreadWebViewer: UIViewRepresentable {
             self.entry = entry
             self.windowID = windowID
             self.target = target
+            self.composerDraft = ThreadComposerDraftStore(target: target)
             self.viewerID = viewerID
             self.client = client
             self.windows = windows
@@ -313,6 +354,7 @@ private struct ThreadWebViewer: UIViewRepresentable {
         }
 
         func detach(_ view: WKWebView) {
+            resizeSample?.cancel()
             snapshotRequest += 1
             self.view = nil
             if controls.view === view {
@@ -329,6 +371,11 @@ private struct ThreadWebViewer: UIViewRepresentable {
                 message.frameInfo.request.url?.standardizedFileURL == entry.standardizedFileURL,
                 let body = message.body as? [String: String], let action = body["action"] else {
                 replyHandler(nil, "Invalid thread request.")
+                return
+            }
+            if action == "composer-draft" {
+                guard let composerDraft else { replyHandler(nil, "Invalid composer target."); return }
+                composerDraft.receive(body, replyHandler: replyHandler)
                 return
             }
             if action == "window-controls" {
@@ -427,8 +474,15 @@ private struct ThreadWebViewer: UIViewRepresentable {
                         images = try JSONDecoder().decode([String].self, from: Data(encoded.utf8))
                         guard images.count <= 4 else { break }
                     }
+                    let draftID = body["draftId"].flatMap(UUID.init(uuidString:))
+                    if let draftID { try composerDraft?.sending(draftID, confirmed: false) }
                     let reply = try await client.sendThreadMessage(target, requestID: requestID, text: text,
                         model: body["model"], effort: body["effort"], images: images, viewerID: viewerID)
+                    guard reply.ok else { throw CompanionError(message: "The Mac didn’t confirm delivery.") }
+                    if let draftID {
+                        do { try composerDraft?.sending(draftID, confirmed: true) }
+                        catch { AppLog("thread").warn("composer.draft.clear.failed") }
+                    }
                     return String(decoding: try JSONEncoder().encode(reply), as: UTF8.self)
                 }
             case "context":
@@ -446,6 +500,7 @@ private struct ThreadWebViewer: UIViewRepresentable {
                     let changes = try JSONSerialization.jsonObject(with: Data(edits.utf8)) as? [String: Any] {
                     var fields: [String: Any] = ["reference": reference, "edits": changes, "native": true]
                     if let turnID = body["turnId"], turnID.count <= 120 { fields["turnId"] = turnID }
+                    if let itemID = body["itemId"], itemID.count <= 120 { fields["itemId"] = itemID }
                     let payload = try JSONSerialization.data(withJSONObject: fields)
                     let result = try await client.threadArtifact(target, payload: payload)
                     if result.type == "text/html", let html = result.text {
@@ -506,20 +561,35 @@ private struct ThreadWebViewer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard CompanionHealthResponse.isDev, view === webView else { return }
+            recordViewport(webView, event: "viewport.loaded")
+        }
+
+        // Sample once after a resize settles. Never drive layout from an async measurement.
+        func viewportResized() {
+            resizeSample?.cancel()
+            resizeSample = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                guard let self, let view else { return }
+                recordViewport(view, event: "viewport.resized")
+            }
+        }
+
+        private func recordViewport(_ webView: WKWebView, event: String) {
             // Numeric geometry only. Never collect page content or the URL.
             webView.evaluateJavaScript("""
                 [innerWidth, innerHeight, document.body.clientWidth, document.body.clientHeight,
-                 visualViewport?.width, visualViewport?.height, visualViewport?.scale]
+                 visualViewport?.width, visualViewport?.height, visualViewport?.scale,
+                 document.body.getBoundingClientRect().left, document.body.getBoundingClientRect().top]
                 """) { [weak self, weak webView] result, _ in
                 guard let self, let webView, view === webView, let window = webView.window else { return }
                 var fields = ["windowId": windowID, "hostId": target.hostID,
                               "window": NSCoder.string(for: window.bounds.size), "view": NSCoder.string(for: webView.bounds.size),
                               "scrollZoom": String(describing: webView.scrollView.zoomScale)]
                 if let values = result as? [NSNumber] {
-                    let keys = ["innerWidth", "innerHeight", "bodyWidth", "bodyHeight", "visualWidth", "visualHeight", "scale"]
+                    let keys = ["innerWidth", "innerHeight", "bodyWidth", "bodyHeight", "visualWidth", "visualHeight", "scale", "bodyLeft", "bodyTop"]
                     for (key, number) in zip(keys, values) { fields[key] = number.stringValue }
                 }
-                AppLog("thread-view").info("viewport.loaded", fields)
+                AppLog("thread-view").info(event, fields)
             }
         }
 

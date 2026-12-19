@@ -4,36 +4,9 @@ struct TerminalRowView: View {
     let session: TerminalSessionState
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "terminal")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 40, height: 40)
-                .background(.quaternary, in: Circle())
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text(session.payload.displayTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-
-                HStack(spacing: 6) {
-                    if session.isFocused {
-                        Circle().fill(.green).frame(width: 6, height: 6)
-                    }
-                    Text(status)
-                        .font(.caption)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(.quaternary.opacity(0.6), in: Capsule())
-            }
-
-            Spacer()
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        LauncherRowLabel(title: session.payload.displayTitle, detail: status, focused: session.isFocused) {
+            RepositoryAvatar(owner: nil, hostID: nil, fallbackIcon: "terminal")
+        } accessory: {}
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Open terminal, \(session.payload.displayTitle)")
         .accessibilityValue(status)
