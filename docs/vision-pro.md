@@ -202,6 +202,12 @@ while their tools run. Tap a running summary to inspect its individual tool
 calls. Viewed image thumbnails open at full size. Tool
 activity and Sources can show connector logos, custom MCP tool icons, and
 public-site favicons.
+
+Codex subagent actions appear in the transcript with an icon and the agent’s
+name when available. Tap a group of agents to see each reported status. Active
+groups open automatically and remember your choice as results arrive. An
+earlier action describes what happened at that point in the conversation.
+
 Local file links open a sheet
 in the thread window. The Mac resolves generated files and serves them over the
 accepted paired route.

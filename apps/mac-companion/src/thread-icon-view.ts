@@ -4,6 +4,18 @@ import type {
 } from "../../../packages/protocol/src/threads.js";
 
 const toolGlyphs: Record<string, string> = {
+  Agents:
+    "M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z M2 20c0-7 16-7 16 0 M17 5a3.3 3.3 0 0 1 0 6.5 M19 15q3 1 3 4",
+  AgentStart:
+    "M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z M2 20c0-7 14-7 14 0 M19 6v6 M16 9h6",
+  AgentSend: "M4 4h16v12H9l-5 4z M8 10h8 M13 7l3 3-3 3",
+  AgentWait:
+    "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z M8 12h.1 M12 12h.1 M16 12h.1",
+  AgentClose: "M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z M2 20c0-7 14-7 14 0 M16 9h6",
+  AgentResume: "M4 10a8 8 0 1 1 2 8 M4 4v6h6 M11 9l4 3-4 3z",
+  AgentDone: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z M8 12l3 3 5-6",
+  AgentStop: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z M9 9h6v6H9z",
+  AgentError: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z M12 7v6 M12 16h.1",
   Command: "M3 5h18v14H3z M7 9l3 3-3 3 M13 15h4",
   Files: "M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6",
   Folder: "M3 7V5h7l2 2h9v13H3z",

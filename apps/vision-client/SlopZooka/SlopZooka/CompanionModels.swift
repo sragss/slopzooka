@@ -492,6 +492,17 @@ struct ThreadUpdate: Codable {
                 var recordedAt: Double? = nil
                 struct Delegation: Codable { let sentAt: Double? }
                 let delegation: Delegation?
+                // Preserve future actions and statuses when bridging the Mac response to WebKit.
+                struct Agent: Codable {
+                    struct Target: Codable {
+                        let name: String?
+                        let status: String?
+                    }
+                    let action: String
+                    let status: String
+                    let targets: [Target]
+                }
+                let agent: Agent?
                 var questions: [ThreadQuestion]? = nil
                 var answeredQuestionIds: [String]? = nil
                 let completedLabel: String?

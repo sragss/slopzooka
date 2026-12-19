@@ -296,6 +296,20 @@ details[open] summary::after { transform: rotate(45deg); }
 .activity-item { padding-block: .29rem; font-size: .86rem; }
 .activity-item b { color: var(--ink); margin-right: .4rem; font-weight: 550; }
 .activity-items .commentary { font-size: .91rem; margin: .38rem 0; }
+.agent-activity { color: var(--muted); font-size: .88rem; margin-block: .35rem; }
+.agent-activity details { margin: 0; }
+.agent-heading { display: flex; align-items: center; gap: .55rem; min-height: 2rem; overflow-wrap: anywhere; font-size: inherit; }
+summary.agent-heading { min-height: max(44px, 2.8rem); max-width: 100%; padding-inline: .55rem; border-radius: var(--slz-radius-compact); }
+.agent-heading .activity-icon svg { width: 1.1rem; height: 1.1rem; }
+.agent-activity[data-state="inProgress"] .activity-icon { color: var(--accent); }
+.agent-activity[data-state="failed"] .agent-heading { color: var(--alert); }
+.agent-targets { display: grid; row-gap: .5rem; border-inline-start: 1px solid var(--line); margin: .12rem 0 .65rem .52rem; padding: .2rem 0 .2rem 1.13rem; max-width: 24rem; }
+.agent-targets li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; color: var(--ink); overflow-wrap: anywhere; }
+.agent-state { display: inline-flex; align-items: center; gap: .38rem; flex: none; font-size: .8rem; color: var(--muted); }
+.agent-state:not(:empty)::before { content: ""; height: .42rem; width: .42rem; border-radius: 50%; background: currentColor; }
+.agent-state[data-state="running"], .agent-state[data-state="pendingInit"] { color: var(--accent); }
+.agent-state[data-state="errored"], .agent-state[data-state="notFound"], .agent-state[data-state="interrupted"] { color: var(--alert); }
+.agent-state[data-state="completed"]::before { width: .66rem; height: .36rem; background: transparent; border: solid currentColor; border-width: 0 0 1.6px 1.6px; border-radius: 0; transform: translateY(-.08rem) rotate(-45deg); }
 .working { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .85rem; margin-top: .8rem; }
 .working::before { content: ""; width: .42rem; height: .42rem; flex: none; border-radius: 100%; background: currentColor; }
 #jump { position: sticky; bottom: 0; display: block; margin: .5rem auto 0; padding: .32rem .68rem; color: var(--muted); border: 1px solid var(--line); border-radius: 2rem; font-size: .78rem; background: var(--surface); box-shadow: var(--shadow); }

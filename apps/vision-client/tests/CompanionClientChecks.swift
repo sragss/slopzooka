@@ -113,6 +113,7 @@ struct CompanionClientChecks {
             try await disconnected.endSession(hostID: "fixture", id: "session")
             preconditionFailure("Expected transport failure")
         } catch let error as URLError { precondition(error.code == .networkConnectionLost) }
+        try threadAgentBridgeChecks()
         try await coordinatedPollChecks()
         try await sessionRefreshChecks()
         try await routeChecks()
@@ -124,6 +125,40 @@ struct CompanionClientChecks {
         try await frontendSharingChecks()
         print("PASS: production companion client preserves request identity, command bodies, minimal responses, timeouts, HTTP status, and transport errors")
     }
+
+    static func threadAgentBridgeChecks() throws {
+        let turns = """
+        [{"id":"turn","state":"running","items":[
+          {"id":"old","kind":"activity","text":"Existing activity"},
+          {"id":"spawn","kind":"activity","text":"","agent":{"action":"spawn","status":"inProgress",
+            "targets":[{"name":"Reviewer","status":"running"},{"name":"Builder"},{"status":"pendingInit"}]}},
+          {"id":"future","kind":"activity","text":"","agent":{"action":"futureAction","status":"futureStatus",
+            "targets":[{"status":"futureTargetStatus"}]}}
+        ]}]
+        """
+        let live = """
+        {"snapshot":{"thread":{"provider":"codex","id":"fixture","title":"Fixture","cwd":"/fixture",
+          "updatedAt":1,"canResumeTerminal":true},"revision":"1","approvals":[],"canSend":true,
+          "busy":true,"turns":\(turns)}}
+        """
+        func roundTrip<T: Codable>(_ type: T.Type, _ json: String) throws -> T {
+            let value = try JSONDecoder().decode(type, from: Data(json.utf8))
+            return try JSONDecoder().decode(type, from: JSONEncoder().encode(value))
+        }
+        let update = try roundTrip(ThreadUpdate.self, live)
+        let page = try roundTrip(ThreadHistoryPage.self, "{\"turns\":\(turns)}")
+        for items in [update.snapshot?.turns.first?.items, page.turns.first?.items] {
+            guard let items, items.count == 3, let spawn = items[1].agent, let future = items[2].agent
+            else { preconditionFailure("Expected agent details in both the live snapshot and history") }
+            precondition(items[0].agent == nil)
+            precondition(spawn.action == "spawn" && spawn.status == "inProgress")
+            precondition(spawn.targets.map(\.name) == ["Reviewer", "Builder", nil])
+            precondition(spawn.targets.map(\.status) == ["running", nil, "pendingInit"])
+            precondition(future.action == "futureAction" && future.status == "futureStatus")
+            precondition(future.targets.first?.status == "futureTargetStatus")
+        }
+    }
+
     @MainActor
     static func windowOwnerReconnectChecks() async throws {
         let defaults = CompanionTestPreferences.defaults

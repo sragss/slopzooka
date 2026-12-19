@@ -80,11 +80,38 @@ export function threadSiteIcon(value: string): ThreadIconReference | undefined {
   }
 }
 
+/** Agent identities, instructions and replies stay on the Mac. The status of a
+ * collaboration call is independent of the last known state of each agent. */
+export type ThreadAgentActivity = {
+  action:
+    | "spawn"
+    | "send"
+    | "wait"
+    | "close"
+    | "resume"
+    | "interrupt"
+    | "list"
+    | "complete";
+  status: "inProgress" | "completed" | "failed" | "interrupted";
+  targets: {
+    name?: string;
+    status?:
+      | "pendingInit"
+      | "running"
+      | "interrupted"
+      | "completed"
+      | "errored"
+      | "shutdown"
+      | "notFound";
+  }[];
+};
+
 export type ThreadItem = {
   id: string;
   kind: "prompt" | "answer" | "commentary" | "activity" | "summary";
   text: string;
   recordedAt?: number;
+  agent?: ThreadAgentActivity;
   /** A ChatGPT message delivered from a different chat. */
   delegation?: { sentAt?: number };
   questions?: ThreadQuestion[];
