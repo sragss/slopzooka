@@ -1,83 +1,143 @@
 import RealityKit
 import SwiftUI
+import QuartzCore
 
 private let wristAccent = Color("AccentHighlight")
 
-enum Wrist: String, CaseIterable { case left, right }
+/// The controls are regular scene entities. Attaching an interactive view
+/// beneath a private hand/head anchor can show hover yet drop indirect taps.
+@MainActor
+private final class WristRig {
+    let base = Entity()
+    let menu = Entity()
+    let input = WristInput()
+    var hand = Wrist.left
+    var placement = WristPlacement.inner
+    var follow = WristFollow()
+    var subscription: EventSubscription?
+    private let fallback = AnchorEntity()
+
+    func start(_ content: RealityViewContent, space: VoiceMagicSpace) {
+        base.addChild(menu)
+        base.isEnabled = false
+        content.add(base)
+        content.add(fallback)
+        subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self, weak space] _ in
+            guard let self, let space else { return }
+            self.update(space)
+        }
+    }
+
+    private func update(_ space: VoiceMagicSpace) {
+        guard menu.isEnabled else {
+            if base.isEnabled { base.isEnabled = false; follow = WristFollow() }
+            return
+        }
+        #if targetEnvironment(simulator)
+        base.position = [0, 1.45, -0.65]
+        base.isEnabled = true
+        #else
+        // Retain the original permission-free, direct-touch menu when
+        // tracking is denied. Never place controls at an invented position.
+        if !space.hasWristTracking {
+            guard space.trackingReady else { base.isEnabled = false; return }
+            let left = hand == .left
+            let target = AnchoringComponent(.hand(left ? .left : .right, location: .wrist), trackingMode: .continuous)
+            if fallback.anchoring != target { fallback.anchoring = target }
+            if menu.parent !== fallback { fallback.addChild(menu) }
+            menu.position = [left ? -0.035 : 0.035, 0.06, 0]
+            menu.orientation = simd_quatf(angle: left ? -.pi / 2 : .pi / 2, axis: [0, 1, 0])
+                * simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+            return
+        }
+        if menu.parent !== base {
+            base.addChild(menu)
+            menu.position = .zero
+            menu.orientation = simd_quatf()
+        }
+        let time = CACurrentMediaTime()
+        let mount = space.wristSample(hand, at: time)?.mount(hand: hand, placement: placement, visible: follow.pose != nil)
+        follow.update(mount, time: time, pressing: input.active)
+        if let pose = follow.pose { base.transform = Transform(matrix: pose) }
+        base.isEnabled = follow.pose != nil
+        #endif
+    }
+}
 
 struct WristWorkspaceView: View {
+    #if !TERMINAL_LAB
     @EnvironmentObject private var windows: WindowGateway
     @EnvironmentObject private var workspace: ImmersiveWorkspaceState
+    #endif
     @Environment(\.voiceSpace) private var space
     @EnvironmentObject private var voice: TerminalVoiceController
     @AppStorage("wristCompact") private var compact = false
     @State private var editingMagic = false
+    @State private var rig = WristRig()
     @AppStorage("immersiveVoiceMagic") private var magic = false
     @AppStorage("wristMenuHand") private var wrist: Wrist = .left
+    @AppStorage("wristPlacement") private var placement: WristPlacement = .inner
 
     var body: some View {
-        let selecting = editingMagic && magic && space != nil
+        #if TERMINAL_LAB
+        let terminalCount = 3
+        let selecting = editingMagic
+        #else
         let terminalCount = min(windows.terminalSessions.count, 3)
+        let selecting = editingMagic && magic
+        #endif
         let dictating = voice.mode == .terminal && (voice.heldTargetID != nil || voice.sendDeadline != nil ||
             voice.captureState == .finishing || voice.isSubmitting)
-        RealityView { content in
-            let anchor = AnchorEntity()
-            let menu = Entity()
-            menu.addChild(attachment("tools", view: WristTools(editingMagic: $editingMagic)))
-            if let space { menu.addChild(attachment("picker", view: VoiceWristPicker(space: space))) }
-            for index in 0..<3 {
-                menu.addChild(attachment("terminal-\(index)", view: WristTerminalControl(index: index)))
+        if let space {
+            RealityView { content in
+                let menu = rig.menu
+                menu.addChild(attachment("tools", view: WristTools(editingMagic: $editingMagic)))
+                menu.addChild(attachment("picker", view: VoiceWristPicker(space: space, presented: $editingMagic)))
+                for index in 0..<3 {
+                    menu.addChild(attachment("terminal-\(index)", view: WristTerminalControl(index: index)))
+                }
+                rig.start(content, space: space)
+            } update: { _ in
+                configure(terminalCount: terminalCount, hidden: dictating, selecting: selecting)
             }
-            anchor.addChild(menu)
-            configure(anchor, terminalCount: terminalCount, hidden: dictating, selecting: selecting)
-            content.add(anchor)
-        } update: { content in
-            if let anchor = content.entities.first as? AnchorEntity {
-                configure(anchor, terminalCount: terminalCount, hidden: dictating, selecting: selecting)
-            }
+            .onChange(of: dictating) { _, active in if active { editingMagic = false } }
+            .onChange(of: magic) { _, enabled in if !enabled { editingMagic = false } }
+            .onDisappear { rig.subscription?.cancel(); rig.subscription = nil }
         }
     }
 
     private func attachment<V: View>(_ name: String, view: V) -> Entity {
         let entity = Entity()
         entity.name = name
-        entity.components.set(ViewAttachmentComponent(rootView: view
-            .environmentObject(windows).environmentObject(workspace)
-            .environment(\.voiceSpace, space)))
+        #if TERMINAL_LAB
+        let root = view
+        #else
+        let root = view.environmentObject(windows).environmentObject(workspace)
+        #endif
+        entity.components.set(ViewAttachmentComponent(rootView: root
+            .environment(\.voiceSpace, space).environment(\.wristInput, rig.input)))
         return entity
     }
 
-    private func configure(_ anchor: AnchorEntity, terminalCount: Int, hidden: Bool, selecting: Bool) {
-        guard let menu = anchor.children.first else { return }
+    private func configure(terminalCount: Int, hidden: Bool, selecting: Bool) {
+        let menu = rig.menu
+        if rig.hand != wrist || rig.placement != placement { rig.follow = WristFollow() }
+        rig.hand = wrist
+        rig.placement = placement
+        if hidden { rig.input.presses.removeAll() }
         menu.isEnabled = !hidden
-        #if targetEnvironment(simulator)
-        let anchoring = AnchoringComponent(.head, trackingMode: .once)
-        menu.position = [0, -0.15, -0.65]
-        #else
-        let isLeft = wrist == .left
-        let anchoring = AnchoringComponent(.hand(isLeft ? .left : .right, location: .wrist), trackingMode: .continuous)
-        // Wrist +Y points out of the hand and +Z toward the thumb. Face outward,
-        // top toward the fingers. Keep the controls near the wrist, not down the forearm.
-        menu.position = [isLeft ? -0.035 : 0.035, 0.06, 0]
-        menu.orientation = simd_quatf(angle: isLeft ? -.pi / 2 : .pi / 2, axis: [0, 1, 0])
-            * simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
-        #endif
-        if anchor.anchoring != anchoring { anchor.anchoring = anchoring }
-        menu.scale = .init(repeating: 0.6)
-
-        // Separate attachments give the controls real depth and independent hit surfaces.
-        // Reposition existing entities so tracking updates never rebuild their SwiftUI state.
-        menu.findEntity(named: "tools")?.position = [0, 0, 0.025]
+        menu.scale = .init(repeating: 0.74)
+        menu.findEntity(named: "tools")?.position = [0, 0, 0.008]
         if let picker = menu.findEntity(named: "picker") {
             picker.isEnabled = selecting
-            picker.position = [0, 0.082, 0.022]
+            picker.position = [0, 0.135, 0.004]
         }
         for index in 0..<3 {
             guard let tile = menu.findEntity(named: "terminal-\(index)") else { continue }
             tile.isEnabled = !selecting && !compact && index < terminalCount
             let column = Float(index) - Float(terminalCount - 1) / 2
-            tile.position = [column * 0.105, 0.085 + abs(column) * 0.012, 0.02 - abs(column) * 0.018]
-            tile.orientation = simd_quatf(angle: -column * 0.22, axis: [0, 1, 0])
+            tile.position = [column * 0.112, 0.095 + abs(column) * 0.006, 0.006 - abs(column) * 0.012]
+            tile.orientation = simd_quatf(angle: -column * 0.15, axis: [0, 1, 0])
         }
     }
 }
@@ -85,17 +145,34 @@ struct WristWorkspaceView: View {
 private struct WristTools: View {
     @Binding var editingMagic: Bool
     @Environment(\.voiceSpace) private var space
+    @AppStorage("wristCompact") private var compact = false
+    #if TERMINAL_LAB
+    private let magic = true
+    @State private var opened = false
+    #else
     @AppStorage("immersiveVoiceMagic") private var magic = false
     @EnvironmentObject private var windows: WindowGateway
-    @AppStorage("wristCompact") private var compact = false
+    #endif
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button(action: { windows.openLauncher(from: .wrist) }) {
+        HStack(spacing: 12) {
+            Button {
+                #if TERMINAL_LAB
+                opened.toggle()
+                #else
+                windows.openLauncher(from: .wrist)
+                #endif
+            } label: {
+                #if TERMINAL_LAB
+                Label(opened ? "Opened" : "Launcher", systemImage: opened ? "checkmark" : "square.grid.2x2.fill")
+                    .font(.headline).frame(width: 148, height: 76)
+                #else
                 Label("Launcher", systemImage: "square.grid.2x2.fill")
-                    .font(.headline).padding(.horizontal, 16).frame(height: 64)
+                    .font(.headline).frame(width: 148, height: 76)
+                #endif
             }
-            .buttonStyle(WristControlStyle(shape: Capsule()))
+            .buttonStyle(WristPressStyle(shape: Capsule(), control: "launcher"))
+            .glassBackgroundEffect(in: Capsule())
             if magic, let space {
                 Button { editingMagic.toggle() } label: {
                     HStack(spacing: 10) {
@@ -108,95 +185,89 @@ private struct WristTools: View {
                         Image(systemName: editingMagic ? "chevron.down" : "chevron.up")
                             .font(.caption.bold()).foregroundStyle(.secondary)
                     }
-                    .padding(.horizontal, 16).frame(minWidth: 182, minHeight: 64)
+                    .padding(.horizontal, 16).frame(width: 198, height: 76)
                     .background(space.effect.tint.opacity(editingMagic ? 0.18 : 0.06), in: AppCorners.surface)
                 }
-                .buttonStyle(WristControlStyle(shape: AppCorners.surface))
+                .buttonStyle(WristPressStyle(shape: AppCorners.surface, control: "picker"))
+                .glassBackgroundEffect(in: AppCorners.surface)
                 .accessibilityLabel("Voice Magic, \(space.effect.rawValue), \(space.particles.renderer.rawValue)")
                 .accessibilityHint(editingMagic ? "Close picker" : "Choose effect and particles")
             }
-            if !windows.terminalSessions.isEmpty {
+            #if TERMINAL_LAB
+            let hasTerminals = true
+            #else
+            let hasTerminals = !windows.terminalSessions.isEmpty
+            #endif
+            if hasTerminals {
                 Button {
                     if editingMagic { editingMagic = false; compact = false }
                     else { compact.toggle() }
                 } label: {
                     Label(compact || editingMagic ? "Show recent terminals" : "Hide recent terminals",
                           systemImage: compact || editingMagic ? "chevron.up" : "chevron.down")
-                        .labelStyle(.iconOnly).frame(width: 64, height: 64)
+                        .labelStyle(.iconOnly).frame(width: 76, height: 76)
                 }
-                .buttonStyle(WristControlStyle(shape: Circle()))
+                .buttonStyle(WristPressStyle(shape: Circle(), control: "recents"))
+                .glassBackgroundEffect(in: Circle())
             }
+            #if TERMINAL_LAB
+            Image(systemName: "arrow.uturn.backward").frame(width: 64, height: 64).glassBackgroundEffect(in: Circle()).accessibilityHidden(true)
+            #else
             ImmersiveWorkspaceControl(exitOnly: true)
                 .labelStyle(.iconOnly).controlSize(.large).buttonStyle(.bordered)
                 .help("Exit immersive mode")
+            #endif
         }
     }
 }
 
 private struct WristTerminalControl: View {
     let index: Int
+    #if TERMINAL_LAB
+    @State private var opened = false
+    #else
     @EnvironmentObject private var windows: WindowGateway
     @State private var error: String?
+    #endif
 
     var body: some View {
+        #if TERMINAL_LAB
+        tile(title: opened ? "Opened" : ["Orb motion", "App shell", "Simulator"][index],
+             detail: "Terminal \(index + 1)", focused: index == 0) { opened.toggle() }
+        #else
         if let session = windows.terminalSessions.dropFirst(index).first {
             VStack(spacing: 8) {
-                Button {
+                tile(title: session.payload.headerTitle,
+                     detail: session.payload.workspaceName ?? session.payload.projectName ?? "Terminal",
+                     focused: session.isFocused) {
                     do { try windows.open(id: session.id); error = nil }
                     catch { self.error = error.localizedDescription }
-                } label: {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Image(systemName: "terminal.fill").font(.title3)
-                                .foregroundStyle(session.isFocused ? .green : wristAccent)
-                            Spacer()
-                            Image(systemName: "arrow.up.right").font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Text(session.payload.headerTitle)
-                            .font(.caption.weight(.medium)).lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(session.payload.workspaceName ?? session.payload.projectName ?? "Terminal")
-                            .lineLimit(1).truncationMode(.middle)
-                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(14).frame(width: 132, height: 132, alignment: .topLeading)
-                    .background(wristAccent.opacity(session.isFocused ? 0.13 : 0.04),
-                        in: AppCorners.surface)
                 }
-                .buttonStyle(WristControlStyle(shape: AppCorners.surface))
                 .accessibilityLabel("Open terminal, \(session.payload.displayTitle)")
                 .accessibilityValue(session.isFocused ? "Active" : "")
-                if let error {
-                    Text(error).font(.caption2).foregroundStyle(.orange).frame(width: 160)
-                }
+                if let error { Text(error).font(.caption2).foregroundStyle(.orange).frame(width: 160) }
             }
             .onChange(of: session.id) { _, _ in error = nil }
         }
+        #endif
     }
-}
 
-/// One shape owns the glass, hit target, and gaze feedback, including rounded corners.
-private struct WristControlStyle<S: InsettableShape>: ButtonStyle {
-    let shape: S
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .contentShape([.interaction, .hoverEffect], shape)
-            .glassBackgroundEffect(in: shape)
-            .overlay {
-                shape.fill(wristAccent.opacity(0.12))
-                    .overlay { shape.strokeBorder(wristAccent.opacity(0.9), lineWidth: 2) }
-                    .hoverEffect { effect, isActive, _ in
-                        effect.opacity(isActive ? 1 : 0)
-                    }
-                    .allowsHitTesting(false)
+    private func tile(title: String, detail: String, focused: Bool, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: "terminal.fill").font(.title3)
+                        .foregroundStyle(focused ? .green : wristAccent).accessibilityHidden(true)
+                    Spacer()
+                    Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+                Text(title).font(.headline).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                Text(detail).lineLimit(1).truncationMode(.middle).font(.caption2).foregroundStyle(.secondary)
             }
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .hoverEffect { effect, isActive, _ in
-                effect.scaleEffect(isActive ? 1.035 : 1)
-            }
-            .hoverEffectGroup()
+            .padding(14).frame(width: 140, height: 128, alignment: .topLeading)
+            .background(wristAccent.opacity(focused ? 0.13 : 0.04), in: AppCorners.surface)
+        }
+        .buttonStyle(WristPressStyle(shape: AppCorners.surface, control: "terminal"))
+        .glassBackgroundEffect(in: AppCorners.surface)
     }
 }

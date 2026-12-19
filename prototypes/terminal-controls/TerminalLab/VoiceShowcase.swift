@@ -90,9 +90,6 @@ struct VoiceShowcase: View {
                         .modifier(VoicePinchHold(id: LabModel.terminalID, mode: .terminal, voice: voice))
                         .accessibilityLabel("Pinch and hold to practice with simulated speech")
                 }
-                if ProcessInfo.processInfo.arguments.contains("--wrist-picker") {
-                    VoiceWristPicker(space: space).zIndex(5)
-                }
                 VStack(spacing: compact ? 8 : 18) {
                     Text(heading)
                         .font(.caption.bold()).tracking(3)

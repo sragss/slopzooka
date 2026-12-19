@@ -76,9 +76,10 @@ struct SlopZookaApp: App {
 
         ImmersiveSpace(id: ImmersiveWorkspaceState.sceneID) {
             ZStack {
+                if voiceMagic { SpatialVoiceEffects(space: space) }
                 ImmersiveWorkspaceScene(windows: appDelegate.windows)
                     .environment(\.voiceSpace, space)
-                if voiceMagic { SpatialVoiceEffects(space: space) }
+                    .task { await space.track() }
             }
             .environmentObject(appDelegate.voice)
         }

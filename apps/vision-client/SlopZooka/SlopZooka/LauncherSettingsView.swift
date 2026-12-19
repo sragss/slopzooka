@@ -7,6 +7,7 @@ struct LauncherSettingsView: View {
     @Environment(\.voiceSpace) private var space
     @AppStorage("immersiveVoiceMagic") private var voiceMagic = false
     @AppStorage("wristCompact") private var compact = false
+    @AppStorage("wristPlacement") private var placement: WristPlacement = .inner
     @AppStorage("wristMenuHand") private var wrist: Wrist = .left
     @AppStorage(TerminalZoom.defaultStepsKey) private var defaultTerminalZoomSteps = TerminalZoom.initialDefaultSteps
     @AppStorage(TerminalKeyboard.optionAsMetaKey) private var optionAsMeta = false
@@ -53,6 +54,10 @@ struct LauncherSettingsView: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    Picker("Position", selection: $placement) {
+                        ForEach(WristPlacement.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
                     Toggle("Compact wrist menu", isOn: $compact)
                     Toggle("Voice Magic", isOn: $voiceMagic)
                     if voiceMagic, let space {
@@ -77,7 +82,7 @@ struct LauncherSettingsView: View {
                 } header: {
                     Text("Immersive workspace")
                 } footer: {
-                    Text("Raise your chosen wrist to open the launcher or return to recent terminals. Your room stays visible. Other apps are hidden until you exit from your wrist or here.")
+                    Text("Raise your wrist and turn your palm toward you for Inner or Float. For Outer, show the back of your hand. Look at a button and pinch. Other apps stay hidden until you leave immersive mode.")
                 }
             }
             .navigationTitle("Settings")

@@ -31,6 +31,7 @@ const terminalViews = new Set([
   "FixtureSurfaces.swift",
   "TerminalVoiceControls.swift",
   "VoiceMagicSpace.swift",
+  "WristWorkspaceView.swift",
   "VoiceSolarAudio.swift",
   "VoiceFlow.swift",
   "VoiceFilaments.swift",

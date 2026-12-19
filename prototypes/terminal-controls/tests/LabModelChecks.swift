@@ -80,7 +80,49 @@ struct LabModelChecks {
         }
     }
 
+    static func checkWrist() {
+        for hand in [Wrist.left, .right] {
+            let sign: Float = hand == .left ? -1 : 1
+            var pose = WristPose(wrist: [0, 0, -0.48], forearm: [0, -0.18, -0.48],
+                                 index: [0.033 * sign, 0.08, -0.48], little: [-0.033 * sign, 0.08, -0.48],
+                                 viewer: .zero)
+            let inner = pose.mount(hand: hand, placement: .inner, visible: false)!
+            precondition(inner.columns.3.y < 0 && inner.columns.3.z > pose.wrist.z)
+            precondition(pose.mount(hand: hand, placement: .outer, visible: false) == nil)
+            precondition(pose.mount(hand: hand, placement: .floating, visible: false)!.columns.3.y > 0)
+            pose.index.z -= 0.055
+            pose.little.z -= 0.055
+            let flexed = pose.mount(hand: hand, placement: .inner, visible: true)!
+            precondition(simd_distance(inner.columns.3, flexed.columns.3) < 0.0001)
+            pose.index.x *= -1
+            pose.little.x *= -1
+            precondition(pose.mount(hand: hand, placement: .outer, visible: false) != nil)
+            precondition(pose.mount(hand: hand, placement: .inner, visible: true) == nil)
+            pose.wrist.y = -0.68
+            precondition(pose.mount(hand: hand, placement: .outer, visible: true) == nil)
+            for fps in [60, 90, 120] {
+                var follow = WristFollow()
+                let dt = 1 / Double(fps)
+                follow.update(inner, time: 0, pressing: false)
+                var moved = inner
+                moved.columns.3.x += 0.009
+                follow.update(moved, time: dt, pressing: false)
+                precondition(follow.pose!.columns.3 == inner.columns.3)
+                moved.columns.3.x += 0.05
+                follow.update(moved, time: dt * 2, pressing: true)
+                precondition(follow.pose!.columns.3 == inner.columns.3)
+                follow.update(moved, time: dt * 3, pressing: false)
+                precondition(follow.pose!.columns.3.x > 0 && follow.pose!.columns.3.x < moved.columns.3.x)
+                follow.update(nil, time: 0.1, pressing: false)
+                precondition(follow.pose != nil)
+                follow.update(nil, time: 0.3, pressing: false)
+                precondition(follow.pose == nil)
+            }
+        }
+    }
+
     static func checkFlight() {
+        checkWrist()
         checkStringsAndGrip()
         checkWaveformAndLanding()
         var flight = VoiceFlight()

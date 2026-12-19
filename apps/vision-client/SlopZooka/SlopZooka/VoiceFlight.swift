@@ -1011,3 +1011,70 @@ struct VoiceStrings {
         return p + frame.windowNormal * max(0, floor - simd_dot(p - frame.destination, frame.windowNormal))
     }
 }
+
+enum Wrist: String, CaseIterable { case left, right }
+enum WristPlacement: String, CaseIterable { case inner = "Inner", outer = "Outer", floating = "Float" }
+
+/// The wrist is a hinge. Use the forearm for reach and the knuckle line
+/// for roll. Finger flexion should never pitch the buttons into the arm.
+struct WristPose {
+    var wrist: SIMD3<Float>
+    var forearm: SIMD3<Float>
+    var index: SIMD3<Float>
+    var little: SIMD3<Float>
+    var viewer: SIMD3<Float>
+
+    func mount(hand: Wrist, placement: WristPlacement, visible: Bool) -> simd_float4x4? {
+        let sight = viewer - wrist
+        let distance = simd_length(sight)
+        guard distance > 0.19, distance < 1.1, sight.y < (visible ? 0.58 : 0.50),
+              simd_distance(wrist, forearm) > 0.025 else { return nil }
+        let axis = simd_normalize(wrist - forearm)
+        let across = hand == .left ? index - little : little - index
+        let cross = simd_cross(across, axis)
+        guard simd_length(cross) > 0.012 else { return nil }
+        let outward = simd_normalize(cross) * (placement == .outer ? 1 : Float(-1))
+        let view = sight / distance
+        guard simd_dot(outward, view) > (visible ? 0.06 : 0.28) else { return nil }
+
+        var center = wrist - axis * 0.056 + outward * 0.055
+        if placement == .floating {
+            center = wrist + SIMD3<Float>(0, 0.115, 0) + view * 0.025
+        }
+        // Keep labels level even when the arm crosses the body.
+        let front = simd_normalize(viewer - center)
+        let horizontal = simd_cross(SIMD3<Float>(0, 1, 0), front)
+        guard simd_length(horizontal) > 0.15 else { return nil }
+        let right = simd_normalize(horizontal)
+        let up = simd_cross(front, right)
+        return simd_float4x4(columns: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(front, 0), SIMD4(center, 1)))
+    }
+}
+
+/// Hysteresis keeps a still target still. Brief occlusions hold its last
+/// position. Hide on sustained loss and reacquire directly without flying in.
+struct WristFollow {
+    private(set) var pose: simd_float4x4?
+    private var lastSeen: TimeInterval = 0
+    private var lastTime: TimeInterval = 0
+    private var following = false
+
+    mutating func update(_ sample: simd_float4x4?, time: TimeInterval, pressing: Bool) {
+        defer { lastTime = time }
+        guard let sample else {
+            if time - lastSeen > 0.16 { pose = nil; following = false }
+            return
+        }
+        lastSeen = time
+        guard let prior = pose, time - lastTime < 0.2 else { pose = sample; return }
+        let delta = simd_distance(prior.columns.3, sample.columns.3)
+        if pressing && delta < 0.12 { return }
+        if delta > 0.18 { pose = sample; following = false; return }
+        if delta > 0.026 { following = true }
+        if delta < 0.004 { following = false }
+        let t = 1 - exp(-Float(max(0, time - lastTime)) * 23)
+        var result = simd_float4x4(simd_slerp(simd_quatf(prior), simd_quatf(sample), t))
+        result.columns.3 = following ? prior.columns.3 + (sample.columns.3 - prior.columns.3) * t : prior.columns.3
+        pose = result
+    }
+}

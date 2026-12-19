@@ -34,7 +34,7 @@
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>SlopZooka uses speech recognition to turn your voice into terminal input.</string>
 	<key>NSHandsTrackingUsageDescription</key>
-	<string>Voice Magic uses your thumb and index finger positions to place the orb while you hold the terminal mic.</string>
+	<string>SlopZooka uses hand tracking to place controls on your forearm and follow your fingertips during Voice Magic.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationPreferredDefaultSceneSessionRole</key>

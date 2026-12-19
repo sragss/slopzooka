@@ -88,6 +88,25 @@ final class VoiceMagicSpace {
         #endif
     }
 
+    var hasWristTracking: Bool { provider?.state == .running && world != nil }
+
+    func wristSample(_ hand: Wrist, at time: TimeInterval) -> WristPose? {
+        guard let provider, provider.state == .running,
+              let device = world?.queryDeviceAnchor(atTimestamp: time), device.trackingState == .tracked else { return nil }
+        let hands = provider.handAnchors(at: time)
+        guard let anchor = hand == .left ? hands.leftHand : hands.rightHand,
+              anchor.isTracked, let skeleton = anchor.handSkeleton else { return nil }
+        let matrix = anchor.originFromAnchorTransform
+        func point(_ name: HandSkeleton.JointName) -> SIMD3<Float> {
+            (matrix * skeleton.joint(name).anchorFromJointTransform.columns.3).xyz
+        }
+        let wrist = matrix.columns.3.xyz
+        let elbow = point(.forearmArm)
+        let forearm = simd_distance(elbow, wrist) > 0.025 ? elbow : 2 * wrist - point(.middleFingerKnuckle)
+        return WristPose(wrist: wrist, forearm: forearm, index: point(.indexFingerKnuckle),
+                         little: point(.littleFingerKnuckle), viewer: device.originFromAnchorTransform.columns.3.xyz)
+    }
+
     func directionToViewer(from point: SIMD3<Float>) -> SIMD3<Float>? {
         #if targetEnvironment(simulator)
         return nil
@@ -386,14 +405,12 @@ struct SpatialVoiceEffects: View {
             renderer.stop()
             space.solarImpact = nil
             space.presented = false
-            space.trackingNotice = nil
             space.pinch.hand = nil
         }
         .task(id: reduceMotion) {
             renderer.enabled = !reduceMotion
             if !reduceMotion {
                 renderer.warmUp(space)
-                await space.track()
             }
         }
     }
@@ -727,11 +744,98 @@ extension VoiceEffect {
     }
 }
 
-/// Shared with the offline practice stage for testing the wrist picker.
+/// Retain the input that began on the button even if the wrist moves before
+/// release. A cancelled event never selects anything. Only log control names
+/// and phases, never a pose, pointer location, hand identity or gaze.
+struct WristPressStyle<S: InsettableShape>: PrimitiveButtonStyle {
+    let shape: S
+    let control: String
+
+    func makeBody(configuration: Configuration) -> some View {
+        Press(configuration: configuration, shape: shape, control: control)
+    }
+
+    private struct Press: View {
+        let configuration: PrimitiveButtonStyleConfiguration
+        let shape: S
+        let control: String
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.wristInput) private var input
+        @State private var owner: SpatialEventCollection.Event.ID?
+        @GestureState private var tracking = false
+
+        var body: some View {
+            configuration.label
+                .contentShape([.interaction, .hoverEffect], shape)
+                .overlay { shape.fill(.white.opacity(owner == nil ? 0 : 0.20)).allowsHitTesting(false) }
+                .hoverEffect(.highlight)
+                .gesture(SpatialEventGesture()
+                    .updating($tracking) { _, state, _ in state = true }
+                    .onChanged { events in
+                        if owner == nil, let event = events.first(where: { $0.phase == .active }) {
+                            owner = event.id
+                            input?.presses.insert(event.id)
+                            AppLog("wrist").info("press.began", ["control": control,
+                                "input": event.kind == .indirectPinch ? "indirect" : "other"])
+                        }
+                        finish(events)
+                    }
+                    .onEnded { events in
+                        finish(events)
+                        cancel()
+                    })
+                .onChange(of: tracking) { _, active in if !active { cancel() } }
+                .onDisappear { cancel() }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { if enabled { configuration.trigger() } }
+        }
+
+        private func finish(_ events: SpatialEventCollection) {
+            guard let owner, let event = events.first(where: { $0.id == owner }) else { return }
+            switch event.phase {
+            case .ended:
+                input?.presses.remove(owner)
+                self.owner = nil
+                if enabled {
+                    AppLog("wrist").info("press.activated", ["control": control])
+                    configuration.trigger()
+                }
+            case .cancelled: cancel()
+            default: break
+            }
+        }
+
+        private func cancel() {
+            guard let owner else { return }
+            input?.presses.remove(owner)
+            self.owner = nil
+            AppLog("wrist").info("press.cancelled", ["control": control])
+        }
+    }
+}
+
+@MainActor
+final class WristInput {
+    var presses = Set<SpatialEventCollection.Event.ID>()
+    var active: Bool { !presses.isEmpty }
+}
+
+extension EnvironmentValues {
+    @Entry var wristInput: WristInput?
+}
+
 struct VoiceWristPicker: View {
     let space: VoiceMagicSpace
+    @Binding var presented: Bool
     var body: some View {
         VStack(spacing: 8) {
+            HStack {
+                Label("Voice Magic", systemImage: "waveform").font(.headline)
+                Spacer()
+                Button("Done") { presented = false }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+            }
+            .padding(.horizontal, 12)
             VoiceDial(title: "Effect", value: space.effect, symbol: space.effect.symbol,
                       tint: space.effect.tint, select: space.select)
             Divider().padding(.horizontal, 18)
@@ -739,7 +843,7 @@ struct VoiceWristPicker: View {
                       tint: .white) { space.particles.renderer = $0 }
         }
         .padding(12)
-        .frame(width: 394)
+        .frame(width: 430)
         .background(LinearGradient(colors: [space.effect.tint.opacity(0.13), .clear],
                                    startPoint: .topLeading, endPoint: .bottomTrailing), in: AppCorners.panel)
         .glassBackgroundEffect(in: AppCorners.panel)
@@ -811,12 +915,11 @@ private struct VoiceDial<Option: CaseIterable & RawRepresentable & Hashable>: Vi
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.26)) { select(next) }
         } label: {
             Image(systemName: step < 0 ? "chevron.left" : "chevron.right")
-                .font(.headline.bold()).frame(width: 62, height: 62)
+                .font(.headline.bold()).frame(width: 72, height: 72)
                 .background(.white.opacity(0.09), in: Circle())
                 .contentShape([.interaction, .hoverEffect], Circle())
         }
-        .buttonStyle(.plain)
-        .hoverEffect(.highlight)
+        .buttonStyle(WristPressStyle(shape: Circle(), control: title + (step < 0 ? ".previous" : ".next")))
         .accessibilityLabel("\(step < 0 ? "Previous" : "Next") \(title), \(next.rawValue)")
     }
 }

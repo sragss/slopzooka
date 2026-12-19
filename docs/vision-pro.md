@@ -330,7 +330,15 @@ Terminal delivery gives a silent connection four seconds per attempt and retries
 
 In **Settings → Immersive workspace**, choose a wrist and turn on **Immersive mode**. Your room and SlopZooka windows stay visible. Other apps are hidden until you exit. Immersion starts off each launch.
 
-Raise the selected wrist to open **Launcher** or one of your three most recent terminals. The chevron folds the cards away or brings them back. **Compact wrist menu** remembers that choice. The wrist controls step aside during terminal dictation and return when it finishes. Use the return arrow on the wrist or turn off Immersive mode in Settings to exit.
+Allow hand tracking, then raise your selected wrist and turn your palm toward you. Look at **Launcher** or a recent terminal and pinch with either hand. You can also touch a button directly. The menu steadies while you press. Lower your arm or turn it away to hide the menu.
+
+Choose **Position** to change how the controls sit on your arm.
+
+- **Inner** sits just below the wrist crease on the palm side. Try this first with your elbow relaxed.
+- **Outer** works like a watch. Turn the back of your hand toward you.
+- **Float** opens above your raised wrist on the palm side, leaving your hand visible.
+
+The chevron folds the three recent terminals away or brings them back. **Compact wrist menu** remembers that choice. Terminal dictation temporarily hides the controls. Use the return arrow on the wrist or turn off Immersive mode in Settings to exit. Without hand tracking permission, try touching the buttons on the back of your wrist directly.
 
 ### Voice Magic
 

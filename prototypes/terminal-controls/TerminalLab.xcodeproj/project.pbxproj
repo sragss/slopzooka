@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		047F9379A2798824E3AC0FE7 /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = A92D7F60AC462B0F2CDE9F52 /* Diagnostics.swift */; };
 		0A444A3F1C8DC8359C124286 /* TerminalVoiceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08083DE73C08C68B1532178E /* TerminalVoiceController.swift */; };
+		0C7E03DDBD9889B7E37A1ACC /* WristWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C3ED434B5664BE77578D420 /* WristWorkspaceView.swift */; };
 		0FA439E37990A87D75A230EF /* terminal-voice-submit.wav in Resources */ = {isa = PBXBuildFile; fileRef = 63493004F0E43DD24C5F4E7B /* terminal-voice-submit.wav */; };
 		10509BF95B39B9ABE16A8F39 /* TerminalNameHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 825D609D9C5940FAF8C87E2F /* TerminalNameHeader.swift */; };
 		140626BDFE4F7FD2B70AC395 /* voice-comet.wav in Resources */ = {isa = PBXBuildFile; fileRef = 5F8E7045D23A8747DA314FFC /* voice-comet.wav */; };
@@ -102,6 +103,7 @@
 		3823DEFD1FB6A19CBD013E54 /* WindowVoiceControlLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowVoiceControlLayout.swift; sourceTree = "<group>"; };
 		383DD1CDB5ED5943216E89C4 /* LauncherServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherServices.swift; sourceTree = "<group>"; };
 		3BDF22C144576C90FF7E386D /* VoiceMagicSpace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceMagicSpace.swift; sourceTree = "<group>"; };
+		3C3ED434B5664BE77578D420 /* WristWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WristWorkspaceView.swift; sourceTree = "<group>"; };
 		4248E6157E52F60DCD7E26E6 /* WindowAttentionBorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowAttentionBorder.swift; sourceTree = "<group>"; };
 		43D5D59E54F01E5AD3AF2CF4 /* VoiceResonance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceResonance.swift; sourceTree = "<group>"; };
 		4545881268BCC50AF9BCE8E6 /* voice-fireflies.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "voice-fireflies.wav"; sourceTree = "<group>"; };
@@ -217,6 +219,7 @@
 				28B049F6360853C90AE117BC /* WindowLoadView.swift */,
 				3823DEFD1FB6A19CBD013E54 /* WindowVoiceControlLayout.swift */,
 				7E33CBACC39304447DA95E22 /* WorkspaceRowView.swift */,
+				3C3ED434B5664BE77578D420 /* WristWorkspaceView.swift */,
 			);
 			name = SlopZooka;
 			path = "../../apps/vision-client/SlopZooka/SlopZooka";
@@ -426,6 +429,7 @@
 				4CD3CC802A1DB49492A61180 /* WindowLoadView.swift in Sources */,
 				66720FA99D03B3B9C830AE52 /* WindowVoiceControlLayout.swift in Sources */,
 				976980C620202A8BF1C167AD /* WorkspaceRowView.swift in Sources */,
+				0C7E03DDBD9889B7E37A1ACC /* WristWorkspaceView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
