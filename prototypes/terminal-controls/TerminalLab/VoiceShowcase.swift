@@ -90,6 +90,9 @@ struct VoiceShowcase: View {
                         .modifier(VoicePinchHold(id: LabModel.terminalID, mode: .terminal, voice: voice))
                         .accessibilityLabel("Pinch and hold to practice with simulated speech")
                 }
+                if ProcessInfo.processInfo.arguments.contains("--wrist-picker") {
+                    VoiceWristPicker(space: space).zIndex(5)
+                }
                 VStack(spacing: compact ? 8 : 18) {
                     Text(heading)
                         .font(.caption.bold()).tracking(3)
@@ -209,7 +212,7 @@ struct VoiceShowcase: View {
         .task(id: space.trackingReady) {
             guard space.trackingReady, !attemptedTour, !reduceMotion else { return }
             attemptedTour = true
-            tour = Self.launchTour
+            if !ProcessInfo.processInfo.arguments.contains("--wrist-picker") { tour = Self.launchTour }
         }
         .task(id: tour) {
             if let tour { await runTour(tour) }

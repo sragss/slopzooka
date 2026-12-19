@@ -334,16 +334,16 @@ Raise the selected wrist to open **Launcher** or one of your three most recent t
 
 ### Voice Magic
 
-Enable **Voice Magic** in the same section and allow hand tracking. Pick an **Effect** or tap the effect on your wrist to cycle through them between holds. SlopZooka remembers your choice.
+Enable **Voice Magic** in the same section and allow hand tracking. Between holds, tap the tile showing your effect and particles on your wrist. Use the arrows to switch **Effect** and **Particles** independently. Tap the tile again to return to recent terminals. SlopZooka remembers both choices.
 
 In **SlopZooka Dev**, the first Orb starts with **Plasma → Star → Solar → Eclipse → Opal**. A Dev update keeps your previous choices. Use a scratch terminal with a blank editor open for your first try. The mic sends real input with Return after two seconds. Tap **×** during the countdown to discard it.
 
-Look at a terminal mic, pinch and hold, then speak. The light follows the midpoint between your thumb and index finger.
+Look at a terminal mic, pinch and hold, then speak. The light follows the midpoint between your thumb and index finger. If you turn your palm down, it uses the visible tip or estimates the pinch from the tracked joints.
 
 - **Orb** pulses with your voice. Try whispering, then speaking up.
 - **Comet** draws a violet ribbon. Trace a loop and let it reel in.
 - **Fireflies** trail your hand. Sweep sideways, then stop to let them gather.
-- **Waveform** connects your orb to the center of the terminal. A pearl beside your fingers pulses with your voice. Watch each syllable travel down the violet line and light up the bead at the window. Pause and the line settles.
+- **Waveform** connects your orb to the center of the terminal. Three luminous strings sway as you move and ring when you stop. Each syllable travels down the strings and lights up the bead at the window.
 
 Choose **Particles** to change how the light looks for all four effects. Changes apply on your next hold. The wrist button changes the effect and keeps your particle choice.
 

@@ -45,7 +45,43 @@ struct LabModelChecks {
         }
     }
 
+    static func checkStringsAndGrip() {
+        var grip = VoiceGripEstimate()
+        let index = SIMD3<Float>(0.1, 0.023, 0.034)
+        let thumb = index - SIMD3<Float>(0, 0.012, 0)
+        let a = index - SIMD3<Float>(0.017, 0, 0)
+        let b = thumb - SIMD3<Float>(0.023, 0, 0)
+        let midpoint = (index + thumb) / 2
+        precondition(grip.resolve(index: index, thumb: thumb, indexJoint: a, thumbJoint: b, at: 0) == midpoint)
+        precondition(grip.resolve(index: index, thumb: nil, indexJoint: a, thumbJoint: b, at: 0.02) == index)
+        let inferred = grip.resolve(index: nil, thumb: nil, indexJoint: a, thumbJoint: b, at: 0.04)!
+        precondition(simd_distance(inferred, midpoint) < 0.00001)
+        precondition(grip.resolve(index: nil, thumb: nil, indexJoint: nil, thumbJoint: nil, at: 0.06) == midpoint)
+        precondition(grip.resolve(index: nil, thumb: nil, indexJoint: nil, thumbJoint: nil, at: 1) == nil)
+
+        for fps in [60, 90, 120] {
+            var motion = VoiceStrings()
+            var swungBack = false
+            for i in 0...fps {
+                let time = Double(i) / Double(fps)
+                let x = Float(min(time, 0.2))
+                let frame = VoiceEffectFrame(position: [x, 0, 0.5], destination: .zero, right: [1, 0, 0],
+                                             time: time, energy: 0.75, progress: 0, held: i < fps)
+                motion.advance(frame)
+                if i == fps / 5 { precondition(motion.bend.x < -0.01) }
+                if time > 0.2 && motion.bend.x > 0.002 { swungBack = true }
+                for lane: Float in [-1, 0, 1] {
+                    precondition(motion.point(frame, lane: lane, index: 0, open: 1) == frame.position)
+                    precondition(motion.point(frame, lane: lane, index: VoiceWaveHistory.count - 1, open: 1) == frame.destination)
+                }
+                precondition(simd_length(motion.bend) <= 0.0681)
+            }
+            precondition(swungBack && simd_length(motion.bend) < 0.001 && motion.pluck == 1)
+        }
+    }
+
     static func checkFlight() {
+        checkStringsAndGrip()
         checkWaveformAndLanding()
         var flight = VoiceFlight()
         let pinch = SIMD3<Float>(0, 1, -0.4)

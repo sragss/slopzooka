@@ -99,7 +99,7 @@ final class VoiceMagicSpace {
         #endif
     }
 
-    func fingertips(relativeTo terminal: float4x4, eclipse: Bool, displayTime: TimeInterval) -> (position: SIMD3<Float>, grip: EclipseGrip?)? {
+    func fingertips(relativeTo terminal: float4x4, eclipse: Bool) -> (position: SIMD3<Float>, grip: EclipseGrip?)? {
         #if TERMINAL_LAB
         if let point = simulatedPinch?(ProcessInfo.processInfo.systemUptime) {
             return ((terminal * SIMD4<Float>(point, 1)).xyz, nil)
@@ -114,18 +114,29 @@ final class VoiceMagicSpace {
         #endif
         #else
         guard let hand = pinch.hand, let provider, provider.state == .running else { return nil }
-        // Query both tips at the same predicted display time. Reading latestAnchors
-        // consumed a sample even when RealityKit updated faster than hand tracking.
-        let anchors = provider.handAnchors(at: displayTime)
-        guard let anchor = hand == .left ? anchors.leftHand : anchors.rightHand,
-              anchor.isTracked, let skeleton = anchor.handSkeleton else { return nil }
-        func point(_ name: HandSkeleton.JointName) -> SIMD3<Float>? {
-            let joint = skeleton.joint(name)
-            guard joint.isTracked else { return nil }
-            return (anchor.originFromAnchorTransform * joint.anchorFromJointTransform.columns.3).xyz
+        // Sample the owning hand now. Never extrapolate the entire hand an extra frame.
+        let latest = provider.latestAnchors
+        var sample = hand == .left ? latest.leftHand : latest.rightHand
+        if sample?.isTracked != true {
+            let current = provider.handAnchors(at: CACurrentMediaTime())
+            sample = hand == .left ? current.leftHand : current.rightHand
         }
-        guard let index = point(.indexFingerTip), let thumb = point(.thumbTip) else { return nil }
-        let midpoint = (index + thumb) * 0.5
+        guard let anchor = sample, anchor.isTracked else { return nil }
+        func local(_ name: HandSkeleton.JointName) -> SIMD3<Float>? {
+            guard let joint = anchor.handSkeleton?.joint(name), joint.isTracked else { return nil }
+            return joint.anchorFromJointTransform.columns.3.xyz
+        }
+        func worldPoint(_ position: SIMD3<Float>) -> SIMD3<Float> {
+            (anchor.originFromAnchorTransform * SIMD4(position, 1)).xyz
+        }
+        func point(_ name: HandSkeleton.JointName) -> SIMD3<Float>? { local(name).map(worldPoint) }
+        let indexTip = local(.indexFingerTip), thumbTip = local(.thumbTip)
+        guard let estimate = pinch.estimate.resolve(index: indexTip, thumb: thumbTip,
+            indexJoint: local(.indexFingerIntermediateTip) ?? local(.indexFingerIntermediateBase),
+            thumbJoint: local(.thumbIntermediateTip) ?? local(.thumbIntermediateBase),
+            at: CACurrentMediaTime()) else { return nil }
+        let midpoint = worldPoint(estimate)
+        guard let index = indexTip.map(worldPoint), let thumb = thumbTip.map(worldPoint) else { return (midpoint, nil) }
         // Never stall the gesture for a missing knuckle. Only the light
         // needs the bend of the two fingers.
         guard eclipse, let ip = point(.thumbIntermediateTip), let thumbBase = point(.thumbIntermediateBase),
@@ -446,9 +457,8 @@ private final class VoiceEffectRenderer {
     }
 
     func start(_ content: RealityViewContent, space: VoiceMagicSpace, voice: TerminalVoiceController) {
-        subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self] event in
-            let lead = min(1.0 / 60, max(0, event.deltaTime))
-            self?.update(space: space, voice: voice, displayTime: CACurrentMediaTime() + lead)
+        subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self] _ in
+            self?.update(space: space, voice: voice)
         }
     }
 
@@ -471,7 +481,7 @@ private final class VoiceEffectRenderer {
         target = nil
     }
 
-    private func update(space: VoiceMagicSpace, voice: TerminalVoiceController, displayTime: TimeInterval) {
+    private func update(space: VoiceMagicSpace, voice: TerminalVoiceController) {
         // Publish once at contact and clear on every exit, including recall,
         // tracking loss and cancellation. Only lastSubmission signals success.
         var contact: SolarImpact?
@@ -507,7 +517,7 @@ private final class VoiceEffectRenderer {
             progress = 1
             flight.fly(to: destination, progress: 1, at: time, solar: solar)
         } else if held {
-            let sample = space.fingertips(relativeTo: transform, eclipse: look == .eclipse, displayTime: displayTime)
+            let sample = space.fingertips(relativeTo: transform, eclipse: look == .eclipse)
             flight.follow(sample?.position, at: time)
             grip = sample?.grip
         } else if solar {
@@ -712,16 +722,101 @@ extension VoiceEffect {
         case .orb: "Hold still and watch the light breathe with each word."
         case .comet: "Draw a loop, then release to reel in the ribbon."
         case .fireflies: "Sweep sideways, then pause to let the swarm catch up."
-        case .harp: "Speak to send a waveform from your fingertips to the center of the terminal."
+        case .harp: "Move your hand to bend three strings. Speak to send pulses along them."
         }
     }
+}
 
-    var next: VoiceEffect {
-        switch self {
-        case .orb: .comet
-        case .comet: .fireflies
-        case .fireflies: .harp
-        case .harp: .orb
+/// Shared with the offline practice stage for testing the wrist picker.
+struct VoiceWristPicker: View {
+    let space: VoiceMagicSpace
+    var body: some View {
+        VStack(spacing: 8) {
+            VoiceDial(title: "Effect", value: space.effect, symbol: space.effect.symbol,
+                      tint: space.effect.tint, select: space.select)
+            Divider().padding(.horizontal, 18)
+            VoiceDial(title: "Particles", value: space.particles.renderer, symbol: space.particles.renderer.symbol,
+                      tint: .white) { space.particles.renderer = $0 }
         }
+        .padding(12)
+        .frame(width: 394)
+        .background(LinearGradient(colors: [space.effect.tint.opacity(0.13), .clear],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing), in: AppCorners.panel)
+        .glassBackgroundEffect(in: AppCorners.panel)
+    }
+}
+
+private extension VoiceRenderer {
+    var symbol: String {
+        switch self {
+        case .classic: "circle.dotted"
+        case .flow: "wind"
+        case .filaments: "scribble.variable"
+        case .plasma: "sun.max.fill"
+        case .aurora: "water.waves"
+        case .ink: "drop.fill"
+        }
+    }
+}
+
+private struct VoiceDial<Option: CaseIterable & RawRepresentable & Hashable>: View where Option.RawValue == String {
+    let title: String
+    let value: Option
+    let symbol: String
+    let tint: Color
+    let select: (Option) -> Void
+    @State private var forward = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let options = Array(Option.allCases)
+        let index = options.firstIndex(of: value) ?? 0
+        HStack(spacing: 10) {
+            arrow(-1, options, index)
+            HStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.title2.weight(.semibold)).foregroundStyle(tint)
+                    .frame(width: 48, height: 48)
+                    .background(tint.opacity(0.12), in: Circle())
+                    .contentTransition(.symbolEffect(.replace))
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        HStack(spacing: 3) {
+                            ForEach(options.indices, id: \.self) { i in
+                                Capsule().fill(i == index ? tint : .white.opacity(0.25))
+                                    .frame(width: i == index ? 11 : 4, height: 4)
+                            }
+                        }
+                    }
+                    Text(value.rawValue).font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.72)
+                        .id(value)
+                        .transition(reduceMotion ? .opacity : .push(from: forward ? .bottom : .top))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .clipped()
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityValue(value.rawValue)
+            arrow(1, options, index)
+        }
+        .frame(height: 76)
+    }
+
+    private func arrow(_ step: Int, _ options: [Option], _ index: Int) -> some View {
+        let next = options[(index + step + options.count) % options.count]
+        return Button {
+            forward = step > 0
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.26)) { select(next) }
+        } label: {
+            Image(systemName: step < 0 ? "chevron.left" : "chevron.right")
+                .font(.headline.bold()).frame(width: 62, height: 62)
+                .background(.white.opacity(0.09), in: Circle())
+                .contentShape([.interaction, .hoverEffect], Circle())
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .accessibilityLabel("\(step < 0 ? "Previous" : "Next") \(title), \(next.rawValue)")
     }
 }

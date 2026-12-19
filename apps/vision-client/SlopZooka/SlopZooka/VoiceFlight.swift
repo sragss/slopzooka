@@ -655,7 +655,8 @@ struct VoiceFlight {
             let error = simd_distance(position, pinch)
             let moving = simd_smoothstep(0.001, 0.009, error)
             let rate: Float = time < recallUntil ? (error > 0.12 ? 16 : 44) : 58 + 180 * moving
-            let next = simd_mix(position, pinch, SIMD3(repeating: 1 - exp(-rate * Float(dt))))
+            let follow = time < recallUntil ? 1 - exp(-rate * Float(dt)) : 1 - (1 - moving) * exp(-rate * Float(dt))
+            let next = simd_mix(position, pinch, SIMD3(repeating: follow))
             self.position = next
             // Measure a short run of consistent motion. A reacquired joint
             // or the automatic flight back to a re-grab is not a throw.
@@ -923,5 +924,90 @@ struct VoiceWaveHistory {
         if index == 0 { return level }
         let i = (head + Self.count - index) % Self.count
         return history[i] + (history[(i + 1) % Self.count] - history[i]) * fraction
+    }
+}
+
+/// Pinch offsets live in the rotating hand's coordinates, never in the room.
+/// Only carry them through this hold. Occlusion is common with the palm down.
+struct VoiceGripEstimate {
+    private var local: SIMD3<Float>?
+    private var lastSeen: TimeInterval?
+    private var indexOffset: SIMD3<Float>?
+    private var thumbOffset: SIMD3<Float>?
+
+    mutating func resolve(index: SIMD3<Float>?, thumb: SIMD3<Float>?,
+                          indexJoint: SIMD3<Float>?, thumbJoint: SIMD3<Float>?,
+                          at time: TimeInterval) -> SIMD3<Float>? {
+        if let lastSeen, time - lastSeen > 0.25 { self = Self() }
+        lastSeen = time
+        if let index, let thumb, simd_distance(index, thumb) < 0.055 {
+            let midpoint = (index + thumb) / 2
+            local = midpoint
+            indexOffset = indexJoint.map { midpoint - $0 }
+            thumbOffset = thumbJoint.map { midpoint - $0 }
+            return midpoint
+        }
+        if let index, let thumb, let local {
+            return simd_distance(index, local) < simd_distance(thumb, local) ? index : thumb
+        }
+        if let tip = index ?? thumb {
+            if local == nil { local = tip }
+            return tip
+        }
+        let a = indexJoint.map { $0 + (indexOffset ?? .zero) }
+        let b = thumbJoint.map { $0 + (thumbOffset ?? .zero) }
+        if let a, let b { return (a + b) / 2 }
+        return a ?? b ?? local
+    }
+}
+
+/// A damped transverse mode shared by three strings. The endpoints stay
+/// pinned. Only the interior inherits momentum and rings on a sudden stop.
+struct VoiceStrings {
+    private var previous: (time: Double, position: SIMD3<Float>, held: Bool)?
+    private var velocity = SIMD3<Float>.zero
+    private(set) var bend = SIMD3<Float>.zero
+    private(set) var phase: Float = 0
+    private(set) var pluck: Float = 0
+    private(set) var wave = VoiceWaveHistory()
+
+    mutating func advance(_ frame: VoiceEffectFrame) {
+        let elapsed = frame.time - (previous?.time ?? frame.time)
+        if elapsed > 0.15 || elapsed < 0 { self = Self() }
+        wave.advance(at: frame.time, energy: frame.held ? frame.energy : 0)
+        defer { previous = (frame.time, frame.position, frame.held) }
+        guard let previous else { return }
+        let dt = Float(elapsed)
+        let delta = frame.position - previous.position
+        let span = frame.destination - frame.position
+        let axis = span / max(0.001, simd_length(span))
+        let impulse = delta - axis * simd_dot(delta, axis)
+        let x = bend - impulse * 0.83
+        let decay = exp(-8 * dt)
+        let c = cos(17 * dt), s = sin(17 * dt)
+        let quadrature = (velocity + x * 8) / 17
+        bend = (x * c + quadrature * s) * decay
+        velocity = (quadrature * c - x * s) * (17 * decay) - bend * 8
+        bend *= min(1, 0.068 / max(0.0001, simd_length(bend)))
+        velocity *= min(1, 1.4 / max(0.0001, simd_length(velocity)))
+        pluck = previous.held && !frame.held ? 1 : pluck * exp(-dt * 4.5)
+        phase += dt * (0.83 + wave.level * 0.65 + pluck * 2)
+    }
+
+    func point(_ frame: VoiceEffectFrame, lane: Float, index: Int, open: Float) -> SIMD3<Float> {
+        let t = Float(index) / Float(VoiceWaveHistory.count - 1)
+        if index == 0 { return frame.position }
+        if index == VoiceWaveHistory.count - 1 { return frame.destination }
+        let envelope = sin(.pi * t) * open
+        let level = wave.amplitude(index)
+        let angle = 2 * Float.pi * (phase - t * 1.35 + lane * 0.28)
+        let up = simd_cross(frame.windowNormal, frame.right)
+        let across = lane * (0.026 + 0.014 * level) + 0.006 * cos(angle)
+        let lift = -0.012 + 0.014 * lane + (0.004 + 0.020 * level + 0.024 * pluck) * sin(angle)
+        let depth = 0.016 * lane * sin(angle * 0.5 + t * .pi)
+        let offset = bend * (1 + 0.23 * lane) + frame.right * across + up * lift + frame.windowNormal * depth
+        let p = frame.position + (frame.destination - frame.position) * t + offset * envelope
+        let floor = min(0, simd_dot(frame.position - frame.destination, frame.windowNormal))
+        return p + frame.windowNormal * max(0, floor - simd_dot(p - frame.destination, frame.windowNormal))
     }
 }

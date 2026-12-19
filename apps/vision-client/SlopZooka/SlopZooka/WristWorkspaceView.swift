@@ -11,25 +11,29 @@ struct WristWorkspaceView: View {
     @Environment(\.voiceSpace) private var space
     @EnvironmentObject private var voice: TerminalVoiceController
     @AppStorage("wristCompact") private var compact = false
+    @State private var editingMagic = false
+    @AppStorage("immersiveVoiceMagic") private var magic = false
     @AppStorage("wristMenuHand") private var wrist: Wrist = .left
 
     var body: some View {
+        let selecting = editingMagic && magic && space != nil
         let terminalCount = min(windows.terminalSessions.count, 3)
         let dictating = voice.mode == .terminal && (voice.heldTargetID != nil || voice.sendDeadline != nil ||
             voice.captureState == .finishing || voice.isSubmitting)
         RealityView { content in
             let anchor = AnchorEntity()
             let menu = Entity()
-            menu.addChild(attachment("tools", view: WristTools()))
+            menu.addChild(attachment("tools", view: WristTools(editingMagic: $editingMagic)))
+            if let space { menu.addChild(attachment("picker", view: VoiceWristPicker(space: space))) }
             for index in 0..<3 {
                 menu.addChild(attachment("terminal-\(index)", view: WristTerminalControl(index: index)))
             }
             anchor.addChild(menu)
-            configure(anchor, terminalCount: terminalCount, hidden: dictating)
+            configure(anchor, terminalCount: terminalCount, hidden: dictating, selecting: selecting)
             content.add(anchor)
         } update: { content in
             if let anchor = content.entities.first as? AnchorEntity {
-                configure(anchor, terminalCount: terminalCount, hidden: dictating)
+                configure(anchor, terminalCount: terminalCount, hidden: dictating, selecting: selecting)
             }
         }
     }
@@ -43,7 +47,7 @@ struct WristWorkspaceView: View {
         return entity
     }
 
-    private func configure(_ anchor: AnchorEntity, terminalCount: Int, hidden: Bool) {
+    private func configure(_ anchor: AnchorEntity, terminalCount: Int, hidden: Bool, selecting: Bool) {
         guard let menu = anchor.children.first else { return }
         menu.isEnabled = !hidden
         #if targetEnvironment(simulator)
@@ -64,9 +68,13 @@ struct WristWorkspaceView: View {
         // Separate attachments give the controls real depth and independent hit surfaces.
         // Reposition existing entities so tracking updates never rebuild their SwiftUI state.
         menu.findEntity(named: "tools")?.position = [0, 0, 0.025]
+        if let picker = menu.findEntity(named: "picker") {
+            picker.isEnabled = selecting
+            picker.position = [0, 0.082, 0.022]
+        }
         for index in 0..<3 {
             guard let tile = menu.findEntity(named: "terminal-\(index)") else { continue }
-            tile.isEnabled = !compact && index < terminalCount
+            tile.isEnabled = !selecting && !compact && index < terminalCount
             let column = Float(index) - Float(terminalCount - 1) / 2
             tile.position = [column * 0.105, 0.085 + abs(column) * 0.012, 0.02 - abs(column) * 0.018]
             tile.orientation = simd_quatf(angle: -column * 0.22, axis: [0, 1, 0])
@@ -75,6 +83,7 @@ struct WristWorkspaceView: View {
 }
 
 private struct WristTools: View {
+    @Binding var editingMagic: Bool
     @Environment(\.voiceSpace) private var space
     @AppStorage("immersiveVoiceMagic") private var magic = false
     @EnvironmentObject private var windows: WindowGateway
@@ -88,23 +97,31 @@ private struct WristTools: View {
             }
             .buttonStyle(WristControlStyle(shape: Capsule()))
             if magic, let space {
-                Button {
-                    space.select(space.effect.next)
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: space.effect.symbol).foregroundStyle(space.effect.tint)
-                        Text(space.effect.rawValue).font(.caption2.weight(.semibold))
+                Button { editingMagic.toggle() } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: space.effect.symbol)
+                            .font(.title3).foregroundStyle(space.effect.tint)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(space.effect.rawValue).font(.headline)
+                            Text(space.particles.renderer.rawValue).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Image(systemName: editingMagic ? "chevron.down" : "chevron.up")
+                            .font(.caption.bold()).foregroundStyle(.secondary)
                     }
-                    .frame(width: 88, height: 64)
+                    .padding(.horizontal, 16).frame(minWidth: 182, minHeight: 64)
+                    .background(space.effect.tint.opacity(editingMagic ? 0.18 : 0.06), in: AppCorners.surface)
                 }
                 .buttonStyle(WristControlStyle(shape: AppCorners.surface))
-                .accessibilityLabel("Voice Magic, \(space.effect.rawValue)")
-                .accessibilityHint("Switch to \(space.effect.next.rawValue)")
+                .accessibilityLabel("Voice Magic, \(space.effect.rawValue), \(space.particles.renderer.rawValue)")
+                .accessibilityHint(editingMagic ? "Close picker" : "Choose effect and particles")
             }
             if !windows.terminalSessions.isEmpty {
-                Button { compact.toggle() } label: {
-                    Label(compact ? "Show recent terminals" : "Hide recent terminals",
-                          systemImage: compact ? "chevron.up" : "chevron.down")
+                Button {
+                    if editingMagic { editingMagic = false; compact = false }
+                    else { compact.toggle() }
+                } label: {
+                    Label(compact || editingMagic ? "Show recent terminals" : "Hide recent terminals",
+                          systemImage: compact || editingMagic ? "chevron.up" : "chevron.down")
                         .labelStyle(.iconOnly).frame(width: 64, height: 64)
                 }
                 .buttonStyle(WristControlStyle(shape: Circle()))

@@ -288,9 +288,11 @@ predict the headset's frame time.
   informed the bright and dark streaks. On visionOS 27, test the short-range
   [physical space light](https://developer.apple.com/videos/play/wwdc2026/279/?time=433)
   near a desk. The simulator can't verify lighting in your room.
-- **Waveform.** Look for a single line from the pinch to the center of the
-  window. The near bead responds immediately. The far bead repeats the
-  pulse 0.66 seconds later. Try a short word followed by silence.
+- **Waveform.** Look for three strings pinned at the pinch and the window
+  center. Sweep sideways, then stop. Only the middles should overshoot.
+  The far bead repeats the voice pulse 0.66 seconds later. Add
+  `--wrist-picker` to `--magic-tour` to inspect the two wrist selectors
+  on the practice stage. Check wrist placement on the headset.
 - **Eclipse light and sound.** Follow the stream to the front of the pane.
   The window should pick up a soft glow without a copy of the star.
   On visionOS 27, a downward
