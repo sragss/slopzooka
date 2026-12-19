@@ -14,6 +14,12 @@ final class SpeechCaptureController: SpeechCapturing {
     private var hints: [String] = []
     func setVocabulary(_ terms: [String]) { hints = terms }
 
+    private var progressive: ProgressiveSpeech?
+    private var analysis: Task<Void, Never>?
+    private var useLegacyOnce = false
+    private static var downloading = Set<Locale>()
+    private var spelling = SpeechSpelling(hints: [])
+
     private let worker = SpeechCaptureWorker { AudioSpeechSession(attempt: $0, emit: $1) }
     private let log = AppLog("speech-capture")
     private var attempt: SpeechCaptureAttempt?
@@ -46,7 +52,10 @@ final class SpeechCaptureController: SpeechCapturing {
             guard captureID == id else { return }
             endpoint = SpeechEndpoint()
             segment = SpeechRecognitionSegment()
-            let attempt = SpeechCaptureAttempt(hints: hints)
+            spelling = SpeechSpelling(hints: hints)
+            await prepareTranscriber(id: id)
+            guard captureID == id else { return }
+            let attempt = SpeechCaptureAttempt(hints: hints, progressiveInput: progressive?.input)
             self.attempt = attempt
             try await log.operation("capture.start") {
                 try await worker.start(attempt: attempt) { [weak self] event in
@@ -71,6 +80,36 @@ final class SpeechCaptureController: SpeechCapturing {
         }
     }
 
+    private func prepareTranscriber(id: UUID) async {
+        if useLegacyOnce { useLegacyOnce = false; return }
+        let locale = SFSpeechRecognizer()?.locale ?? Locale.current
+        let speech = ProgressiveSpeech()
+        await speech.prepare(for: locale, download: false)
+        guard captureID == id else { return }
+        guard speech.ready else {
+            // Never hold up the microphone for an asset download.
+            if Self.downloading.insert(locale).inserted {
+                Task {
+                    defer { Self.downloading.remove(locale) }
+                    await speech.prepare(for: locale)
+                }
+            }
+            return
+        }
+        progressive = speech
+        analysis = speech.start(hints: hints, update: { [weak self] text in
+            guard let self, captureID == id else { return }
+            receive(.recognition(text, isFinal: false, hasMetadata: false, error: nil))
+        }, done: { [weak self] text, issue in
+            guard let self, captureID == id else { return }
+            if let issue {
+                failTranscription(issue)
+            } else {
+                receive(.recognition(text, isFinal: true, hasMetadata: false, error: nil))
+            }
+        })
+    }
+
     /// Cancellation never submits, including delayed permission and recognition callbacks.
     func stopListening() {
         if meterSamples > 0 {
@@ -83,6 +122,10 @@ final class SpeechCaptureController: SpeechCapturing {
         totalHandoffMs = 0
         maxHandoffMs = 0
         captureID = nil
+        analysis?.cancel()
+        analysis = nil
+        progressive?.cancel()
+        progressive = nil
         endpointTask?.cancel()
         endpointTask = nil
         finalResultTask?.cancel()
@@ -102,10 +145,21 @@ final class SpeechCaptureController: SpeechCapturing {
             guard let self, let attempt = self.attempt else { return }
             await self.worker.finish(attempt: attempt)
             guard !Task.isCancelled, self.captureID == id else { return }
-            try? await Task.sleep(for: .seconds(1))
+            self.progressive?.finish()
+            try? await Task.sleep(for: .seconds(self.progressive == nil ? 1 : 3))
             guard !Task.isCancelled, self.captureID == id else { return }
-            self.complete()
+            if self.progressive != nil {
+                self.failTranscription("Transcription timed out. Review your draft and try again.")
+            } else {
+                self.complete()
+            }
         }
+    }
+
+    private func failTranscription(_ issue: String) {
+        useLegacyOnce = true
+        stopListening()
+        state = .failed(issue)
     }
 
     private func complete() {
@@ -178,7 +232,7 @@ final class SpeechCaptureController: SpeechCapturing {
                 state = .unavailable("Speech recognition became unavailable.")
             }
         case let .recognition(text, isFinal, hasMetadata, error):
-            let finished = segment.receive(text, isFinal: isFinal, hasUtteranceMetadata: hasMetadata,
+            let finished = segment.receive(spelling.apply(text), isFinal: isFinal, hasUtteranceMetadata: hasMetadata,
                 isFinishing: state == .finishing, hasError: error != nil)
             transcript = segment.transcript
             if !text.isEmpty { endpoint.received(transcript, at: ProcessInfo.processInfo.systemUptime) }
@@ -198,7 +252,7 @@ final class SpeechCaptureController: SpeechCapturing {
                 guard !Task.isCancelled, let self, self.captureID == id, self.isListening else { return }
                 let now = ProcessInfo.processInfo.systemUptime
                 if (self.finishOnPause && self.endpoint.shouldFinish(at: now))
-                    || (!self.finishOnPause && SpeechRecognitionSegment.shouldRotate(elapsed: now - startedAt)) {
+                    || (!self.finishOnPause && SpeechRecognitionSegment.shouldRotate(elapsed: now - startedAt, progressive: self.progressive != nil)) {
                     self.finishListening()
                     return
                 }
@@ -233,7 +287,7 @@ nonisolated private final class AudioSpeechSession: NSObject, SpeechCaptureSessi
         self.attempt = attempt
         self.emit = emit
         super.init()
-        recognizer?.delegate = self
+        if attempt.progressiveInput == nil { recognizer?.delegate = self }
     }
 
     func speechRecognizer(_ speechRecognizer: SFSpeechRecognizer, availabilityDidChange available: Bool) {
@@ -242,13 +296,15 @@ nonisolated private final class AudioSpeechSession: NSObject, SpeechCaptureSessi
 
     func start() throws {
         dispatchPrecondition(condition: .notOnQueue(.main))
-        guard let recognizer, recognizer.isAvailable else {
-            throw SpeechCaptureError.unavailable("Speech recognition is unavailable right now.")
+        if attempt.progressiveInput == nil {
+            guard let recognizer, recognizer.isAvailable else {
+                throw SpeechCaptureError.unavailable("Speech recognition is unavailable right now.")
+            }
+            request.shouldReportPartialResults = true
+            request.taskHint = .dictation
+            request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+            if request.requiresOnDeviceRecognition { request.contextualStrings = attempt.hints }
         }
-        request.shouldReportPartialResults = true
-        request.taskHint = .dictation
-        request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
-        if request.requiresOnDeviceRecognition { request.contextualStrings = attempt.hints }
         let audio = AVAudioSession.sharedInstance()
         try audio.setCategory(.playAndRecord, mode: .measurement, options: [.duckOthers])
         let preferredBufferAccepted = (try? audio.setPreferredIOBufferDuration(0.01)) != nil
@@ -261,13 +317,20 @@ nonisolated private final class AudioSpeechSession: NSObject, SpeechCaptureSessi
 
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
-        let tap = AudioTap(request: request, emit: emit)
+        let mono = try attempt.progressiveInput.map { sink in
+            try MonoSpeechTap(format) { samples in
+                guard let samples else { sink.finish(throwing: SpeechInputError.format); return }
+                if case .dropped = sink.yield(samples) { sink.finish(throwing: SpeechInputError.backlog) }
+            }
+        }
+        let tap = AudioTap(request: request, mono: mono, emit: emit)
         input.installTap(onBus: 0, bufferSize: 256, format: format) { buffer, time in tap.receive(buffer, time: time) }
         hasTap = true
         engine.prepare()
         try attempt.checkCancellation()
         try engine.start()
         let emit = emit
+        guard attempt.progressiveInput == nil, let recognizer else { return }
         task = recognizer.recognitionTask(with: request) { result, error in
             emit(.recognition(result?.bestTranscription.formattedString ?? "", isFinal: result?.isFinal == true,
                 hasMetadata: result?.speechRecognitionMetadata != nil, error: error?.localizedDescription))
@@ -277,7 +340,7 @@ nonisolated private final class AudioSpeechSession: NSObject, SpeechCaptureSessi
 
     func finish() {
         stopAudio()
-        request.endAudio()
+        if attempt.progressiveInput == nil { request.endAudio() }
     }
 
     func stop() {
@@ -299,6 +362,7 @@ nonisolated private final class AudioSpeechSession: NSObject, SpeechCaptureSessi
 /// AVAudioEngine serializes callbacks for this tap. Meter state never crosses
 /// threads, and throttling happens before scheduling any UI work.
 nonisolated private final class AudioTap: @unchecked Sendable {
+    private let mono: MonoSpeechTap?
     private let request: SFSpeechAudioBufferRecognitionRequest
     private let emit: @Sendable (SpeechCaptureWorker.Event) -> Void
     private var meter = SpeechLevelMeter()
@@ -311,14 +375,17 @@ nonisolated private final class AudioTap: @unchecked Sendable {
     private var maxBufferAgeMs = 0.0
     private var maxBufferEndAgeMs = 0.0
 
-    init(request: SFSpeechAudioBufferRecognitionRequest, emit: @escaping @Sendable (SpeechCaptureWorker.Event) -> Void) {
+    init(request: SFSpeechAudioBufferRecognitionRequest, mono: MonoSpeechTap?, emit: @escaping @Sendable (SpeechCaptureWorker.Event) -> Void) {
+        self.mono = mono
         self.request = request
         self.emit = emit
     }
 
     func receive(_ buffer: AVAudioPCMBuffer, time: AVAudioTime) {
         let now = ProcessInfo.processInfo.systemUptime
-        defer { request.append(buffer) }
+        defer {
+            if let mono { mono.receive(buffer) } else { request.append(buffer) }
+        }
         guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
         let bufferMs = Double(buffer.frameLength) / buffer.format.sampleRate * 1000
         bufferCount += 1

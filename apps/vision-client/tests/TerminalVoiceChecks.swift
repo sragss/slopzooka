@@ -517,6 +517,20 @@ struct TerminalVoiceChecks {
             "An empty final result keeps both the committed and current utterances")
         print("PASS: on-device utterance boundaries and empty results keep the draft across pauses")
 
+        var live = ProgressiveTranscript()
+        live.receive("Open get", final: false)
+        live.receive("Open GitHub.", final: true)
+        live.receive(" Then check it", final: false)
+        precondition(live.text == "Open GitHub. Then check it")
+        live.receive(" Then check CI.", final: true)
+        live.receive("", final: true)
+        precondition(live.text == "Open GitHub. Then check CI.")
+        let spelling = SpeechSpelling(hints: ["SwiftUI", "GPT-6.3 Astra", "SlopZooka", ".*"])
+        precondition(spelling.apply("Use swift UI, GPT 6.3 Astra and slop zooka.") == "Use SwiftUI, GPT-6.3 Astra and SlopZooka.")
+        let unchanged = "GPT 63 Astra, GPT 6.4 Astra, /swiftui/test, swiftui.swift, my-slopzooka, open AI"
+        precondition(spelling.apply(unchanged) == unchanged)
+        precondition(SpeechSpelling(hints: []).apply("swift UI") == "swift UI")
+        precondition(!SpeechRecognitionSegment.shouldRotate(elapsed: 180, progressive: true))
         precondition(!SpeechRecognitionSegment.shouldRotate(elapsed: 49.9))
         precondition(SpeechRecognitionSegment.shouldRotate(elapsed: 50))
         for index in 1...2 {

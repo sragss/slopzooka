@@ -223,7 +223,7 @@ struct Reading {
             guard let self, generation == id, recording, readings[.progressive]?.seconds == nil else { return }
             partial(.progressive, text)
         }, done: { [weak self] text, issue in
-            self?.complete(.progressive, id, text, issue)
+            self?.complete(.progressive, id, text, issue ?? "No speech detected.")
         }) { jobs.append(job) }
         if live {
             for engine in models.keys { decode(engine, generation, live: true) }

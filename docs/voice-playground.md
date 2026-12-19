@@ -36,7 +36,7 @@ Development and verification commands are in [CONTRIBUTING](../CONTRIBUTING.md#v
 
 ## Dictation Lab
 
-Open **Dictation Lab** for a four-way comparison. Dictation is the existing
+Open **Dictation Lab** for a four-way comparison. Dictation is the legacy
 Apple engine. Transcriber is Apple's newer SpeechTranscriber with progressive
 results. It may need a one-time US English asset download. All recognition runs
 on the headset. The lab never sends a message or reads another app's window.

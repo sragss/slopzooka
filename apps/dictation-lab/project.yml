@@ -9,6 +9,7 @@ targets:
     sources:
       - Sources
       - ../shared/AppCorners.swift
+      - ../shared/ProgressiveSpeech.swift
       - ../shared/Diagnostics.swift
       - ../shared/NativeLogFile.swift
       - ../voice-ux-demo/VoicePlayground/Assets.xcassets
@@ -24,8 +25,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.samragsdale.SlopZooka.DictationLab
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Dictation Lab
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: Record one take for three offline transcriptions.
-        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Compare Apple on-device dictation with two local models.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Record one take for four offline transcriptions.
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Compare two Apple recognizers with two local models.
         INFOPLIST_FILE: Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: "6.0"

@@ -296,11 +296,17 @@ Web preview headers include the repo and worktree when the Mac can match the loc
 
 ## Dictation
 
+SlopZooka shows live words using Apple’s SpeechTranscriber on Vision Pro
+when a model is installed for your locale. It requests missing models in
+the background. While a model downloads or if your locale is unsupported,
+the previous Apple recognizer takes over. That recognizer may need a network
+connection if on-device recognition is unavailable. Try a hold before flying.
+
 In a Codex thread, on-device dictation uses up to 40 vocabulary hints from
 that window. It prioritizes the selected model, repository, branch and title,
 then technical terms from visible messages and recent turns. Scroll to the
 code or message you want to discuss before holding the microphone. Hints help
-with names and spelling, but do not guarantee an exact match. Each hold keeps
+with names and spelling, but do not guarantee an exact match. SlopZooka also restores familiar spellings like SwiftUI when they appear in the hints. Each hold keeps
 its own vocabulary through pauses. Hints are omitted if Apple needs network
 recognition. Terminal dictation does not inherit terms from another window.
 
