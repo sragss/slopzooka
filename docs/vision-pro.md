@@ -340,6 +340,12 @@ Choose **Position** to change how the controls sit on your arm.
 
 The chevron folds the three recent terminals away or brings them back. **Compact wrist menu** remembers that choice. Terminal dictation temporarily hides the controls. Use the return arrow on the wrist or turn off Immersive mode in Settings to exit. Without hand tracking permission, try touching the buttons on the back of your wrist directly.
 
+### Hand tracking guides in Dev
+
+In **Settings → Immersive workspace**, turn on **Hand tracking guides** to compare both hands with the menu and the orb. The guides are off by default and reset when Dev relaunches. Cyan segments show tracked joints and orange marks estimates. Pink dots mark the tracked thumb and index tips. During a mic hold, pink lines connect them to the orb. A white dot marks each wrist and a white line connects the selected wrist to the center of the controls.
+
+These are ARKit estimates. You can see them in a developer recording even when the real room and your hands are missing. The overlay does not save hand poses or start recording.
+
 ### Voice Magic
 
 Enable **Voice Magic** in the same section and allow hand tracking. Between holds, tap the tile showing your effect and particles on your wrist. Use the arrows to switch **Effect** and **Particles** independently. Tap the tile again to return to recent terminals. SlopZooka remembers both choices.

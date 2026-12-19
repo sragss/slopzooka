@@ -59,6 +59,14 @@ struct LauncherSettingsView: View {
                     }
                     .pickerStyle(.segmented)
                     Toggle("Compact wrist menu", isOn: $compact)
+                    if CompanionHealthResponse.isDev, let space {
+                        Toggle("Hand tracking guides", isOn: Binding(
+                            get: { space.showHandGuides }, set: { space.showHandGuides = $0 }))
+                        if space.showHandGuides {
+                            Text("Cyan follows tracked joints. Orange shows estimates. Pink marks the pinch. The white line points from your wrist to the menu.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
                     Toggle("Voice Magic", isOn: $voiceMagic)
                     if voiceMagic, let space {
                         Picker("Effect", selection: Binding(get: { space.effect }, set: space.select)) {

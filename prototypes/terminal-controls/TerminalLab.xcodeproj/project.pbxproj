@@ -33,6 +33,7 @@
 		47F7682CEEAE606A534F474D /* LauncherRowSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AC01B0B115933C3B1C564C5 /* LauncherRowSurface.swift */; };
 		4B963C42CE5C0ABD9428EE66 /* LabControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94F7C6945C38E57BB9604F2F /* LabControl.swift */; };
 		4CD3CC802A1DB49492A61180 /* WindowLoadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28B049F6360853C90AE117BC /* WindowLoadView.swift */; };
+		5085B992EC56E56537CC4CC6 /* HandGuides.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AB4F86C3829318D7D47FD7C /* HandGuides.swift */; };
 		532599FA95FDF9A662467AC4 /* VoiceShowcase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D33C5EB3514ACF2EF099AE1 /* VoiceShowcase.swift */; };
 		546944CD356E627B675F1F99 /* NativeLogFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 682DB0650991B1FE0E5615F6 /* NativeLogFile.swift */; };
 		60144F2EA0618C3342D8537D /* ThreadsLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 016E0522FF325311EF9A7C7B /* ThreadsLauncher.swift */; };
@@ -124,6 +125,7 @@
 		6AC01B0B115933C3B1C564C5 /* LauncherRowSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherRowSurface.swift; sourceTree = "<group>"; };
 		6D30DABF5E425D6A2003FF8A /* VoiceFireflies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceFireflies.swift; sourceTree = "<group>"; };
 		78295189EDEB7DB2C67CBD31 /* AppCorners.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCorners.swift; sourceTree = "<group>"; };
+		7AB4F86C3829318D7D47FD7C /* HandGuides.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandGuides.swift; sourceTree = "<group>"; };
 		7AEC56A1340590B8126CDA2E /* CompanionModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionModels.swift; sourceTree = "<group>"; };
 		7E33CBACC39304447DA95E22 /* WorkspaceRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceRowView.swift; sourceTree = "<group>"; };
 		825D609D9C5940FAF8C87E2F /* TerminalNameHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalNameHeader.swift; sourceTree = "<group>"; };
@@ -183,6 +185,7 @@
 				7AEC56A1340590B8126CDA2E /* CompanionModels.swift */,
 				4C5D0A8BA27BE5ED90D9184C /* ContentView.swift */,
 				EE20D7E02B4EE42C5F13C9D5 /* FrontendListView.swift */,
+				7AB4F86C3829318D7D47FD7C /* HandGuides.swift */,
 				9B05040F1B393CA6E19FABF3 /* ImmersiveWorkspaceState.swift */,
 				6AC01B0B115933C3B1C564C5 /* LauncherRowSurface.swift */,
 				4767F91AB181741AAD6233FF /* LauncherState.swift */,
@@ -396,6 +399,7 @@
 				DE8E9D95C72A356DACF4271B /* ContentView.swift in Sources */,
 				1C63C0802FEBFEA8611090D9 /* FixtureSurfaces.swift in Sources */,
 				907FEB266084012344E17680 /* FrontendListView.swift in Sources */,
+				5085B992EC56E56537CC4CC6 /* HandGuides.swift in Sources */,
 				32EB52A8C9BD68101D4FBB1F /* LabControlView.swift in Sources */,
 				41291D42D5EA3F66FF15E3C9 /* LabTerminalWindow.swift in Sources */,
 				BDB9E5BA94D145B43CBB4292 /* LabWindowProbe.swift in Sources */,

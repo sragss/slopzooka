@@ -16,10 +16,13 @@ private final class WristRig {
     var follow = WristFollow()
     var subscription: EventSubscription?
     private let fallback = AnchorEntity()
+    private let guideRoot = Entity()
+    private var guides: HandGuides?
 
     func start(_ content: RealityViewContent, space: VoiceMagicSpace) {
         base.addChild(menu)
         base.isEnabled = false
+        content.add(guideRoot)
         content.add(base)
         content.add(fallback)
         subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self, weak space] _ in
@@ -29,6 +32,34 @@ private final class WristRig {
     }
 
     private func update(_ space: VoiceMagicSpace) {
+        if space.showHandGuides && guides == nil {
+            let overlay = HandGuides()
+            guideRoot.addChild(overlay.root)
+            guides = overlay
+        } else if !space.showHandGuides, let guides {
+            guides.root.removeFromParent()
+            self.guides = nil
+        }
+        guides?.begin()
+        var wrist: SIMD3<Float>?
+        defer {
+            if let guides {
+                let controls = base.isEnabled && menu.isEnabled && menu.parent === base
+                    ? menu.findEntity(named: "tools")?.position(relativeTo: guideRoot) : nil
+                guides.finish(wrist: wrist, controls: controls)
+            }
+        }
+        #if targetEnvironment(simulator)
+        if let guides {
+            let origin = SIMD3<Float>(0.075, 1.50, -0.59)
+            guides.fixture(wrist: origin)
+            wrist = origin
+        }
+        #else
+        let time = CACurrentMediaTime()
+        let sample = menu.isEnabled || guides != nil ? space.wristSample(hand, at: time, guides: guides) : nil
+        wrist = sample?.wrist
+        #endif
         guard menu.isEnabled else {
             if base.isEnabled { base.isEnabled = false; follow = WristFollow() }
             return
@@ -55,8 +86,7 @@ private final class WristRig {
             menu.position = .zero
             menu.orientation = simd_quatf()
         }
-        let time = CACurrentMediaTime()
-        let mount = space.wristSample(hand, at: time)?.mount(hand: hand, placement: placement, visible: follow.pose != nil)
+        let mount = sample?.mount(hand: hand, placement: placement, visible: follow.pose != nil)
         follow.update(mount, time: time, pressing: input.active)
         if let pose = follow.pose { base.transform = Transform(matrix: pose) }
         base.isEnabled = follow.pose != nil

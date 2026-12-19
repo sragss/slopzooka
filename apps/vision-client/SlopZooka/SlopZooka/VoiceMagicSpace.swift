@@ -35,6 +35,12 @@ final class VoiceMagicSpace {
     var rendering: VoiceParticleSettings { particles }
     #endif
 
+    #if TERMINAL_LAB
+    var showHandGuides = ProcessInfo.processInfo.arguments.contains("--hand-guides")
+    #else
+    var showHandGuides = false
+    #endif
+    @ObservationIgnored var guideOrb: SIMD3<Float>?
     var presented = false
     var trackingNotice: String?
     var solarImpact: SolarImpact?
@@ -90,10 +96,14 @@ final class VoiceMagicSpace {
 
     var hasWristTracking: Bool { provider?.state == .running && world != nil }
 
-    func wristSample(_ hand: Wrist, at time: TimeInterval) -> WristPose? {
+    func wristSample(_ hand: Wrist, at time: TimeInterval, guides: HandGuides?) -> WristPose? {
         guard let provider, provider.state == .running,
               let device = world?.queryDeviceAnchor(atTimestamp: time), device.trackingState == .tracked else { return nil }
         let hands = provider.handAnchors(at: time)
+        if let guides {
+            guides.draw(hands.leftHand, orb: pinch.hand == .left ? guideOrb : nil)
+            guides.draw(hands.rightHand, orb: pinch.hand == .right ? guideOrb : nil)
+        }
         guard let anchor = hand == .left ? hands.leftHand : hands.rightHand,
               anchor.isTracked, let skeleton = anchor.handSkeleton else { return nil }
         let matrix = anchor.originFromAnchorTransform
@@ -405,6 +415,7 @@ struct SpatialVoiceEffects: View {
             renderer.stop()
             space.solarImpact = nil
             space.presented = false
+            space.guideOrb = nil
             space.pinch.hand = nil
         }
         .task(id: reduceMotion) {
@@ -501,6 +512,7 @@ private final class VoiceEffectRenderer {
     private func update(space: VoiceMagicSpace, voice: TerminalVoiceController) {
         // Publish once at contact and clear on every exit, including recall,
         // tracking loss and cancellation. Only lastSubmission signals success.
+        space.guideOrb = nil
         var contact: SolarImpact?
         defer {
             if space.solarImpact != contact { space.solarImpact = contact }
@@ -616,6 +628,7 @@ private final class VoiceEffectRenderer {
             frame.eclipseGrip = grip
             eclipseAudio?.update(frame)
         }
+        if held && space.showHandGuides { space.guideOrb = frame.position }
         for layer in layers { layer.update(frame) }
         if let look, !held, let plasma = layers.last as? VoicePlasma {
             contact = SolarImpact(target: id, deadline: voice.sendDeadline,

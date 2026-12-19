@@ -61,6 +61,7 @@ targets:
       - path: ../../apps/vision-client/SlopZooka/SlopZooka/VoiceResonance.swift
       - path: ../../apps/vision-client/SlopZooka/SlopZooka/VoiceSolarAudio.swift
       - path: ../../apps/vision-client/SlopZooka/SlopZooka/VoiceMagicSpace.swift
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/HandGuides.swift
       - path: ../../apps/vision-client/SlopZooka/SlopZooka/WristWorkspaceView.swift
       - path: ../../apps/shared/AppCorners.swift
       - path: ../../apps/vision-client/SlopZooka/SlopZooka/ContentView.swift

@@ -292,7 +292,8 @@ predict the headset's frame time.
   center. Sweep sideways, then stop. Only the middles should overshoot.
   The far bead repeats the voice pulse 0.66 seconds later. Add
   `--wrist-picker` to `--magic-tour` to open the immersive wrist controls with offline
-  targets. Look at Launcher or a terminal and pinch to toggle its Opened
+  targets. Add `--hand-guides` alongside `--wrist-picker` to check the guide
+  colors and wrist connector against a fixed simulator pose. Look at Launcher or a terminal and pinch to toggle its Opened
   label. Try the chevron, effect tile, both arrow rows and Done. The simulator
   uses a fixed pose. Check forearm placement and direct touch on the headset.
 - **Eclipse light and sound.** Follow the stream to the front of the pane.
