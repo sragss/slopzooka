@@ -564,7 +564,7 @@ a.details-row { color: var(--ink); text-decoration: none; }
 .question-title { line-height: 1.4; }
 .question-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: .2rem; }
 .question-option { display: flex; align-items: center; gap: .65rem; min-height: 2.3rem; padding: .23rem .45rem; border-radius: var(--slz-radius-compact); text-align: left; }
-body[data-native-thread] .thread-question { max-height: 64dvh; overflow-y: auto; }
+body[data-native-thread] .thread-question { max-height: 64dvh; overflow-x: hidden; overflow-y: auto; }
 body[data-native-thread] .question-options { gap: .4rem; }
 :where(body[data-native-thread]) .question-option { --hover: color-mix(in srgb, var(--ink) 12%, transparent); width: 100%; min-height: max(48px, 2.8rem); padding-block: .45rem; background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .question-option:hover:not(:disabled), .question-option[aria-pressed="true"], .question-heading button:hover { background: var(--hover); }
