@@ -271,16 +271,22 @@ struct Atlas {
         guard let i = knots.firstIndex(where: { $0 > x }) else { return -1 }
         let fraction = (x - knots[i - 1]) / (knots[i] - knots[i - 1])
         let u = (Float(i - 1) + fraction) / Float(knots.count - 1)
-        return Int((1 + (position < 0 ? -u : u)) * 0.5 * Float(tile))
+        let signed: Float = position < 0 ? -u : u
+        let normalized: Float = (1 + signed) * 0.5
+        return Int(normalized * Float(tile))
     }
 
     // Invert each slice's warp once per axis. Distances are in orb radii.
     func rays(side: Int, perspective: Float, eye: Float = 0, extent: Float = 1) -> [[Int]] {
-        (0..<depth).map { slice in
-            let z = (Float(slice) + 0.5) * 2 / Float(depth) - 1
-            return (0..<side).map { i in
-                let screen = ((Float(i) + 0.5) * 2 / Float(side) - 1) * extent
-                return texel(screen + (eye - screen) * z * perspective)
+        let screens: [Float] = (0..<side).map { i -> Float in
+            let center: Float = (Float(i) + 0.5) * 2 / Float(side)
+            return (center - 1) * extent
+        }
+        return (0..<depth).map { slice -> [Int] in
+            let z: Float = (Float(slice) + 0.5) * 2 / Float(depth) - 1
+            return screens.map { screen -> Int in
+                let shift: Float = (eye - screen) * z * perspective
+                return texel(screen + shift)
             }
         }
     }
@@ -741,7 +747,7 @@ func checkSolarBirth(_ readFlux: () -> [UInt32], step: Int) {
     // Rounded SolarGather scales for a quiet pinch followed by speech.
     let quiet: Vector = [0.8, 0, 1.82, 0.16]
     let start = measure(quiet)
-    let next = frame(quiet + [1 / 90, 0, 0, 0])
+    let next = frame(quiet + Vector(Float(1) / 90, 0, 0, 0))
     let forming = measure([1.37, 0.65, 1.23, 0.8])
     precondition(forming.radius < 0.8 * start.radius, "Solar wisps failed to gather around the pinch")
     let motion = next.change(from: start.view)
