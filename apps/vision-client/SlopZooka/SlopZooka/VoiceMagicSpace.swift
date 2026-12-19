@@ -59,6 +59,11 @@ final class VoiceMagicSpace {
         rightSample = right.sample(hands?.rightHand, in: room, guides: showHandGuides, authorized: nativeHands)
     }
 
+    func drawHands(left: HandReference, right: HandReference, selected: Wrist, controls: SIMD3<Float>?) {
+        left.draw(leftSample, orb: pinch.hand == .left ? guideOrb : nil, controls: selected == .left ? controls : nil)
+        right.draw(rightSample, orb: pinch.hand == .right ? guideOrb : nil, controls: selected == .right ? controls : nil)
+    }
+
     var trackingReady: Bool { provider != nil || trackingNotice != nil }
 
     func track() async {
@@ -118,13 +123,9 @@ final class VoiceMagicSpace {
 
     var hasWristTracking: Bool { provider?.state == .running && world != nil }
 
-    func wristSample(_ hand: Wrist, at time: TimeInterval, guides: HandGuides?) -> WristPose? {
+    func wristSample(_ hand: Wrist, at time: TimeInterval) -> WristPose? {
         guard let provider, provider.state == .running,
               let device = world?.queryDeviceAnchor(atTimestamp: time), device.trackingState == .tracked else { return nil }
-        if let guides {
-            guides.draw(leftSample, orb: pinch.hand == .left ? guideOrb : nil)
-            guides.draw(rightSample, orb: pinch.hand == .right ? guideOrb : nil)
-        }
         guard let sample = hand == .left ? leftSample : rightSample else { return nil }
         let matrix = sample.transform
         let skeleton = sample.skeleton
@@ -748,7 +749,6 @@ struct WristPressStyle<S: InsettableShape>: PrimitiveButtonStyle {
         let shape: S
         let control: String
         @Environment(\.isEnabled) private var enabled
-        @Environment(\.wristInput) private var input
         @State private var owner: SpatialEventCollection.Event.ID?
         @GestureState private var tracking = false
 
@@ -762,7 +762,6 @@ struct WristPressStyle<S: InsettableShape>: PrimitiveButtonStyle {
                     .onChanged { events in
                         if owner == nil, let event = events.first(where: { $0.phase == .active }) {
                             owner = event.id
-                            input?.presses.insert(event.id)
                             AppLog("wrist").info("press.began", ["control": control,
                                 "input": event.kind == .indirectPinch ? "indirect" : "other"])
                         }
@@ -782,7 +781,6 @@ struct WristPressStyle<S: InsettableShape>: PrimitiveButtonStyle {
             guard let owner, let event = events.first(where: { $0.id == owner }) else { return }
             switch event.phase {
             case .ended:
-                input?.presses.remove(owner)
                 self.owner = nil
                 if enabled {
                     AppLog("wrist").info("press.activated", ["control": control])
@@ -794,22 +792,11 @@ struct WristPressStyle<S: InsettableShape>: PrimitiveButtonStyle {
         }
 
         private func cancel() {
-            guard let owner else { return }
-            input?.presses.remove(owner)
+            guard owner != nil else { return }
             self.owner = nil
             AppLog("wrist").info("press.cancelled", ["control": control])
         }
     }
-}
-
-@MainActor
-final class WristInput {
-    var presses = Set<SpatialEventCollection.Event.ID>()
-    var active: Bool { !presses.isEmpty }
-}
-
-extension EnvironmentValues {
-    @Entry var wristInput: WristInput?
 }
 
 struct VoiceWristPicker: View {

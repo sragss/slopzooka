@@ -80,7 +80,31 @@ struct LabModelChecks {
         }
     }
 
+    static func checkHandFrame() {
+        var index = float4x4(simd_quatf(angle: 1.37, axis: simd_normalize([1, -2, 3])))
+        index.columns.3 = [0.15, 1.2, -0.44, 1]
+        var hand = float4x4(simd_quatf(angle: -0.74, axis: simd_normalize([-3, 4, 2])))
+        let tip = SIMD3<Float>(0.025, 0.14, -0.012)
+        let localTip = SIMD4(tip, 1)
+        let frame = HandFrame(roomFromIndex: index, roomFromHand: hand, tip: tip)
+        precondition(simd_distance(frame.indexFromHand * localTip, [0, 0, 0, 1]) < 0.00001)
+        precondition(simd_distance(frame.alignedRoomFromHand * localTip, index.columns.3) < 0.00001)
+        // Changing only the raw hand translation must not move any joint.
+        hand.columns.3 = [0.0762, 1.08, -0.51, 1]
+        let shifted = HandFrame(roomFromIndex: index, roomFromHand: hand, tip: tip)
+        for column in 0..<4 {
+            precondition(simd_distance(shifted.indexFromHand[column], frame.indexFromHand[column]) < 0.00001)
+            precondition(simd_distance(shifted.alignedRoomFromHand[column], frame.alignedRoomFromHand[column]) < 0.00001)
+            if column < 3 {
+                precondition(simd_distance(shifted.alignedRoomFromHand[column], hand[column]) < 0.00001)
+            }
+        }
+        let centered = HandFrame(roomFromIndex: index, roomFromHand: hand, tip: .zero)
+        precondition(simd_distance(centered.alignedRoomFromHand.columns.3, index.columns.3) < 0.00001)
+    }
+
     static func checkWrist() {
+        checkHandFrame()
         for hand in [Wrist.left, .right] {
             let sign: Float = hand == .left ? -1 : 1
             var pose = WristPose(wrist: [0, 0, -0.48], forearm: [0, -0.18, -0.48],
@@ -103,20 +127,29 @@ struct LabModelChecks {
             for fps in [60, 90, 120] {
                 var follow = WristFollow()
                 let dt = 1 / Double(fps)
-                follow.update(inner, time: 0, pressing: false)
+                follow.update(inner, time: 0)
                 var moved = inner
                 moved.columns.3.x += 0.009
-                follow.update(moved, time: dt, pressing: false)
+                follow.update(moved, time: dt)
                 precondition(follow.pose!.columns.3 == inner.columns.3)
-                moved.columns.3.x += 0.05
-                follow.update(moved, time: dt * 2, pressing: true)
-                precondition(follow.pose!.columns.3 == inner.columns.3)
-                follow.update(moved, time: dt * 3, pressing: false)
-                precondition(follow.pose!.columns.3.x > 0 && follow.pose!.columns.3.x < moved.columns.3.x)
-                follow.update(nil, time: 0.1, pressing: false)
+                // A 3-inch wrist movement during a button press must start
+                // following immediately and settle without a jump on release.
+                moved.columns.3.x = inner.columns.3.x + 0.0762 * sign
+                var gap = simd_distance(inner.columns.3, moved.columns.3)
+                for frame in 2...(fps / 5) {
+                    follow.update(moved, time: dt * Double(frame))
+                    let next = simd_distance(follow.pose!.columns.3, moved.columns.3)
+                    precondition(next <= gap && (gap < 0.004 || next < gap))
+                    precondition(next > gap * 0.6)
+                    gap = next
+                }
+                precondition(gap < 0.004)
+                follow.update(nil, time: 0.25)
                 precondition(follow.pose != nil)
-                follow.update(nil, time: 0.3, pressing: false)
+                follow.update(nil, time: 0.4)
                 precondition(follow.pose == nil)
+                follow.update(inner, time: 0.4 + dt)
+                precondition(follow.pose!.columns.3 == inner.columns.3)
             }
         }
     }

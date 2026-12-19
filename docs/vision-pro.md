@@ -330,7 +330,7 @@ Terminal delivery gives a silent connection four seconds per attempt and retries
 
 Select **Immersive** beside the Mac connection in Launcher to enter from any tab. Select **Exit Immersive** in the same spot to leave. In a narrow window, look for the headset icon. Choose your wrist in **Settings → Immersive workspace**. Your room and SlopZooka windows stay visible. Other apps are hidden until you exit. Immersion starts off each launch.
 
-Allow hand tracking, then raise your selected wrist and turn your palm toward you. Look at **Launcher** or a recent terminal and pinch with either hand. You can also touch a button directly. The menu steadies while you press. Lower your arm or turn it away to hide the menu.
+Allow hand tracking, then raise your selected wrist and turn your palm toward you. Look at **Launcher** or a recent terminal and pinch with either hand. You can also touch a button directly. The menu follows your wrist while you press. The button you first pinched keeps the gesture until you release. Lower your arm or turn it away to hide the menu.
 
 Choose **Position** to change how the controls sit on your arm.
 
@@ -342,7 +342,7 @@ The chevron folds the three recent terminals away or brings them back. **Compact
 
 ### Hand tracking guides in Dev
 
-Dev turns on **Hand tracking guides** at launch. To hide them for the session, turn them off in **Settings → Immersive workspace**. Cyan segments show tracked joints and orange marks estimates. Pink dots mark the tracked thumb and index tips. During a mic hold, pink lines connect them to the orb. Green dots mark the visionOS anchors that position the hand, using the index fingertip first and the wrist as a fallback. Compare the green index marker to the pink index tip while still and after moving. The wrist marker can be hidden by the hand or controls. A white dot marks each wrist and a white line connects the selected wrist to the center of the controls.
+Dev turns on **Hand tracking guides** at launch. To hide them for the session, turn them off in **Settings → Immersive workspace**. Cyan segments show tracked joints and orange marks estimates. Pink dots mark the tracked thumb and index tips. During a mic hold, pink lines connect them to the orb. The green index dot and skeleton share one visionOS fingertip anchor. The green wrist dot is a separate reference. If fingertip tracking drops out, the skeleton hides until the same anchor returns. Compare the green index marker to the pink index tip while still and after moving. The wrist marker can be hidden by the hand or controls. A white dot marks each wrist and a white line connects the selected wrist to the center of the controls.
 
 These are ARKit estimates. You can see them in a developer recording even when the real room and your hands are missing. The overlay does not save hand poses or start recording.
 

@@ -1015,6 +1015,21 @@ struct VoiceStrings {
 enum Wrist: String, CaseIterable { case left, right }
 enum WristPlacement: String, CaseIterable { case inner = "Inner", outer = "Outer", floating = "Float" }
 
+/// Keep joint articulation in the native fingertip's frame. Only the native
+/// anchor supplies the hand's position, even if ARKit's translation changes.
+struct HandFrame {
+    let indexFromHand: float4x4
+    let alignedRoomFromHand: float4x4
+
+    init(roomFromIndex: float4x4, roomFromHand: float4x4, tip: SIMD3<Float>) {
+        let rotation = simd_quatf(roomFromIndex).inverse * simd_quatf(roomFromHand)
+        var local = float4x4(rotation)
+        local.columns.3 = SIMD4(-rotation.act(tip), 1)
+        indexFromHand = local
+        alignedRoomFromHand = roomFromIndex * local
+    }
+}
+
 /// The wrist is a hinge. Use the forearm for reach and the knuckle line
 /// for roll. Finger flexion should never pitch the buttons into the arm.
 struct WristPose {
@@ -1059,7 +1074,7 @@ struct WristFollow {
     private var lastTime: TimeInterval = 0
     private var following = false
 
-    mutating func update(_ sample: simd_float4x4?, time: TimeInterval, pressing: Bool) {
+    mutating func update(_ sample: simd_float4x4?, time: TimeInterval) {
         defer { lastTime = time }
         guard let sample else {
             if time - lastSeen > 0.16 { pose = nil; following = false }
@@ -1068,7 +1083,6 @@ struct WristFollow {
         lastSeen = time
         guard let prior = pose, time - lastTime < 0.2 else { pose = sample; return }
         let delta = simd_distance(prior.columns.3, sample.columns.3)
-        if pressing && delta < 0.12 { return }
         if delta > 0.18 { pose = sample; following = false; return }
         if delta > 0.026 { following = true }
         if delta < 0.004 { following = false }

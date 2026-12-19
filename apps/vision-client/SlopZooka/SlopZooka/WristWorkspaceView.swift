@@ -10,7 +10,6 @@ private let wristAccent = Color("AccentHighlight")
 private final class WristRig {
     let base = Entity()
     let menu = Entity()
-    let input = WristInput()
     var hand = Wrist.left
     var placement = WristPlacement.inner
     var follow = WristFollow()
@@ -23,7 +22,9 @@ private final class WristRig {
     private let right = HandReference(.right)
     #endif
     var active = false
+    #if targetEnvironment(simulator)
     private var guides: HandGuides?
+    #endif
 
     func start(_ content: RealityViewContent, space: VoiceMagicSpace, voice: TerminalVoiceController, wristEnabled: Bool) {
         base.addChild(menu)
@@ -51,6 +52,7 @@ private final class WristRig {
     }
 
     private func update(_ space: VoiceMagicSpace) {
+        #if targetEnvironment(simulator)
         if space.showHandGuides && guides == nil {
             let overlay = HandGuides()
             guideRoot.addChild(overlay.root)
@@ -68,7 +70,6 @@ private final class WristRig {
                 guides.finish(wrist: wrist, controls: controls)
             }
         }
-        #if targetEnvironment(simulator)
         if let guides {
             let origin = SIMD3<Float>(0.075, 1.50, -0.59)
             guides.fixture(wrist: origin)
@@ -76,8 +77,14 @@ private final class WristRig {
         }
         #else
         let time = CACurrentMediaTime()
-        let sample = menu.isEnabled || guides != nil ? space.wristSample(hand, at: time, guides: guides) : nil
-        wrist = sample?.wrist
+        let sample = menu.isEnabled ? space.wristSample(hand, at: time) : nil
+        defer {
+            if space.showHandGuides {
+                let controls = base.isEnabled && menu.isEnabled && menu.parent === base
+                    ? menu.findEntity(named: "tools")?.position(relativeTo: guideRoot) : nil
+                space.drawHands(left: left, right: right, selected: hand, controls: controls)
+            }
+        }
         #endif
         guard menu.isEnabled else {
             if base.isEnabled { base.isEnabled = false; follow = WristFollow() }
@@ -106,7 +113,7 @@ private final class WristRig {
             menu.orientation = simd_quatf(real: 1, imag: .zero)
         }
         let mount = sample?.mount(hand: hand, placement: placement, visible: follow.pose != nil)
-        follow.update(mount, time: time, pressing: input.active)
+        follow.update(mount, time: time)
         if let pose = follow.pose { base.transform = Transform(matrix: pose) }
         base.isEnabled = follow.pose != nil
         #endif
@@ -199,7 +206,7 @@ struct WristWorkspaceView: View {
         let root = view.environmentObject(windows).environmentObject(workspace)
         #endif
         entity.components.set(ViewAttachmentComponent(rootView: root
-            .environment(\.voiceSpace, space).environment(\.wristInput, rig.input)))
+            .environment(\.voiceSpace, space)))
         return entity
     }
 
@@ -208,7 +215,6 @@ struct WristWorkspaceView: View {
         if rig.hand != wrist || rig.placement != placement { rig.follow = WristFollow() }
         rig.hand = wrist
         rig.placement = placement
-        if hidden { rig.input.presses.removeAll() }
         menu.isEnabled = !hidden
         menu.scale = .init(repeating: 0.74)
         menu.findEntity(named: "tools")?.position = [0, 0, 0.008]

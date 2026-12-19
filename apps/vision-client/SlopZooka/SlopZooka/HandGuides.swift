@@ -2,11 +2,12 @@ import ARKit
 import RealityKit
 import UIKit
 
-/// Use ARKit for articulation and RealityKit for the displayed hand location.
-/// A window presentation can move the two origins relative to one another.
+/// Joint articulation and its placement for one frame. No pose history.
 struct TrackedHand {
     let skeleton: HandSkeleton
     let transform: float4x4
+    let guideFromHand: float4x4
+    let guideFromRoom: float4x4
 }
 
 @MainActor
@@ -16,6 +17,7 @@ final class HandReference {
     private var reportedIndex = false
     private let tipDot: ModelEntity
     private let wristDot: ModelEntity
+    private var overlay: HandGuides?
 
     init(_ side: AnchoringComponent.Target.Chirality) {
         index = AnchorEntity(.hand(side, location: .indexFingerTip), trackingMode: .continuous)
@@ -32,35 +34,54 @@ final class HandReference {
     func sample(_ hand: HandAnchor?, in room: Entity, guides: Bool, authorized: Bool) -> TrackedHand? {
         tipDot.isEnabled = guides
         wristDot.isEnabled = guides
-        guard let hand, hand.isTracked, let skeleton = hand.handSkeleton else { return nil }
-        var matrix = hand.originFromAnchorTransform
-        if authorized {
-            let tip = skeleton.joint(.indexFingerTip)
-            let point = matrix * tip.anchorFromJointTransform.columns.3
-            let offset = tip.isTracked ? delta(index, from: point, in: room) : nil
-            if offset != nil && !reportedIndex {
-                reportedIndex = true
-                AppLog("wrist").info("tracking.index.available", [:])
-            }
-            if let correction = offset ?? delta(wrist, from: matrix.columns.3, in: room) {
-                matrix.columns.3 += SIMD4(correction, 0)
-            }
+        if guides {
+            let drawing = overlay ?? HandGuides()
+            let parent: Entity = authorized ? index : room
+            if drawing.root.parent !== parent { parent.addChild(drawing.root) }
+            overlay = drawing
+        } else if let overlay {
+            overlay.root.removeFromParent()
+            self.overlay = nil
         }
-        return TrackedHand(skeleton: skeleton, transform: matrix)
+        guard let hand, hand.isTracked, let skeleton = hand.handSkeleton else { return nil }
+        // Choose the reference by session capability, never pinch confidence.
+        // If the native anchor disappears, hide until that same anchor returns.
+        guard authorized else {
+            return TrackedHand(skeleton: skeleton, transform: hand.originFromAnchorTransform,
+                               guideFromHand: hand.originFromAnchorTransform, guideFromRoom: matrix_identity_float4x4)
+        }
+        guard index.isAnchored else { return nil }
+        let pose = index.transformMatrix(relativeTo: room)
+        let origin = pose.columns.3
+        guard simd_length_squared(SIMD3(origin.x, origin.y, origin.z)) > 0.0001 else { return nil }
+        let tip = skeleton.joint(.indexFingerTip).anchorFromJointTransform.columns.3
+        let frame = HandFrame(roomFromIndex: pose, roomFromHand: hand.originFromAnchorTransform,
+                              tip: SIMD3(tip.x, tip.y, tip.z))
+        if !reportedIndex {
+            reportedIndex = true
+            AppLog("wrist").info("tracking.index.available", [:])
+        }
+        return TrackedHand(skeleton: skeleton, transform: frame.alignedRoomFromHand,
+                           guideFromHand: frame.indexFromHand, guideFromRoom: pose.inverse)
     }
 
-    private func delta(_ anchor: AnchorEntity, from point: SIMD4<Float>, in room: Entity) -> SIMD3<Float>? {
-        guard anchor.isAnchored else { return nil }
-        let position = anchor.position(relativeTo: room)
-        // A private or unresolved anchor may report identity. Never snap to the floor.
-        guard simd_length_squared(position) > 0.0001 else { return nil }
-        let offset = position - SIMD3(point.x, point.y, point.z)
-        return simd_length(offset) < 0.5 ? offset : nil
+    func draw(_ sample: TrackedHand?, orb: SIMD3<Float>?, controls: SIMD3<Float>?) {
+        guard let overlay else { return }
+        overlay.root.isEnabled = sample != nil
+        guard let sample else { return }
+        func local(_ point: SIMD3<Float>) -> SIMD3<Float> {
+            let p = sample.guideFromRoom * SIMD4(point, 1)
+            return [p.x, p.y, p.z]
+        }
+        let wrist = sample.guideFromHand.columns.3
+        overlay.begin()
+        overlay.draw(sample, orb: orb.map(local))
+        overlay.finish(wrist: [wrist.x, wrist.y, wrist.z], controls: controls.map(local))
     }
 }
 
-/// Draw the ARKit sample in room coordinates, independent of the menu's
-/// transform. No colliders, input targets, pose history, or disk writes.
+/// One batch per color per hand, attached to the same anchor as the green tip.
+/// No input targets, pose history, or disk writes.
 @MainActor
 final class HandGuides {
     let root = Entity()
@@ -70,8 +91,8 @@ final class HandGuides {
     private let pinch: Strokes
 
     init() {
-        measured = Strokes(root, color: .cyan, capacity: 120)
-        estimated = Strokes(root, color: .systemOrange, capacity: 120)
+        measured = Strokes(root, color: .cyan, capacity: 60)
+        estimated = Strokes(root, color: .systemOrange, capacity: 60)
         reference = Strokes(root, color: .white, capacity: 8)
         pinch = Strokes(root, color: .systemPink, capacity: 12)
     }
@@ -93,10 +114,9 @@ final class HandGuides {
         pinch.clear()
     }
 
-    func draw(_ sample: TrackedHand?, orb: SIMD3<Float>?) {
-        guard let sample else { return }
+    func draw(_ sample: TrackedHand, orb: SIMD3<Float>?) {
         let skeleton = sample.skeleton
-        let transform = sample.transform
+        let transform = sample.guideFromHand
         let wrist = transform.columns.3
         reference.dot([wrist.x, wrist.y, wrist.z], radius: 0.006)
         for chain in Self.chains {
