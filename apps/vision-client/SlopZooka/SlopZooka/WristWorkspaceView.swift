@@ -16,14 +16,15 @@ private final class WristRig {
     var follow = WristFollow()
     var subscription: EventSubscription?
     private let fallback = AnchorEntity()
-    private let guideRoot = Entity()
+    private let coordinates = ImmersiveCoordinates()
+    private var guideRoot: Entity { coordinates.room }
     private var guides: HandGuides?
 
     func start(_ content: RealityViewContent, space: VoiceMagicSpace) {
         base.addChild(menu)
         base.isEnabled = false
-        content.add(guideRoot)
-        content.add(base)
+        content.add(coordinates.scene)
+        coordinates.room.addChild(base)
         content.add(fallback)
         subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self, weak space] _ in
             guard let self, let space else { return }
@@ -32,11 +33,14 @@ private final class WristRig {
     }
 
     private func update(_ space: VoiceMagicSpace) {
+        coordinates.align()
         if space.showHandGuides && guides == nil {
             let overlay = HandGuides()
             guideRoot.addChild(overlay.root)
+            coordinates.scene.addChild(overlay.references)
             guides = overlay
         } else if !space.showHandGuides, let guides {
+            guides.references.removeFromParent()
             guides.root.removeFromParent()
             self.guides = nil
         }
@@ -84,7 +88,7 @@ private final class WristRig {
         if menu.parent !== base {
             base.addChild(menu)
             menu.position = .zero
-            menu.orientation = simd_quatf()
+            menu.orientation = simd_quatf(real: 1, imag: .zero)
         }
         let mount = sample?.mount(hand: hand, placement: placement, visible: follow.pose != nil)
         follow.update(mount, time: time, pressing: input.active)

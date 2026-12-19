@@ -395,6 +395,22 @@ private struct VoiceLanding: View {
     }
 }
 
+/// ARKit samples and terminal landing points are in immersive-space meters.
+/// Measure the unmodified parent, never the already corrected child.
+@MainActor
+final class ImmersiveCoordinates {
+    let scene = Entity()
+    let room = Entity()
+
+    init() { scene.addChild(room) }
+
+    func align() {
+        guard let layout = scene.transformMatrix(relativeTo: .immersiveSpace) else { return }
+        let correction = Transform(matrix: layout.inverse)
+        if room.transform != correction { room.transform = correction }
+    }
+}
+
 struct SpatialVoiceEffects: View {
     let space: VoiceMagicSpace
     @EnvironmentObject private var voice: TerminalVoiceController
@@ -403,7 +419,7 @@ struct SpatialVoiceEffects: View {
 
     var body: some View {
         RealityView { content in
-            content.add(renderer.root)
+            content.add(renderer.coordinates.scene)
             renderer.start(content, space: space, voice: voice)
         }
         .allowsHitTesting(false)
@@ -429,6 +445,7 @@ struct SpatialVoiceEffects: View {
 
 @MainActor
 private final class VoiceEffectRenderer {
+    let coordinates = ImmersiveCoordinates()
     let root = Entity()
     var enabled = false
     private var subscription: EventSubscription?
@@ -485,6 +502,7 @@ private final class VoiceEffectRenderer {
     }
 
     func start(_ content: RealityViewContent, space: VoiceMagicSpace, voice: TerminalVoiceController) {
+        coordinates.room.addChild(root)
         subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self] _ in
             self?.update(space: space, voice: voice)
         }
@@ -524,6 +542,7 @@ private final class VoiceEffectRenderer {
             if target != nil { reset() }
             return
         }
+        coordinates.align()
         if target != id {
             reset()
             prepare(space.selection, settings: space.rendering)

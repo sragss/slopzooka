@@ -7,12 +7,26 @@ import UIKit
 @MainActor
 final class HandGuides {
     let root = Entity()
+    let references = Entity()
     private let measured: Strokes
     private let estimated: Strokes
     private let reference: Strokes
     private let pinch: Strokes
 
     init() {
+        #if !targetEnvironment(simulator)
+        // Native anchors provide an independent check on our joint transforms.
+        // Keep them outside the corrected branch and free of input targets.
+        for side in [AnchoringComponent.Target.Chirality.left, .right] {
+            for location in [AnchoringComponent.Target.HandLocation.wrist, .indexFingerTip] {
+                let anchor = AnchorEntity(.hand(side, location: location), trackingMode: .continuous)
+                let marker = ModelEntity(mesh: .generateSphere(radius: location == .wrist ? 0.009 : 0.007),
+                    materials: [UnlitMaterial(color: .green, applyPostProcessToneMap: false)])
+                anchor.addChild(marker)
+                references.addChild(anchor)
+            }
+        }
+        #endif
         measured = Strokes(root, color: .cyan, capacity: 120)
         estimated = Strokes(root, color: .systemOrange, capacity: 120)
         reference = Strokes(root, color: .white, capacity: 8)

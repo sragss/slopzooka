@@ -293,7 +293,12 @@ predict the headset's frame time.
   The far bead repeats the voice pulse 0.66 seconds later. Add
   `--wrist-picker` to `--magic-tour` to open the immersive wrist controls with offline
   targets. Add `--hand-guides` alongside `--wrist-picker` to check the guide
-  colors and wrist connector against a fixed simulator pose. Look at Launcher or a terminal and pinch to toggle its Opened
+  colors and wrist connector against a fixed simulator pose. At the default
+  simulator viewpoint, the control row should span about 22% of the image
+  width with Voice Magic enabled. If it spans about 35%, check for added
+  depth from the stacked RealityViews. On the headset, compare the green
+  system markers with the wrist and index dots while holding still.
+  Look at Launcher or a terminal and pinch to toggle its Opened
   label. Try the chevron, effect tile, both arrow rows and Done. The simulator
   uses a fixed pose. Check forearm placement and direct touch on the headset.
 - **Eclipse light and sound.** Follow the stream to the front of the pane.

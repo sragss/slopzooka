@@ -63,7 +63,7 @@ struct LauncherSettingsView: View {
                         Toggle("Hand tracking guides", isOn: Binding(
                             get: { space.showHandGuides }, set: { space.showHandGuides = $0 }))
                         if space.showHandGuides {
-                            Text("Cyan follows tracked joints. Orange shows estimates. Pink marks the pinch. The white line points from your wrist to the menu.")
+                            Text("Green marks the system wrist and index tip. Cyan follows tracked joints. Orange shows estimates. Pink marks the pinch. The white line points from your wrist to the menu.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
