@@ -47,6 +47,8 @@ final class VoiceMagicSpace {
     @ObservationIgnored weak var landing: VoiceLandingSurface?
     @ObservationIgnored var destination: String?
     let pinch = VoicePinch()
+    @ObservationIgnored private var gripEstimate = VoiceGripEstimate()
+    @ObservationIgnored private var gripGeneration: UInt64?
     private var provider: HandTrackingProvider?
     @ObservationIgnored private var world: WorldTrackingProvider?
     @ObservationIgnored private(set) var nativeHands = false
@@ -194,7 +196,11 @@ final class VoiceMagicSpace {
         }
         func point(_ name: HandSkeleton.JointName) -> SIMD3<Float>? { local(name).map(worldPoint) }
         let indexTip = local(.indexFingerTip), thumbTip = local(.thumbTip)
-        guard let estimate = pinch.estimate.resolve(index: indexTip, thumb: thumbTip,
+        if gripGeneration != pinch.generation {
+            gripGeneration = pinch.generation
+            gripEstimate = VoiceGripEstimate()
+        }
+        guard let estimate = gripEstimate.resolve(index: indexTip, thumb: thumbTip,
             indexJoint: local(.indexFingerIntermediateTip) ?? local(.indexFingerIntermediateBase),
             thumbJoint: local(.thumbIntermediateTip) ?? local(.thumbIntermediateBase),
             at: CACurrentMediaTime()) else { return nil }

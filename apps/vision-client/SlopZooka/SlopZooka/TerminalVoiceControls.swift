@@ -3,7 +3,12 @@ import SwiftUI
 @MainActor
 final class VoicePinch {
     var hand: Chirality?
-    var estimate = VoiceGripEstimate()
+    private(set) var generation: UInt64 = 0
+
+    func begin(_ side: Chirality?) {
+        generation &+= 1
+        hand = side
+    }
 }
 
 extension EnvironmentValues {
@@ -74,8 +79,7 @@ struct VoicePinchHold: ViewModifier {
                         owner = first.id
                         voice.beginHold(id, mode: mode, hints: hints)
                         if mode == .terminal && voice.heldTargetID == id {
-                            pinch?.estimate = VoiceGripEstimate()
-                            pinch?.hand = first.chirality
+                            pinch?.begin(first.chirality)
                         }
                     } else if mode == .terminal, voice.heldTargetID == id, pinch?.hand == nil,
                               let event = events.first(where: { $0.id == owner && $0.phase == .active }) {
