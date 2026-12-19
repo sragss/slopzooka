@@ -342,7 +342,7 @@ The chevron folds the three recent terminals away or brings them back. **Compact
 
 ### Hand tracking guides in Dev
 
-In **Settings → Immersive workspace**, turn on **Hand tracking guides** to compare both hands with the menu and the orb. The guides are off by default and reset when Dev relaunches. Cyan segments show tracked joints and orange marks estimates. Pink dots mark the tracked thumb and index tips. During a mic hold, pink lines connect them to the orb. Green dots use independent visionOS anchors at the wrist and index tip. They should overlap the white wrist and pink index markers when still. A white dot marks each wrist and a white line connects the selected wrist to the center of the controls.
+In **Settings → Immersive workspace**, turn on **Hand tracking guides** to compare both hands with the menu and the orb. The guides are off by default and reset when Dev relaunches. Cyan segments show tracked joints and orange marks estimates. Pink dots mark the tracked thumb and index tips. During a mic hold, pink lines connect them to the orb. Green dots use independent visionOS anchors at the wrist and index tip. Compare the green index marker to the pink index tip while still and after moving. The wrist marker can be hidden by the hand or controls. A white dot marks each wrist and a white line connects the selected wrist to the center of the controls.
 
 These are ARKit estimates. You can see them in a developer recording even when the real room and your hands are missing. The overlay does not save hand poses or start recording.
 

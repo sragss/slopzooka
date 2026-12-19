@@ -395,60 +395,10 @@ private struct VoiceLanding: View {
     }
 }
 
-/// ARKit samples and terminal landing points are in immersive-space meters.
-/// Measure the unmodified parent, never the already corrected child.
 @MainActor
-final class ImmersiveCoordinates {
-    let scene = Entity()
-    let room = Entity()
-
-    init() { scene.addChild(room) }
-
-    func align() {
-        guard let layout = scene.transformMatrix(relativeTo: .immersiveSpace) else { return }
-        let correction = Transform(matrix: layout.inverse)
-        if room.transform != correction { room.transform = correction }
-    }
-}
-
-struct SpatialVoiceEffects: View {
-    let space: VoiceMagicSpace
-    @EnvironmentObject private var voice: TerminalVoiceController
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var renderer = VoiceEffectRenderer()
-
-    var body: some View {
-        RealityView { content in
-            content.add(renderer.coordinates.scene)
-            renderer.start(content, space: space, voice: voice)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .onAppear { space.presented = true }
-        .onChange(of: space.rendering) { _, _ in renderer.warmUp(space) }
-        .onChange(of: space.selection) { _, _ in renderer.warmUp(space) }
-        .onDisappear {
-            renderer.stop()
-            space.solarImpact = nil
-            space.presented = false
-            space.guideOrb = nil
-            space.pinch.hand = nil
-        }
-        .task(id: reduceMotion) {
-            renderer.enabled = !reduceMotion
-            if !reduceMotion {
-                renderer.warmUp(space)
-            }
-        }
-    }
-}
-
-@MainActor
-private final class VoiceEffectRenderer {
-    let coordinates = ImmersiveCoordinates()
+final class VoiceEffectRenderer {
     let root = Entity()
     var enabled = false
-    private var subscription: EventSubscription?
     private var flight = VoiceFlight()
     private var viewpoint = PlasmaViewpoint()
     private var plasmaClock = PlasmaClock()
@@ -501,16 +451,8 @@ private final class VoiceEffectRenderer {
         for layer in layers { root.addChild(layer.root) }
     }
 
-    func start(_ content: RealityViewContent, space: VoiceMagicSpace, voice: TerminalVoiceController) {
-        coordinates.room.addChild(root)
-        subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self] _ in
-            self?.update(space: space, voice: voice)
-        }
-    }
-
     func stop() {
-        subscription?.cancel()
-        subscription = nil
+        enabled = false
         reset()
     }
 
@@ -527,7 +469,7 @@ private final class VoiceEffectRenderer {
         target = nil
     }
 
-    private func update(space: VoiceMagicSpace, voice: TerminalVoiceController) {
+    func update(space: VoiceMagicSpace, voice: TerminalVoiceController) {
         // Publish once at contact and clear on every exit, including recall,
         // tracking loss and cancellation. Only lastSubmission signals success.
         space.guideOrb = nil
@@ -542,7 +484,6 @@ private final class VoiceEffectRenderer {
             if target != nil { reset() }
             return
         }
-        coordinates.align()
         if target != id {
             reset()
             prepare(space.selection, settings: space.rendering)

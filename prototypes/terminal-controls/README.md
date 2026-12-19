@@ -296,7 +296,7 @@ predict the headset's frame time.
   colors and wrist connector against a fixed simulator pose. At the default
   simulator viewpoint, the control row should span about 22% of the image
   width with Voice Magic enabled. If it spans about 35%, check for added
-  depth from the stacked RealityViews. On the headset, compare the green
+  depth from stacking RealityViews. Keep a single immersive RealityView. On the headset, compare the green
   system markers with the wrist and index dots while holding still.
   Look at Launcher or a terminal and pinch to toggle its Opened
   label. Try the chevron, effect tile, both arrow rows and Done. The simulator

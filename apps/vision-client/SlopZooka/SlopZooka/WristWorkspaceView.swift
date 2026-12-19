@@ -16,28 +16,37 @@ private final class WristRig {
     var follow = WristFollow()
     var subscription: EventSubscription?
     private let fallback = AnchorEntity()
-    private let coordinates = ImmersiveCoordinates()
-    private var guideRoot: Entity { coordinates.room }
+    let renderer = VoiceEffectRenderer()
+    private let guideRoot = Entity()
+    private let references = Entity()
+    var active = false
     private var guides: HandGuides?
 
-    func start(_ content: RealityViewContent, space: VoiceMagicSpace) {
+    func start(_ content: RealityViewContent, space: VoiceMagicSpace, voice: TerminalVoiceController, wristEnabled: Bool) {
         base.addChild(menu)
         base.isEnabled = false
-        content.add(coordinates.scene)
-        coordinates.room.addChild(base)
-        content.add(fallback)
+        // A second stacked RealityView adds layout depth to room coordinates.
+        // All ARKit geometry shares the same unmodified immersive scene.
+        content.add(renderer.root)
+        if wristEnabled {
+            content.add(guideRoot)
+            content.add(references)
+            content.add(base)
+            content.add(fallback)
+        }
+        subscription?.cancel()
         subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self, weak space] _ in
-            guard let self, let space else { return }
-            self.update(space)
+            guard let self, let space, self.active else { return }
+            if self.renderer.enabled { self.renderer.update(space: space, voice: voice) }
+            if wristEnabled { self.update(space) }
         }
     }
 
     private func update(_ space: VoiceMagicSpace) {
-        coordinates.align()
         if space.showHandGuides && guides == nil {
             let overlay = HandGuides()
             guideRoot.addChild(overlay.root)
-            coordinates.scene.addChild(overlay.references)
+            references.addChild(overlay.references)
             guides = overlay
         } else if !space.showHandGuides, let guides {
             guides.references.removeFromParent()
@@ -108,7 +117,14 @@ struct WristWorkspaceView: View {
     @AppStorage("wristCompact") private var compact = false
     @State private var editingMagic = false
     @State private var rig = WristRig()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if TERMINAL_LAB
+    private let magic = true
+    private let wristEnabled = ProcessInfo.processInfo.arguments.contains("--wrist-picker")
+    #else
+    private let wristEnabled = true
     @AppStorage("immersiveVoiceMagic") private var magic = false
+    #endif
     @AppStorage("wristMenuHand") private var wrist: Wrist = .left
     @AppStorage("wristPlacement") private var placement: WristPlacement = .inner
 
@@ -124,19 +140,47 @@ struct WristWorkspaceView: View {
             voice.captureState == .finishing || voice.isSubmitting)
         if let space {
             RealityView { content in
+                rig.start(content, space: space, voice: voice, wristEnabled: wristEnabled)
+                guard wristEnabled else { return }
                 let menu = rig.menu
+                for child in Array(menu.children) { child.removeFromParent() }
                 menu.addChild(attachment("tools", view: WristTools(editingMagic: $editingMagic)))
                 menu.addChild(attachment("picker", view: VoiceWristPicker(space: space, presented: $editingMagic)))
                 for index in 0..<3 {
                     menu.addChild(attachment("terminal-\(index)", view: WristTerminalControl(index: index)))
                 }
-                rig.start(content, space: space)
             } update: { _ in
                 configure(terminalCount: terminalCount, hidden: dictating, selecting: selecting)
             }
             .onChange(of: dictating) { _, active in if active { editingMagic = false } }
-            .onChange(of: magic) { _, enabled in if !enabled { editingMagic = false } }
-            .onDisappear { rig.subscription?.cancel(); rig.subscription = nil }
+            .onAppear { rig.active = true; configureEffects(space) }
+            .onChange(of: magic) { _, enabled in
+                if !enabled { editingMagic = false }
+                configureEffects(space)
+            }
+            .onChange(of: reduceMotion) { _, _ in configureEffects(space) }
+            .onChange(of: space.rendering) { _, _ in rig.renderer.warmUp(space) }
+            .onChange(of: space.selection) { _, _ in rig.renderer.warmUp(space) }
+            .onDisappear {
+                // A restored RealityView may reappear without rerunning make.
+                rig.active = false
+                rig.follow = WristFollow()
+                rig.base.isEnabled = false
+                configureEffects(space)
+            }
+        }
+    }
+
+    private func configureEffects(_ space: VoiceMagicSpace) {
+        space.presented = magic && rig.active
+        if space.presented && !reduceMotion {
+            rig.renderer.enabled = true
+            rig.renderer.warmUp(space)
+        } else {
+            rig.renderer.stop()
+            space.solarImpact = nil
+            space.guideOrb = nil
+            if !space.presented { space.pinch.hand = nil }
         }
     }
 

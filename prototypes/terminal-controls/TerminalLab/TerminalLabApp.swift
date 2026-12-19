@@ -69,16 +69,12 @@ struct TerminalLabApp: App {
         .defaultLaunchBehavior(.presented)
 
         ImmersiveSpace(id: ImmersiveWorkspaceState.sceneID) {
-            ZStack {
-                SpatialVoiceEffects(space: space)
-                if ProcessInfo.processInfo.arguments.contains("--wrist-picker") {
-                    WristWorkspaceView().environment(\.voiceSpace, space)
-                }
-            }
-            .environmentObject(lab.voice)
-            .task { await space.track() }
-            .onAppear { workspace.observe(isPresented: true) }
-            .onDisappear { workspace.observe(isPresented: false) }
+            WristWorkspaceView()
+                .environment(\.voiceSpace, space)
+                .environmentObject(lab.voice)
+                .task { await space.track() }
+                .onAppear { workspace.observe(isPresented: true) }
+                .onDisappear { workspace.observe(isPresented: false) }
         }
         .immersionStyle(selection: .constant(.mixed), in: .mixed)
 
