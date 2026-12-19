@@ -1074,6 +1074,24 @@ struct WristFollow {
     private var lastTime: TimeInterval = 0
     private var following = false
 
+    /// Smooth only the mounting offset and facing. Never filter a world
+    /// translation across a window presentation or a change of tracking origin.
+    mutating func mounted(_ sample: WristPose, hand: Wrist, placement: WristPlacement,
+                          parentFromRoom: float4x4, parentFromHand: float4x4,
+                          time: TimeInterval) -> float4x4? {
+        var offset = sample.mount(hand: hand, placement: placement, visible: pose != nil)
+        if var next = offset {
+            next.columns.3 -= SIMD4(sample.wrist, 0)
+            offset = next
+        }
+        update(offset, time: time)
+        guard let pose else { return nil }
+        var basis = parentFromRoom
+        // Only the same local wrist point used by the skeleton supplies position.
+        basis.columns.3 = parentFromHand.columns.3
+        return basis * pose
+    }
+
     mutating func update(_ sample: simd_float4x4?, time: TimeInterval) {
         defer { lastTime = time }
         guard let sample else {

@@ -49,7 +49,7 @@ final class VoiceMagicSpace {
     let pinch = VoicePinch()
     private var provider: HandTrackingProvider?
     @ObservationIgnored private var world: WorldTrackingProvider?
-    @ObservationIgnored private var nativeHands = false
+    @ObservationIgnored private(set) var nativeHands = false
     @ObservationIgnored private var leftSample: TrackedHand?
     @ObservationIgnored private var rightSample: TrackedHand?
 
@@ -64,7 +64,12 @@ final class VoiceMagicSpace {
         right.draw(rightSample, orb: pinch.hand == .right ? guideOrb : nil, controls: selected == .right ? controls : nil)
     }
 
+    #if TERMINAL_LAB
     var trackingReady: Bool { provider != nil || trackingNotice != nil }
+    #endif
+    // A paused provider still owns the current mount. Reparenting during a
+    // window transition would move the menu onto the permission-free layout.
+    var needsWristFallback: Bool { trackingNotice != nil || (provider != nil && world == nil) }
 
     func track() async {
         trackingNotice = nil
@@ -121,9 +126,7 @@ final class VoiceMagicSpace {
         #endif
     }
 
-    var hasWristTracking: Bool { provider?.state == .running && world != nil }
-
-    func wristSample(_ hand: Wrist, at time: TimeInterval) -> WristPose? {
+    func wristSample(_ hand: Wrist, at time: TimeInterval) -> (pose: WristPose, frame: TrackedHand)? {
         guard let provider, provider.state == .running,
               let device = world?.queryDeviceAnchor(atTimestamp: time), device.trackingState == .tracked else { return nil }
         guard let sample = hand == .left ? leftSample : rightSample else { return nil }
@@ -135,8 +138,9 @@ final class VoiceMagicSpace {
         let wrist = matrix.columns.3.xyz
         let elbow = point(.forearmArm)
         let forearm = simd_distance(elbow, wrist) > 0.025 ? elbow : 2 * wrist - point(.middleFingerKnuckle)
-        return WristPose(wrist: wrist, forearm: forearm, index: point(.indexFingerKnuckle),
-                         little: point(.littleFingerKnuckle), viewer: device.originFromAnchorTransform.columns.3.xyz)
+        let pose = WristPose(wrist: wrist, forearm: forearm, index: point(.indexFingerKnuckle),
+                            little: point(.littleFingerKnuckle), viewer: device.originFromAnchorTransform.columns.3.xyz)
+        return (pose, sample)
     }
 
     func directionToViewer(from point: SIMD3<Float>) -> SIMD3<Float>? {

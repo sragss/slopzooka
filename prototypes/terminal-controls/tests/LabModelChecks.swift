@@ -112,6 +112,26 @@ struct LabModelChecks {
                                  viewer: .zero)
             let inner = pose.mount(hand: hand, placement: .inner, visible: false)!
             precondition(inner.columns.3.y < 0 && inner.columns.3.z > pose.wrist.z)
+            // Re-presenting Launcher can change room coordinates. A fixed
+            // hand and panel must retain their exact anchor-local relationship.
+            var mounted = WristFollow()
+            var parentFromHand = matrix_identity_float4x4
+            parentFromHand.columns.3 = [0.04, -0.13, 0.02, 1]
+            var parentFromRoom = float4x4(simd_quatf(angle: 0.6, axis: [0, 0, 1]))
+            let initial = mounted.mounted(pose, hand: hand, placement: .inner,
+                                          parentFromRoom: parentFromRoom, parentFromHand: parentFromHand, time: 0)!
+            let shift = SIMD3<Float>(0.0762 * sign, 0.02, 0.05)
+            var shifted = pose
+            shifted.viewer += shift
+            shifted.wrist += shift
+            shifted.forearm += shift
+            shifted.index += shift
+            shifted.little += shift
+            parentFromRoom.columns.3 -= SIMD4(shift, 0)
+            let after = mounted.mounted(shifted, hand: hand, placement: .inner,
+                                        parentFromRoom: parentFromRoom, parentFromHand: parentFromHand, time: 0.011)!
+            for column in 0..<4 { precondition(simd_distance(initial[column], after[column]) < 0.00001) }
+            precondition(abs(simd_distance(initial.columns.3, parentFromHand.columns.3) - 0.07849) < 0.0001)
             precondition(pose.mount(hand: hand, placement: .outer, visible: false) == nil)
             precondition(pose.mount(hand: hand, placement: .floating, visible: false)!.columns.3.y > 0)
             pose.index.z -= 0.055

@@ -330,7 +330,7 @@ Terminal delivery gives a silent connection four seconds per attempt and retries
 
 Select **Immersive** beside the Mac connection in Launcher to enter from any tab. Select **Exit Immersive** in the same spot to leave. In a narrow window, look for the headset icon. Choose your wrist in **Settings → Immersive workspace**. Your room and SlopZooka windows stay visible. Other apps are hidden until you exit. Immersion starts off each launch.
 
-Allow hand tracking, then raise your selected wrist and turn your palm toward you. Look at **Launcher** or a recent terminal and pinch with either hand. You can also touch a button directly. The menu follows your wrist while you press. The button you first pinched keeps the gesture until you release. Lower your arm or turn it away to hide the menu.
+Allow hand tracking, then raise your selected wrist and turn your palm toward you. Look at **Launcher** or a recent terminal and pinch with either hand. You can also touch a button directly. With hand tracking enabled, the menu follows the same hand anchor as the skeleton while you press. The button you first pinched keeps the gesture until you release. Lower your arm or turn it away to hide the menu.
 
 Choose **Position** to change how the controls sit on your arm.
 

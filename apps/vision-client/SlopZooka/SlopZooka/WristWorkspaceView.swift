@@ -4,8 +4,8 @@ import QuartzCore
 
 private let wristAccent = Color("AccentHighlight")
 
-/// The controls are regular scene entities. Attaching an interactive view
-/// beneath a private hand/head anchor can show hover yet drop indirect taps.
+/// Only mount controls under a readable, authorized hand anchor. Private
+/// anchors are reserved for the direct-touch fallback when access is denied.
 @MainActor
 private final class WristRig {
     let base = Entity()
@@ -37,7 +37,7 @@ private final class WristRig {
         #endif
         content.add(guideRoot)
         if wristEnabled {
-            content.add(base)
+            guideRoot.addChild(base)
             content.add(fallback)
         }
         subscription?.cancel()
@@ -96,8 +96,9 @@ private final class WristRig {
         #else
         // Retain the original permission-free, direct-touch menu when
         // tracking is denied. Never place controls at an invented position.
-        if !space.hasWristTracking {
-            guard space.trackingReady else { base.isEnabled = false; return }
+        if space.needsWristFallback {
+            base.isEnabled = false
+            follow = WristFollow()
             let left = hand == .left
             let target = AnchoringComponent(.hand(left ? .left : .right, location: .wrist), trackingMode: .continuous)
             if fallback.anchoring != target { fallback.anchoring = target }
@@ -112,10 +113,22 @@ private final class WristRig {
             menu.position = .zero
             menu.orientation = simd_quatf(real: 1, imag: .zero)
         }
-        let mount = sample?.mount(hand: hand, placement: placement, visible: follow.pose != nil)
-        follow.update(mount, time: time)
-        if let pose = follow.pose { base.transform = Transform(matrix: pose) }
-        base.isEnabled = follow.pose != nil
+        guard let sample else {
+            follow.update(nil, time: time)
+            base.isEnabled = follow.pose != nil
+            return
+        }
+        let reference = hand == .left ? left : right
+        let parent: Entity = space.nativeHands ? reference.index : guideRoot
+        if base.parent !== parent {
+            parent.addChild(base)
+            follow = WristFollow()
+        }
+        let local = follow.mounted(sample.pose, hand: hand, placement: placement,
+                                   parentFromRoom: sample.frame.guideFromRoom,
+                                   parentFromHand: sample.frame.guideFromHand, time: time)
+        if let local { base.transform = Transform(matrix: local) }
+        base.isEnabled = local != nil
         #endif
     }
 }
