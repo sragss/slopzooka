@@ -69,7 +69,7 @@ export class ThreadImages {
   }
 }
 
-function imageExtension(bytes: Buffer): string | undefined {
+export function imageExtension(bytes: Buffer): string | undefined {
   if (bytes.length < 12) return;
   if (bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")))
     return "png";

@@ -226,6 +226,7 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
           savedText += "\n\n" + ["output/sampler.html", "output/alias.html", "work/header-options.html"].map((name) =>
             `\uE200visualize\uE202${JSON.stringify({ path: path.join(threads[29].cwd, name) })}\uE201`,
           ).join("\n");
+          savedText += "\n\n![Comparison](<" + path.join(threads[29].cwd, ".build/launcher-review/compare-threads.png") + ">)";
         }
         const savedTurn = {
           id: "saved-turn",
@@ -261,6 +262,12 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         result = { thread: { ...threads[28], id, name: "Branched thread" } };
       }
       if (message.method === "thread/start") result = { thread: threads[0] };
+      if (message.method === "thread/items/read") {
+        const { threadId, turnId, itemIds } = message.params;
+        result = { data: threadId === threads[29].id && turnId === "earlier-turn" && itemIds[0] === "earlier-image"
+          ? [{ turnId, item: { type: "agentMessage", id: "earlier-image", phase: "commentary", text: "![Earlier](.build/launcher-review/earlier.png)" } }]
+          : [] };
+      }
       if (message.method === "thread/items/list") {
         if (message.params.cursor === "") {
           console.log(JSON.stringify({ id: message.id, error: { code: -32602, message: "Invalid empty cursor" } }));

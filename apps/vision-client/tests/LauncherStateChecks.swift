@@ -262,6 +262,8 @@ struct LauncherStateChecks {
             preconditionFailure("Prod must reject a Dev companion before pairing")
         } catch { precondition(client.current == accepted) }
         print("PASS: delayed health and pairing replies cannot overwrite a new selection; incompatible hosts cannot replace the accepted host")
+        try await runningRefreshChecks()
+        try await catalogRefreshChecks()
         for sharedHostIdentity in [false, true] {
             try! await catalogSwitchChecks(sharedHostIdentity: sharedHostIdentity)
         }
@@ -292,6 +294,109 @@ struct LauncherStateChecks {
         precondition(next?.projects == [LauncherWidgetProject(hostID: "mac-b", repository: "owner/new")!])
         precondition(LauncherWidgetProject(url: project.url) == project, "Placed widgets retain their original project")
         print("PASS: widget project links round-trip, match the exact repository and Mac, and survive catalog replacement")
+    }
+
+    @MainActor
+    static func runningRefreshChecks() async throws {
+        let endpoint = URL(string: "http://running.invalid")!
+        let health = fixtureHealth("running", endpoint: endpoint)
+        var replies: [CheckedContinuation<Bool, Never>] = []
+        let client = CompanionClient(defaults: CompanionTestPreferences.defaults, credentials: testCredentials()) { request in
+            precondition(request.url?.path == "/api/sessions")
+            let success = await withCheckedContinuation { replies.append($0) }
+            guard success else { throw CompanionError(message: "Sessions unavailable") }
+            return try json(["sessions": [], "codexWriters": []], for: request)
+        }
+        try client.accept(health, endpoint: endpoint, authenticated: true)
+        func refresh() async -> Task<Void, Never> {
+            let count = replies.count
+            let task = Task { await client.refreshSessions(hostID: "running", force: true) }
+            while replies.count == count { await Task.yield() }
+            return task
+        }
+        let initial = await refresh()
+        precondition(!client.hasSessionSnapshot(for: "running") && client.sessionLoadError(for: "running") == nil)
+        replies[0].resume(returning: false)
+        await initial.value
+        precondition(!client.hasSessionSnapshot(for: "running") && client.sessionLoadError(for: "running") != nil,
+            "Failed discovery must end the initial skeleton without claiming there are no sessions")
+        let stale = await refresh()
+        let recovery = await refresh()
+        replies[2].resume(returning: true)
+        await recovery.value
+        replies[1].resume(returning: false)
+        await stale.value
+        precondition(client.hasSessionSnapshot(for: "running") && client.sessionLoadError(for: "running") == nil,
+            "A late failure cannot displace a successful empty snapshot")
+        let cancelled = await refresh()
+        cancelled.cancel()
+        replies[3].resume(returning: false)
+        await cancelled.value
+        precondition(client.sessionLoadError(for: "running") == nil, "Cancelling a view task is not a session failure")
+        let interrupted = await refresh()
+        replies[4].resume(returning: false)
+        await interrupted.value
+        precondition(client.hasSessionSnapshot(for: "running") && client.sessionLoadError(for: "running") != nil,
+            "A refresh failure must preserve the last known sessions")
+        try client.accept(health, endpoint: endpoint, authenticated: true)
+        precondition(client.sessionLoadError(for: "running") == nil, "A new route must not inherit the old error")
+        print("PASS: Running distinguishes failed discovery, empty results, cancellation, late failures and recovery")
+    }
+
+    @MainActor
+    static func catalogRefreshChecks() async throws {
+        let endpoint = URL(string: "http://refresh.invalid")!
+        let health = fixtureHealth("refresh", endpoint: endpoint)
+        var replies: [CheckedContinuation<Bool, Never>] = []
+        let client = CompanionClient(defaults: CompanionTestPreferences.defaults, credentials: testCredentials()) { request in
+            guard request.url?.path == "/api/threads" else { throw CompanionError(message: "unused") }
+            let index = replies.count
+            let success = await withCheckedContinuation { replies.append($0) }
+            guard success else { throw CompanionError(message: "Refresh failed") }
+            let thread: [String: Any] = ["id": "thread-\(index)", "title": "Thread", "cwd": "/project",
+                "updatedAt": 2000, "provider": "codex", "canResumeTerminal": true]
+            return try json(["threads": [thread], "warnings": [:], "workspaces": [], "canStartCodex": true], for: request)
+        }
+        let state = LauncherState(client: client)
+        try client.accept(health, endpoint: endpoint, authenticated: true)
+        func beginRefresh() async -> Task<Void, Never> {
+            let count = replies.count
+            let task = Task { await state.loadThreads(hostID: "refresh") }
+            while replies.count == count { await Task.yield() }
+            precondition(state.threadState.requestID != nil)
+            return task
+        }
+        let initial = await beginRefresh()
+        precondition(state.threadState.value == nil)
+        replies[0].resume(returning: true)
+        await initial.value
+
+        try client.accept(health, endpoint: endpoint, authenticated: true)
+        precondition(state.threadState.value?.threads.first?.id == "thread-0", "A reconnect keeps the same Mac's threads")
+        let cancelled = await beginRefresh()
+        precondition(state.threadState.value?.threads.first?.id == "thread-0", "Refreshing must keep visible rows")
+        cancelled.cancel()
+        replies[1].resume(returning: true)
+        await cancelled.value
+        precondition(state.threadState.requestID == nil && state.threadState.value?.threads.first?.id == "thread-0",
+            "Cancelling must stop the spinner without applying a late reply")
+
+        let failed = await beginRefresh()
+        replies[2].resume(returning: false)
+        await failed.value
+        precondition(state.threadState.error == "Refresh failed" && state.threadState.value?.threads.first?.id == "thread-0")
+        let stale = await beginRefresh()
+        let newest = await beginRefresh()
+        let newestID = state.threadState.requestID
+        replies[3].resume(returning: true)
+        await stale.value
+        precondition(state.threadState.requestID == newestID && state.threadState.value?.threads.first?.id == "thread-0")
+        replies[4].resume(returning: true)
+        await newest.value
+        precondition(state.threadState.error == nil && state.threadState.value?.threads.first?.id == "thread-4")
+        try client.accept(health, endpoint: endpoint, authenticated: false)
+        precondition(state.threadState.value == nil, "Pairing must not reveal previously loaded rows")
+        print("PASS: refresh keeps rows through reconnect, cancellation, failure, and superseded replies until fresh data arrives")
     }
 
     @MainActor

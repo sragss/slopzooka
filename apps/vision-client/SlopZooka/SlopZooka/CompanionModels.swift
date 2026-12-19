@@ -278,12 +278,19 @@ enum LaunchTarget: String, CaseIterable, Identifiable, Hashable {
 
 enum CatalogState<Value> {
     case idle
-    case loading(UUID)
+    case loading(UUID, previous: Value?)
     case loaded(Value)
-    case failure(String)
+    case failure(String, previous: Value?)
 
-    var value: Value? { if case .loaded(let value) = self { return value }; return nil }
-    var requestID: UUID? { if case .loading(let id) = self { return id }; return nil }
+    var value: Value? {
+        switch self {
+        case .idle: nil
+        case .loaded(let value): value
+        case .loading(_, let previous), .failure(_, let previous): previous
+        }
+    }
+    var requestID: UUID? { if case .loading(let id, _) = self { return id }; return nil }
+    var error: String? { if case .failure(let message, _) = self { return message }; return nil }
 }
 
 struct CompanionError: LocalizedError {

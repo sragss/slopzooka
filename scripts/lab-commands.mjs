@@ -131,7 +131,7 @@ Compose        terminal --voice ${voices.join("|")} [--text <synthetic>]
                terminal --voice countdown|submit or codex [--progress 0..1]
                launcher [--repos 0..100] [--width 760..1400]
 Focus options  start, show, review, compare or inspect [--focus <element|x,y,w,h>] [--corners] [--zoom 1..8] [--overlay]
-               Inspect a saved capture without the simulator. For example, inspect voice --focus transcript --corners.
+               Inspect a saved capture without the simulator. For example, inspect voice --focus transcript.
 
 Launcher       ${launcherScenarios.join(", ")}
                ${Object.entries(launcherSizes)

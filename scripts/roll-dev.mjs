@@ -295,7 +295,7 @@ async function deploy(plan) {
     });
     child.unref();
   }
-  const current = await waitFor(async () => {
+  const { current, devAsk } = await waitFor(async () => {
     const h = await health();
     if (!h?.sessionServiceAvailable) return false;
     assert.equal(h.devBuild, id);
@@ -303,7 +303,7 @@ async function deploy(plan) {
     const current = await owner();
     assert(current && current.id === h.serviceInstanceId);
     if (plan.owner) assert.deepEqual(current, plan.owner);
-    return current;
+    return { current, devAsk: h.devAsk };
   }, "Dev health");
   if (simulatorID) {
     sim("install", simulatorID, vision);
@@ -328,6 +328,15 @@ async function deploy(plan) {
     device("install", "app", vision);
     device("process", "launch", "--terminate-existing", clientID);
   }
+  if (devAsk === "configured") console.log("Ask SlopZooka configured");
+  else if (devAsk === "service-unavailable")
+    console.warn(
+      "Ask SlopZooka needs a compatible session service. Existing sessions were left running.",
+    );
+  else
+    console.warn(
+      "Ask SlopZooka configuration not verified. See docs/coordinator.md and rerun after setup.",
+    );
   const bundled = read(
     slot + "/Contents/Resources/session-runtime/runtime.json",
   ).id;

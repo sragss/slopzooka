@@ -368,9 +368,10 @@ test("Terminal Lab reuses only its simulator, checks launch and request IDs, and
         header: frame(230, 0, 530, 92),
         title: frame(266, 20, 120, 44),
         connection: frame(590, 20, 126, 44),
-        viewport: frame(230, 92, 530, 408),
-        content: frame(230, 92, 530, 512),
-        row: frame(266, 112, 458, 72),
+        search: frame(266, 104, 402, 56),
+        viewport: frame(230, 160, 530, 340),
+        content: frame(230, 160, 530, 512),
+        row: frame(266, 180, 458, 68),
       };
       if (scenario === "launcher.worktrees") {
         frames.controls = frame(230, 92, 530, 64);

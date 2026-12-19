@@ -17,6 +17,7 @@ export function threadQuestionCard(
   let request: ThreadQuestionRequest | undefined;
   let index = 0;
   let enabled = false;
+  let advanceOnChoice = false;
   let sending = false;
   let submit: Submit | undefined;
   let disposeVoice: (() => void) | undefined;
@@ -69,9 +70,19 @@ export function threadQuestionCard(
       }
       choice.append(number, words);
       choice.onclick = () => {
+        if (
+          !enabled ||
+          sending ||
+          request !== group ||
+          group.questions[index] !== question
+        )
+          return;
         selected = option.label;
         input.value = "";
-        syncEnabled();
+        if (advanceOnChoice) {
+          secret.value = "";
+          void advance(selected);
+        } else syncEnabled();
       };
       return choice;
     });
@@ -182,11 +193,12 @@ export function threadQuestionCard(
   return {
     update(
       requests: ThreadQuestionRequest[],
-      canAnswer: boolean,
+      options: { canAnswer: boolean; advanceOnChoice: boolean },
       send: Submit,
     ) {
       submit = send;
-      enabled = canAnswer;
+      enabled = options.canAnswer;
+      advanceOnChoice = options.advanceOnChoice;
       const next = requests.find((entry) => !submitted.has(entry.id));
       if (next?.id !== request?.id) {
         request = next;

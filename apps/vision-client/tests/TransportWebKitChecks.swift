@@ -53,13 +53,17 @@ private final class TransportWebKitProbe: NSObject, NSApplicationDelegate, WKScr
                     request.setValue("Bearer \(args[2])", forHTTPHeaderField: "Authorization")
                     view.load(request)
                 }
-                for view in views {
-                    try await until(view, "document.querySelector('#connection-overlay')?.hidden === true && document.querySelector('#read-only')?.hidden === true")
-                }
+                let writable = "document.querySelector('#connection-overlay')?.hidden === true && document.querySelector('#read-only')?.hidden === true"
+                for view in views { try await until(view, writable) }
                 report(["ready": true])
                 for try await phase in FileHandle.standardInput.bytes.lines {
                     guard ["before", "after"].contains(phase) else { throw URLError(.badURL) }
                     for (index, view) in views.enumerated() {
+                        // The server sees the attach request before WebKit has applied
+                        // the reply. Never inject the next keystroke during that gap.
+                        if phase == "after" {
+                            try await until(view, "fixtureReceived.filter(m => m.type === 'attached').length >= 2 && " + writable)
+                        }
                         let input = "\(phase)-\(index)"
                         let hex = input.utf8.map { String(format: "%02x", $0) }.joined()
                         _ = try await view.evaluateJavaScript("""
@@ -102,7 +106,7 @@ private final class TransportWebKitProbe: NSObject, NSApplicationDelegate, WKScr
         throw URLError(.timedOut)
     }
     private func report(_ value: [String: Any]) {
-        let data = try! JSONSerialization.data(withJSONObject: value)
+        guard let data = try? JSONSerialization.data(withJSONObject: value) else { exit(1) }
         FileHandle.standardOutput.write(data + Data([10]))
     }
 }

@@ -1,11 +1,20 @@
-import { geometry, horizontalGap, round, verticalGap } from "./lab-native-layout.mjs";
+import {
+  geometry,
+  horizontalGap,
+  round,
+  verticalGap,
+} from "./lab-native-layout.mjs";
 
-export const launcherScenarios = [
+const launcherTabs = [
   "launcher.repos",
   "launcher.worktrees",
   "launcher.threads",
   "launcher.running",
   "launcher.frontends",
+];
+export const launcherScenarios = [
+  ...launcherTabs,
+  ...launcherTabs.map((tab) => tab + "-loading"),
   "launcher.empty",
   "launcher.long-names",
 ];
@@ -26,38 +35,55 @@ const labels = {
 const label = (name) => labels[name] ?? name;
 
 export function launcherLayout(state, scenario, size, fixture = {}) {
-  if (!launcherScenarios.includes(scenario) || !Object.hasOwn(launcherSizes, size))
+  if (
+    !launcherScenarios.includes(scenario) ||
+    !Object.hasOwn(launcherSizes, size)
+  )
     throw Error("Unknown launcher scenario or size");
-  const section = scenario.slice("launcher.".length);
+  const loading = scenario.endsWith("-loading");
+  const section = scenario.slice("launcher.".length).replace(/-loading$/, "");
   const repos = ["repos", "empty", "long-names"].includes(section);
   const expectedTab = repos ? "repos" : section;
-  if (state?.section !== expectedTab) throw Error(`Launcher did not reach ${expectedTab}`);
+  if (state?.section !== expectedTab)
+    throw Error(`Launcher did not reach ${expectedTab}`);
 
   const f = state.frames;
+  if (Boolean(f?.loading) !== loading)
+    throw Error("Launcher did not reach the requested loading state");
   const worktrees = section === "worktrees";
   const first = section === "empty" ? "empty" : "row";
   const panes = ["header"];
-  if (repos || worktrees) panes.push("controls");
-  if (worktrees) panes.push("search");
+  if (repos || worktrees || section === "threads") panes.push("controls");
+  if (section !== "frontends") panes.push("search");
   panes.push("viewport");
   const scrolling = ["content", first];
-  if (repos || section === "threads") scrolling.push("search");
 
-  const required = ["window", "sidebar", "title", "connection", ...panes, ...scrolling];
+  const required = [
+    "window",
+    "sidebar",
+    "title",
+    "connection",
+    ...panes,
+    ...scrolling,
+  ];
+  if (loading) required.push("loading");
   const { result, report, contains } = geometry(f, required, scenario);
   const [standard, height] = launcherSizes[size];
   const width = fixture.width ?? standard;
   if (fixture.repos !== undefined && state.repos !== fixture.repos)
     throw Error("Launcher did not mount the requested repository count.");
   if (round(f.window.width) !== width || round(f.window.height) !== height)
-    throw Error(`Expected the ${size} launcher window at ${width}×${height} pt`);
+    throw Error(
+      `Expected the ${size} launcher window at ${width}×${height} pt`,
+    );
 
   function separate(a, b, horizontal) {
     const dx = horizontalGap(f[a], f[b]),
       dy = verticalGap(f[a], f[b]);
     if (round(dx) < 0 && round(dy) < 0)
       report(`${label(a)} overlaps the ${label(b)}`, horizontal ? -dx : -dy);
-    else if (!horizontal) report(`${label(a)} starts below the ${label(b)}`, f[a].y - f[b].y);
+    else if (!horizontal)
+      report(`${label(a)} starts below the ${label(b)}`, f[a].y - f[b].y);
   }
 
   contains("window", "sidebar");
@@ -70,10 +96,14 @@ export function launcherLayout(state, scenario, size, fixture = {}) {
   contains("header", "connection", label("connection"));
   separate("title", "connection", true);
 
-  // Repos and Threads scroll their search field. Worktrees pins it above
-  // the list. Rows can be partially visible at either end of a scroll view.
-  for (const item of scrolling) contains("viewport", item, label(item), item === "content" || item === "row");
-  if (scrolling.includes("search")) separate("search", first, false);
+  // Rows may be partially visible at either end of the scrolling list.
+  for (const item of scrolling)
+    contains(
+      "viewport",
+      item,
+      label(item),
+      item === "content" || item === "row",
+    );
 
   return {
     findings: result.findings,
@@ -83,7 +113,10 @@ export function launcherLayout(state, scenario, size, fixture = {}) {
       viewportHeightPt: round(f.viewport.height),
       headerGapPt: round(horizontalGap(f.title, f.connection)),
       ...(first === "row"
-        ? { firstRowWidthPt: round(f.row.width), firstRowHeightPt: round(f.row.height) }
+        ? {
+            firstRowWidthPt: round(f.row.width),
+            firstRowHeightPt: round(f.row.height),
+          }
         : {}),
       maxViolationPt: result.maxViolationPt,
     },

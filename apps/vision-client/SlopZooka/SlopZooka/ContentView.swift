@@ -17,6 +17,7 @@ struct ContentView: View {
         case settings, newRepo, connection
         var id: String { rawValue }
     }
+    @State private var refreshing: Set<LauncherSection> = []
     @State private var activeSheet: Sheet?
     @State private var widgetProject: LauncherWidgetProject?
     @State private var createRepoTask: Task<Void, Never>?
@@ -163,15 +164,28 @@ struct ContentView: View {
                 .labLauncherBounds("header")
                 #endif
                 Divider()
-                if section == .worktrees || (section == .repos && !widgetNeedsConnection) {
-                    launchControls.padding(.horizontal, 36).padding(.top, 20)
+                if section == .worktrees || (section == .repos && !widgetNeedsConnection) || section == .threads {
+                    launchControls.padding(.horizontal, 36).padding(.top, 16)
                     #if LAUNCHER_LAB
                     .labLauncherBounds("controls")
                     #endif
                 }
-                if section == .worktrees {
-                    searchField("Search repos, worktrees, branches or paths")
-                        .padding(.horizontal, 36).padding(.top, 12)
+                if let prompt = searchPrompt {
+                    HStack(spacing: 12) {
+                        searchField(prompt)
+                        Button {
+                            guard let hostID = state.catalogHostID else { return }
+                            let tab = section
+                            Task { await refresh(tab, hostID: hostID) }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .opacity(refreshInProgress ? 0 : 1)
+                                .overlay { if refreshInProgress { ProgressView().controlSize(.small) } }
+                        }
+                        .accessibilityLabel(refreshInProgress ? "Refreshing \(section.title)" : "Refresh \(section.title)")
+                        .disabled(!client.isReady || state.isMutatingWorkspace || refreshInProgress)
+                    }
+                    .padding(.horizontal, 36).padding(.top, 12)
                 }
                 ScrollViewReader { reader in
                     ScrollView {
@@ -187,7 +201,7 @@ struct ContentView: View {
                     .labLauncherBounds("viewport")
                     #endif
                     .onChange(of: state.searchText) { _, _ in
-                        if section == .worktrees { reader.scrollTo(section, anchor: .top) }
+                        reader.scrollTo(section, anchor: .top)
                     }
                 }
             }
@@ -214,7 +228,23 @@ struct ContentView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    @ViewBuilder
     private var launcherMode: some View {
+        // A saved Mac can restore the launcher before a route is available.
+        // Once connection fails there is no catalog request to finish loading.
+        if client.needsPairing || (client.current == nil && client.healthState.connectionError != nil && !client.isActivelyReconnecting) {
+            VStack(alignment: .leading, spacing: 12) {
+                compactEmptyView(client.needsPairing
+                    ? "Pair with your Mac to continue."
+                    : "Connect to your Mac to load this list.")
+                Button("Connection Settings") { activeSheet = .connection }
+            }
+        } else {
+            launcherContent
+        }
+    }
+
+    private var launcherContent: some View {
         VStack(alignment: .leading, spacing: 20) {
             if let feedback = state.feedback { feedbackBanner(feedback) }
             switch section {
@@ -231,14 +261,12 @@ struct ContentView: View {
                     state.worktreeSearchTerms.isEmpty ? "Your worktrees will appear here." : "No matching worktrees.")
             case .threads:
                 if let hostID = state.catalogHostID {
-                    searchField("Search threads or repos")
-                        .disabled(!client.isReady)
                     ThreadsLauncher(hostID: hostID).id(hostID).disabled(!client.isReady)
-                }
+                } else { LauncherLoadingRows(section: .threads) }
             case .running:
                 if let hostID = state.catalogHostID {
                     RunningLauncher(hostID: hostID).id(hostID)
-                }
+                } else { LauncherLoadingRows(section: .running) }
             case .frontends:
                 FrontendListView(hostID: state.catalogHostID).disabled(!client.isReady)
             }
@@ -250,7 +278,52 @@ struct ContentView: View {
         return widgetProject.hostID != client.current?.id
     }
 
+    private var searchPrompt: String? {
+        switch section {
+        case .repos: widgetProject == nil ? "Search repos" : nil
+        case .worktrees: "Search repos, branches or paths"
+        case .threads: "Search threads or repos"
+        case .running: "Search running sessions"
+        case .frontends: nil
+        }
+    }
+
+    private var refreshInProgress: Bool {
+        if refreshing.contains(section) { return true }
+        switch section {
+        case .repos: return state.repoState.requestID != nil
+        case .worktrees: return state.workspaceState.requestID != nil
+        case .threads: return state.threadState.requestID != nil
+        case .running, .frontends: return false
+        }
+    }
+
+    private func refresh(_ tab: LauncherSection, hostID: String) async {
+        guard refreshing.insert(tab).inserted else { return }
+        defer { refreshing.remove(tab) }
+        switch tab {
+        case .repos: await state.loadRepositories(hostID: hostID)
+        case .worktrees: await state.loadWorkspaces(hostID: hostID)
+        case .threads: await state.loadThreads(hostID: hostID)
+        case .running: await client.refreshSessions(hostID: hostID, force: true)
+        case .frontends: break
+        }
+    }
+
+    @ViewBuilder
     private var launchControls: some View {
+        if section == .threads {
+            HStack {
+                Spacer()
+                NewThreadMenu(hostID: state.catalogHostID ?? "")
+                    .id(state.catalogHostID).disabled(!client.isReady || state.catalogHostID == nil)
+            }
+        } else {
+            workspaceControls
+        }
+    }
+
+    private var workspaceControls: some View {
         HStack {
             Picker("Open with", selection: $state.selectedTool) {
                 ForEach(LaunchTarget.allCases) { target in Text(target.title).tag(target) }
@@ -268,11 +341,6 @@ struct ContentView: View {
                 let exitedTerminals = windows.terminalSessions.filter {
                     !$0.isRunning && windows.reference(for: $0.id)?.hostID == state.catalogHostID
                 }
-                Button("Refresh", systemImage: "arrow.clockwise") {
-                    guard let hostID = state.catalogHostID else { return }
-                    Task { await state.loadWorkspaces(hostID: hostID) }
-                }
-                .disabled(!client.isReady || state.isMutatingWorkspace || state.workspaceState.requestID != nil)
                 Menu("More", systemImage: "ellipsis") {
                     if !exitedTerminals.isEmpty {
                         Menu("Exited Terminals", systemImage: "terminal") {
@@ -297,8 +365,6 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 20) {
             if let widgetProject {
                 widgetProjectHeading(widgetProject)
-            } else {
-                searchField("Search repos")
             }
             if state.repoState.value?.githubUnavailable == true {
                 HStack {
@@ -382,22 +448,10 @@ struct ContentView: View {
     @ViewBuilder
     private func worktreeHeading(_ repo: String, count: Int, canCollapse: Bool) -> some View {
         let collapsed = collapsedRepos.contains(repo)
-        let heading = HStack(spacing: 10) {
-            if canCollapse {
-                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                    .font(.footnote).frame(width: 16).accessibilityHidden(true)
-            }
-            Text(repo).font(.headline).lineLimit(1).truncationMode(.middle)
-            Text(count, format: .number).font(.caption).foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: 44)
-        .padding(.horizontal, 12)
-        .background(.regularMaterial, in: AppCorners.compact)
-        .contentShape([.interaction, .hoverEffect], AppCorners.compact)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(repo), \(count) \(count == 1 ? "worktree" : "worktrees")")
-        .accessibilityAddTraits(.isHeader)
+        let heading = LauncherHeading(title: repo, count: count, collapsed: canCollapse ? collapsed : nil)
+            .background(.regularMaterial, in: AppCorners.compact)
+            .contentShape([.interaction, .hoverEffect], AppCorners.compact)
+            .accessibilityLabel("\(repo), \(count) \(count == 1 ? "worktree" : "worktrees")")
         if canCollapse {
             Button {
                 if collapsed { collapsedRepos.remove(repo) } else { collapsedRepos.insert(repo) }
@@ -411,12 +465,8 @@ struct ContentView: View {
 
     @ViewBuilder
     private func quickWorkspaceContent(_ workspaces: [WorkspaceSummary], emptyMessage: String) -> some View {
-        switch state.workspaceState {
-        case .idle, .loading:
-            compactLoadingView(title: "Loading worktrees...")
-        case .failure(let message):
-            compactFailureView(message: message)
-        case .loaded:
+        if let error = state.workspaceState.error { LauncherNotice(message: error, failure: true) }
+        if state.workspaceState.value != nil {
             if workspaces.isEmpty {
                 compactEmptyView(emptyMessage)
             } else {
@@ -440,6 +490,8 @@ struct ContentView: View {
                     }
                 }
             }
+        } else if state.workspaceState.error == nil {
+            LauncherLoadingRows(section: .worktrees)
         }
     }
 
@@ -456,22 +508,21 @@ struct ContentView: View {
         let row = WorkspaceRowView(workspace: workspace, selectedTool: tool,
                                    isBusy: state.busyWorkspaceID == workspace.id,
                                    sessionCount: sessionCount, lastKnown: !client.isReady)
-        HStack(spacing: 0) {
+        LauncherRow(enabled: client.isReady && workspace.existsOnDisk) {
+            projectSearchFocused = false
+            Task { await state.launch(workspace, action: .open(tool)) }
+        } label: {
+            row
+        } actions: {
             if client.isReady {
-                Button {
-                    projectSearchFocused = false
-                    Task { await state.launch(workspace, action: .open(tool)) }
-                } label: {
-                    row.launcherRowAction()
-                }
-                .buttonStyle(.plain)
-                .disabled(!workspace.existsOnDisk)
                 if let threadID = workspace.codexThreadId, let hostID = state.catalogHostID {
                     Button {
                         do { try windows.openThread(ThreadWindowTarget(hostID: hostID, provider: .codex, threadID: threadID)) }
                         catch { state.feedback = LaunchFeedback(message: error.localizedDescription, style: .error) }
                     } label: {
-                        Image(systemName: "bubble.left").frame(width: 48, height: 48)
+                        Image(systemName: "bubble.left").frame(width: 44, height: 44)
+                            .contentShape([.interaction, .hoverEffect], Circle())
+                            .hoverEffect(.highlight)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Open saved Codex chat for \(name)")
@@ -491,22 +542,15 @@ struct ContentView: View {
                         Task { await state.archive(workspace) }
                     }
                 }
-            } else {
-                row
             }
         }
         .disabled(state.isMutatingWorkspace)
-        .modifier(LauncherRowSurface(interactive: false))
     }
 
     @ViewBuilder
     private var quickRepoContent: some View {
-        switch state.repoState {
-        case .idle, .loading:
-            compactLoadingView(title: "Loading repos...")
-        case .failure(let message):
-            compactFailureView(message: message)
-        case .loaded:
+        if let error = state.repoState.error { LauncherNotice(message: error, failure: true) }
+        if state.repoState.value != nil {
             let quickRepos = matchingRepos
 
             if quickRepos.isEmpty {
@@ -515,28 +559,19 @@ struct ContentView: View {
             } else {
                 LazyVStack(spacing: 10) {
                     ForEach(quickRepos) { repo in
-                        HStack(spacing: 0) {
-                            Button {
-                                projectSearchFocused = false
-                                Task {
-                                    await state.launch(repo)
-                                }
-                            } label: {
-                                RepoRowView(
-                                    repo: repo,
-                                    hostID: state.catalogHostID,
-                                    isBusy: state.busyRepoID == repo.id,
-                                    selectedTool: state.selectedTool
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .hoverEffectDisabled()
-                            .disabled(state.isMutatingWorkspace)
-                        }
-                        .modifier(LauncherRowSurface())
+                        LauncherRow {
+                            projectSearchFocused = false
+                            Task { await state.launch(repo) }
+                        } label: {
+                            RepoRowView(repo: repo, hostID: state.catalogHostID,
+                                        isBusy: state.busyRepoID == repo.id, selectedTool: state.selectedTool)
+                        } actions: {}
+                        .disabled(state.isMutatingWorkspace)
                     }
                 }
             }
+        } else if state.repoState.error == nil {
+            LauncherLoadingRows(section: .repos)
         }
     }
 
@@ -585,31 +620,10 @@ struct ContentView: View {
         }
     }
 
-    private func compactLoadingView(title: String) -> some View {
-        HStack(spacing: 10) {
-            ProgressView()
-
-            Text(title)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-    }
-
-    private func compactFailureView(message: String) -> some View {
-        Text(message)
-            .font(.footnote)
-            .foregroundStyle(.orange)
-            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-    }
-
     private func compactEmptyView(_ message: String) -> some View {
-        Text(message)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+        LauncherNotice(message: message)
             #if LAUNCHER_LAB
             .labLauncherBounds("empty")
             #endif
-            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
     }
 }

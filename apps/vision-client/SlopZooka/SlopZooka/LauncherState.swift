@@ -23,9 +23,15 @@ final class LauncherState: ObservableObject {
          workspaces: RecentWorkspacesResponse, threads: ThreadCatalog) {
         self.client = client
         catalogHostID = hostID
-        repoState = .loaded(repositories)
-        workspaceState = .loaded(workspaces)
-        threadState = .loaded(threads)
+        if client.loading {
+            repoState = .loading(UUID(), previous: nil)
+            workspaceState = .loading(UUID(), previous: nil)
+            threadState = .loading(UUID(), previous: nil)
+        } else {
+            repoState = .loaded(repositories)
+            workspaceState = .loaded(workspaces)
+            threadState = .loaded(threads)
+        }
     }
     #endif
 
@@ -35,12 +41,18 @@ final class LauncherState: ObservableObject {
         client.onConnected = { [weak self] target in
             guard let self else { return }
             self.catalogTask?.cancel()
+            // A Mac can reconnect on a new transport revision. A different
+            // endpoint can also advertise the same ID and must start clean.
+            let endpoint = self.client.catalogEndpoint
+            if self.catalogHostID != target.id || self.catalogEndpoint != endpoint || self.client.needsPairing {
+                self.availableOwners = []
+                self.ownersUnavailable = false
+                self.repoState = .idle
+                self.workspaceState = .idle
+                self.threadState = .idle
+            }
+            self.catalogEndpoint = endpoint
             self.catalogHostID = target.id
-            self.availableOwners = []
-            self.ownersUnavailable = false
-            self.repoState = .idle
-            self.workspaceState = .idle
-            self.threadState = .idle
             self.feedback = nil
             guard !self.client.needsPairing else { return }
             self.catalogTask = Task { [weak self] in
@@ -53,6 +65,7 @@ final class LauncherState: ObservableObject {
         }
     }
     deinit { catalogTask?.cancel() }
+    private var catalogEndpoint: URL?
     private var catalogTask: Task<Void, Never>?
     var recentRepos: [RecentRepoSummary] { repoState.value?.repos ?? [] }
     var recentWorkspaces: [WorkspaceSummary] { workspaceState.value?.workspaces ?? [] }
@@ -147,7 +160,14 @@ final class LauncherState: ObservableObject {
     ) async -> Value? {
         guard !Task.isCancelled, let target = client.current, target.id == hostID else { return nil }
         let requestID = UUID()
-        self[keyPath: state] = .loading(requestID)
+        let previous = self[keyPath: state].value
+        self[keyPath: state] = .loading(requestID, previous: previous)
+        defer {
+            // A cancelled view task must not leave the refresh control spinning.
+            if self[keyPath: state].requestID == requestID {
+                self[keyPath: state] = previous.map(CatalogState.loaded) ?? .idle
+            }
+        }
         do {
             let result = try await fetch(hostID)
             guard !Task.isCancelled, target == client.current, self[keyPath: state].requestID == requestID else { return nil }
@@ -155,7 +175,7 @@ final class LauncherState: ObservableObject {
             return result
         } catch {
             guard !Task.isCancelled, target == client.current, self[keyPath: state].requestID == requestID else { return nil }
-            self[keyPath: state] = .failure(error.localizedDescription)
+            self[keyPath: state] = .failure(error.localizedDescription, previous: previous)
             return nil
         }
     }

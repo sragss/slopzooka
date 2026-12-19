@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { startBonjourAdvertiser } from "../src/bonjour.js";
+import {
+  SLOPZOOKA_BONJOUR_TYPE,
+  startBonjourAdvertiser,
+} from "../src/bonjour.js";
 import type { Logger } from "../src/logger.js";
 import { PRODUCT_VERSION } from "../src/product.js";
 
@@ -86,7 +89,7 @@ test(
     );
     const lookup = spawn(
       "/usr/bin/dns-sd",
-      ["-L", context.name, "_slopzooka._tcp", "local."],
+      ["-L", context.name, `_${SLOPZOOKA_BONJOUR_TYPE}._tcp`, "local."],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
     let output = "";
@@ -136,7 +139,7 @@ test(
   async (t) => {
     const context = fixture();
     const script = `
-    import { startBonjourAdvertiser } from ${JSON.stringify(new URL("../src/bonjour.ts", import.meta.url).href)};
+    import { SLOPZOOKA_BONJOUR_TYPE, startBonjourAdvertiser } from ${JSON.stringify(new URL("../src/bonjour.ts", import.meta.url).href)};
     const log = (message) => console.log(message);
     startBonjourAdvertiser({
       name: ${JSON.stringify(context.name)}, hostId: ${JSON.stringify(context.hostId)}, port: 7777,

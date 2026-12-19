@@ -14,7 +14,14 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import MarkdownIt from "markdown-it";
 import { ServiceError } from "./errors.js";
+import { imageExtension } from "./thread-images.js";
+import {
+  isWorkspaceImagePath,
+  workspaceImagePrefix,
+  workspaceImageReference,
+} from "./thread-image-reference.js";
 import {
   isWorkspaceVisualizationPath,
   workspaceVisualizationPrefix,
@@ -22,6 +29,7 @@ import {
 import {
   validThreadImageId,
   type ThreadArtifact,
+  type ThreadItem,
   type ThreadSummary,
 } from "../../../packages/protocol/src/threads.js";
 
@@ -55,7 +63,7 @@ const unavailable = () =>
 async function resolveArtifact(
   thread: ThreadSummary,
   reference: unknown,
-  allowWorkspacePreview = false,
+  workspaceKind?: "visualization" | "image",
 ): Promise<{ file: string; info: Stats }> {
   if (
     thread.provider !== "codex" ||
@@ -79,12 +87,15 @@ async function resolveArtifact(
     if (!inside(base, thread.cwd)) throw unavailable();
     requested = path.join(thread.cwd, ...parts);
   } else if (
-    allowWorkspacePreview &&
-    reference.startsWith(workspaceVisualizationPrefix) &&
-    isWorkspaceVisualizationPath(
-      reference.slice(workspaceVisualizationPrefix.length),
-    ) &&
-    path.isAbsolute(thread.cwd)
+    path.isAbsolute(thread.cwd) &&
+    ((workspaceKind === "visualization" &&
+      reference.startsWith(workspaceVisualizationPrefix) &&
+      isWorkspaceVisualizationPath(
+        reference.slice(workspaceVisualizationPrefix.length),
+      )) ||
+      (workspaceKind === "image" &&
+        reference.startsWith(workspaceImagePrefix) &&
+        isWorkspaceImagePath(reference.slice(workspaceImagePrefix.length))))
   ) {
     base = path.resolve(thread.cwd);
     requested = path.join(base, ...parts.slice(1));
@@ -156,6 +167,41 @@ async function readStableFile(file: string, expected: Stats): Promise<Buffer> {
   } finally {
     await handle.close();
   }
+}
+
+const imageMarkdown = new MarkdownIt({ html: false });
+
+export async function workspaceThreadImage(
+  thread: ThreadSummary,
+  reference: string,
+  items: ThreadItem[],
+): Promise<ThreadArtifact> {
+  // Only a Markdown image token in assistant output grants access. Links, code
+  // samples, tool output and user messages must never grant file permissions.
+  const mentioned = items.some(
+    (item) =>
+      (item.kind === "answer" || item.kind === "commentary") &&
+      item.text.includes("![") &&
+      imageMarkdown
+        .parse(item.text, {})
+        .some((block) =>
+          block.children?.some(
+            (token) =>
+              token.type === "image" &&
+              workspaceImageReference(
+                thread,
+                String(token.attrGet("src") ?? ""),
+              ) === reference,
+          ),
+        ),
+  );
+  if (!mentioned) throw unavailable();
+  const { file, info } = await resolveArtifact(thread, reference, "image");
+  const bytes = await readStableFile(file, info);
+  const type = types[path.extname(file).toLowerCase()]!;
+  const extension = imageExtension(bytes);
+  if (!extension || types["." + extension] !== type) throw unavailable();
+  return { name: path.basename(file), type, base64: bytes.toString("base64") };
 }
 
 const pendingThumbnails = new Map<string, Promise<ThreadArtifact>>();
@@ -562,7 +608,7 @@ export async function threadArtifact(
   const { file, info } = await resolveArtifact(
     thread,
     reference,
-    allowWorkspacePreview,
+    allowWorkspacePreview ? "visualization" : undefined,
   );
   const type = types[path.extname(file).toLowerCase()]!;
   if (allowWorkspacePreview && info.size > maxTextBytes) throw unavailable();

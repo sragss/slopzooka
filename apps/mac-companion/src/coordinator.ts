@@ -144,6 +144,30 @@ function modelFailure(message: string) {
   };
 }
 
+// Only the dedicated Dev installation may inherit the opt-in development
+// profile. A broken or unreadable override must never select another account.
+export async function coordinatorConfigFile(
+  home: string,
+  override: string | undefined,
+  devUserHome?: string,
+): Promise<string> {
+  if (override !== undefined) return override;
+  const local = path.join(home, "coordinator.json");
+  if (devUserHome && home === path.join(devUserHome, ".slopzooka-dev")) {
+    try {
+      await fs.lstat(local);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+        return path.join(
+          devUserHome,
+          ".slopzooka/coordinator-development/config.json",
+        );
+      // Let the normal configuration reader report the local error.
+    }
+  }
+  return local;
+}
+
 /** Replaceable reasoning state. Resource/session/window ownership stays in existing services. */
 export class Coordinator {
   private closed = false;
@@ -188,6 +212,14 @@ export class Coordinator {
       );
       return config;
     })());
+  }
+  async configured(): Promise<boolean> {
+    try {
+      await this.configure();
+      return true;
+    } catch {
+      return false;
+    }
   }
   private async workers(clientId: string) {
     return (

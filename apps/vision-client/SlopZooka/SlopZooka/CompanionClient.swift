@@ -17,7 +17,20 @@ final class CompanionClient: NSObject, ObservableObject {
     private let log: AppLog
     private var diagnosticsPoll: Task<Void, Never>?
     private var sendingDiagnostics = false
+    // Only repeated background reads participate. A route replacement gets its own
+    // gate so a stalled old connection cannot delay a newly paired Mac.
+    private final class PollRecovery {
+        var retryAt: ContinuousClock.Instant?
+        var delay: Duration = .milliseconds(500)
+        var probe: Task<Void, Error>?
+
+        func failed() {
+            retryAt = .now + delay
+            delay = min(delay * 2, .seconds(4))
+        }
+    }
     private struct Route: Equatable {
+        let recovery = PollRecovery()
         let endpoint: URL
         let revision: UUID
         let health: CompanionHealthResponse
@@ -79,6 +92,8 @@ final class CompanionClient: NSObject, ObservableObject {
     @Published private(set) var establishedHostID: String?
     @Published private var reconnectingCheck = false
     @Published private var recoveryProbe: UUID?
+    @Published private var sessionSnapshots: Set<String> = []
+    @Published private var sessionErrors: [String: String] = [:]
     @Published private var frontendCatalogs: [String: FrontendCatalog] = [:]
     var onRouteRetiring: ((String) -> Void)?
     var onConnected: ((ConnectedHost) -> Void)?
@@ -119,6 +134,7 @@ final class CompanionClient: NSObject, ObservableObject {
     }
     var normalizedHost: String { host.trimmingCharacters(in: .whitespacesAndNewlines) }
     var health: CompanionHealthResponse? { currentRoute?.health }
+    var catalogEndpoint: URL? { currentRoute?.remoteEndpoint }
     func pairedHost(_ id: String) -> ConnectedHost? {
         guard let route = routes[id], route.paired else { return nil }
         return ConnectedHost(id: id, revision: route.revision)
@@ -220,6 +236,8 @@ final class CompanionClient: NSObject, ObservableObject {
         guard health.protocolVersion == 1 else {
             throw CompanionError(message: "Update the companion and headset app together")
         }
+        sessionSnapshots.remove(health.hostId)
+        sessionErrors[health.hostId] = nil
         frontendCatalogs.removeValue(forKey: health.hostId)
         refreshingFrontends.removeValue(forKey: health.hostId)
         selection = UUID()
@@ -268,6 +286,8 @@ final class CompanionClient: NSObject, ObservableObject {
                 log.info("connection.retired", ["hostId": id, "routeRevision": route.revision.uuidString, "connectionMethod": route.method.rawValue])
                 route.transport?.stop()
             }
+            sessionSnapshots.remove(id)
+            sessionErrors[id] = nil
             frontendCatalogs.removeValue(forKey: id)
             refreshingFrontends.removeValue(forKey: id)
             frontendPolls.removeValue(forKey: id)?.cancel()
@@ -648,12 +668,28 @@ final class CompanionClient: NSObject, ObservableObject {
             if refreshingSessions[id]?.request == request { refreshingSessions[id] = nil }
             if recoveryProbe == request { recoveryProbe = nil }
         }
-        if let sessions = try? await sessions(hostID: id) {
+        do {
+            let sessions = try await sessions(hostID: id)
             guard !Task.isCancelled, routes[id]?.revision == target.revision,
                 hostID != nil || (current == target && selection == attempt),
                 refreshingSessions[id]?.request == request else { return }
             await onSessionSnapshot?(sessions, target)
+            guard routes[id]?.revision == target.revision, refreshingSessions[id]?.request == request else { return }
+            if sessionErrors[id] != nil { sessionErrors[id] = nil }
+            if !sessionSnapshots.contains(id) { sessionSnapshots.insert(id) }
+        } catch {
+            guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled,
+                  routes[id]?.revision == target.revision, refreshingSessions[id]?.request == request,
+                  hostID != nil || (current == target && selection == attempt) else { return }
+            if sessionErrors[id] != error.localizedDescription { sessionErrors[id] = error.localizedDescription }
         }
+    }
+
+    func sessionLoadError(for hostID: String) -> String? { sessionErrors[hostID] }
+    func hasSessionSnapshot(for hostID: String) -> Bool { sessionSnapshots.contains(hostID) }
+
+    func hasFrontendCatalog(for hostID: String?) -> Bool {
+        hostID.flatMap { frontendCatalogs[$0] } != nil
     }
 
     func frontends(for hostID: String?) -> FrontendCatalog {
@@ -669,7 +705,7 @@ final class CompanionClient: NSObject, ObservableObject {
         refreshingFrontends[hostID] = requestID
         defer { if refreshingFrontends[hostID] == requestID { refreshingFrontends.removeValue(forKey: hostID) } }
         do {
-            let catalog: FrontendCatalog = try await request(hostID: hostID, path: "/api/frontends")
+            let catalog: FrontendCatalog = try await pollRead(hostID: hostID, path: "/api/frontends")
             guard !Task.isCancelled, routes[hostID] == route, refreshingFrontends[hostID] == requestID else { return }
             if frontendCatalogs[hostID] != catalog { frontendCatalogs[hostID] = catalog }
             // Recovery still runs on unchanged catalogs; a prior resolve may
@@ -677,13 +713,14 @@ final class CompanionClient: NSObject, ObservableObject {
             onFrontendSnapshot?(hostID)
         } catch {
             guard !Task.isCancelled, routes[hostID] == route, refreshingFrontends[hostID] == requestID else { return }
-            let failed = FrontendCatalog(frontends: frontends(for: hostID).frontends, warning: error.localizedDescription)
+            let previous = frontends(for: hostID)
+            let failed = FrontendCatalog(windows: previous.windows, frontends: previous.frontends, warning: error.localizedDescription)
             if frontendCatalogs[hostID] != failed { frontendCatalogs[hostID] = failed }
         }
     }
 
     func sessions(hostID: String) async throws -> HostSessionsResponse {
-        try await request(hostID: hostID, path: "/api/sessions")
+        try await pollRead(hostID: hostID, path: "/api/sessions")
     }
     func repositories(hostID: String) async throws -> RecentReposResponse {
         try await request(hostID: hostID, path: "/api/repos/recent?limit=30")
@@ -725,7 +762,7 @@ final class CompanionClient: NSObject, ObservableObject {
         if !after.isEmpty { query.append(URLQueryItem(name: "after", value: after)) }
         components.queryItems = query
         guard let path = components.string else { throw URLError(.badURL) }
-        return try await request(hostID: target.hostID, path: path, timeout: 30)
+        return try await pollRead(hostID: target.hostID, path: path, timeout: 30)
     }
     func threadHistory(_ target: ThreadWindowTarget, cursor: String) async throws -> ThreadHistoryPage {
         var components = URLComponents()
@@ -966,6 +1003,45 @@ final class CompanionClient: NSObject, ObservableObject {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         return request
+    }
+
+    /// After a transport outage, one lightweight check admits every waiting
+    /// thread and launcher poll. Never queue or replay a mutation here.
+    private func pollRead<T: Decodable>(hostID: String, path: String, timeout: TimeInterval = 20) async throws -> T {
+        let route = try route(for: hostID)
+        let recovery = route.recovery
+        if let retryAt = recovery.retryAt {
+            if recovery.probe == nil {
+                recovery.probe = Task {
+                    defer { recovery.probe = nil }
+                    do {
+                        try await Task.sleep(until: retryAt, clock: .continuous)
+                        guard routes[hostID] == route else { throw URLError(.cancelled) }
+                        let health: CompanionHealthResponse = try await request(
+                            base: route.endpoint, transport: route.transport, path: "/health", hostID: hostID, timeout: 4)
+                        guard routes[hostID] == route else { throw URLError(.cancelled) }
+                        guard health.hostId == hostID, health.protocolVersion == route.health.protocolVersion,
+                              (health.devBuild != nil) == (route.health.devBuild != nil) else {
+                            throw CompanionError(message: "Reconnect to the selected Mac.")
+                        }
+                        recovery.retryAt = nil
+                        recovery.delay = .milliseconds(500)
+                    } catch {
+                        recovery.failed()
+                        throw error
+                    }
+                }
+            }
+            try await recovery.probe?.value
+        }
+        try Task.checkCancellation()
+        guard routes[hostID] == route else { throw URLError(.cancelled) }
+        do {
+            return try await request(hostID: hostID, path: path, timeout: timeout)
+        } catch let error as URLError {
+            if error.code != .cancelled, !Task.isCancelled, recovery.retryAt == nil { recovery.failed() }
+            throw error
+        }
     }
 
     private func request<T: Decodable>(

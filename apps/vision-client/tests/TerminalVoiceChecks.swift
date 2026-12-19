@@ -96,6 +96,82 @@ struct TerminalVoiceChecks {
                 try await withCheckedThrowingContinuation { reply = $0 }
             })
 
+        voice.beginHold("a", mode: .thread)
+        await until { capture.state == .listening }
+        capture.transcript = "before"
+        available.remove("a")
+        voice.connectionChanged("a", available: false)
+        precondition(voice.heldTargetID == "a" && capture.state == .listening)
+        let beforeRotation = capture.starts
+        capture.finish("before")
+        await until { capture.starts > beforeRotation && capture.state == .listening }
+        capture.transcript = "during"
+        available.insert("a")
+        voice.connectionChanged("a", available: true)
+        precondition(commands.isEmpty && voice.error == nil)
+        voice.endHold("a")
+        capture.finish("during and after")
+        await until { reply != nil }
+        precondition(commands.count == 1 && commands[0].text == "before during and after" && commands[0].targetID == "a")
+        reply!.resume(); reply = nil
+        await until { voice.mode == nil }
+        commands.removeAll()
+        print("PASS: a held mic survives an outage and recognition rotation without switching destinations")
+
+        voice.beginTerminalHold("a")
+        await until { capture.state == .listening }
+        available.remove("a")
+        voice.connectionChanged("a", available: false)
+        voice.endTerminalHold("a")
+        precondition(capture.state == .finishing)
+        available.insert("a")
+        voice.connectionChanged("a", available: true)
+        voice.beginTerminalHold("a")
+        capture.finish("delayed final")
+        await until { capture.state == .listening }
+        precondition(voice.heldTargetID == "a" && voice.transcript == "delayed final")
+        precondition(voice.error == nil && voice.sendDeadline == nil && commands.isEmpty)
+        voice.stop()
+        print("PASS: a new hold after reconnect resumes even before the offline release finishes transcription")
+
+        // A Dev host restart can interrupt a hold in A before a press in B.
+        voice.beginHold("a", mode: .thread)
+        await until { capture.state == .listening }
+        capture.transcript = "draft in a"
+        available.remove("a")
+        voice.connectionChanged("a", available: false)
+        voice.endHold("a")
+        available.insert("a")
+        voice.connectionChanged("a", available: true)
+        capture.finish("draft in a")
+        precondition(commands.isEmpty && voice.sendDeadline == nil && voice.transcript == "draft in a")
+        voice.beginHold("b", mode: .thread)
+        precondition(voice.targetID == "b" && !voice.hasText, "A paused draft must not block another microphone")
+        await until { capture.state == .listening }
+        voice.endHold("a")
+        precondition(voice.heldTargetID == "b" && capture.state == .listening)
+        capture.transcript = "only b"
+        voice.endHold("b")
+        capture.finish("only b")
+        await until { reply != nil }
+        precondition(commands.last?.text == "only b" && commands.last?.targetID == "b")
+        reply!.resume(); reply = nil
+        await until { voice.mode == nil }
+        voice.beginHold("a", mode: .thread)
+        await until { capture.state == .listening }
+        precondition(voice.transcript == "draft in a" && commands.count == 1)
+        voice.targetUnavailable("a")
+        voice.beginTerminalHold("b")
+        await until { capture.state == .listening }
+        precondition(voice.pausedDraft("a", mode: .thread) == "draft in a")
+        precondition(voice.pausedDraft("a", mode: .terminal) == nil)
+        voice.cancelWindowDraft("a", mode: .thread)
+        precondition(voice.pausedDraft("a", mode: .thread) == nil)
+        precondition(voice.heldTargetID == "b" && capture.state == .listening && commands.count == 1)
+        voice.stop()
+        commands.removeAll()
+        print("PASS: a paused thread keeps its own draft while another thread records and sends")
+
         voice.beginTerminalHold("a")
         await until { capture.state == .listening }
         precondition(!capture.finishOnPause)
@@ -335,10 +411,62 @@ struct TerminalVoiceChecks {
         precondition(reviewed.count == 1 && commands.count == commandCount, "Closing the sheet cannot submit a report")
         print("PASS: report dictation shares one microphone, holds pauses, preserves terminal drafts, and only produces a local review")
 
+        await checkDraftRestoration()
         await checkRecognitionContinuity()
         await checkHoldCountdown()
         await checkRegrab()
         await checkReleaseDuringPreparation()
+    }
+
+    @MainActor
+    private static func checkDraftRestoration() async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var commands: [TerminalVoiceCommand] = []
+        func launch(_ capture: FakeSpeechCapture, host: String = "mac") -> TerminalVoiceController {
+            TerminalVoiceController(capture: capture, draftDirectory: directory, waitBeforeSend: {},
+                isAvailable: { _, _ in true }, rename: { _, _, _ in preconditionFailure() },
+                hostID: { _ in host }, deliver: { command in
+                    commands.append(command)
+                    throw URLError(.timedOut)
+                })
+        }
+
+        // An in-place install can kill the process while the gesture is still down.
+        // Never rely on a release, final recognition result, or background callback.
+        let first = FakeSpeechCapture()
+        var original: TerminalVoiceController? = launch(first)
+        original?.beginHold("one", mode: .thread)
+        await until { first.state == .listening }
+        first.receive("first hypothesis")
+        first.receive("corrected words")
+        original = nil
+        let second = FakeSpeechCapture()
+        let restored = launch(second)
+        precondition(restored.pausedDraft("one", mode: .thread) == "corrected words")
+        precondition(restored.pausedDraft("one", mode: .terminal) == nil)
+        precondition(launch(FakeSpeechCapture(), host: "another").pausedDraft("one", mode: .thread) == nil)
+        precondition(restored.mode == nil && restored.sendDeadline == nil && second.starts == 0 && commands.isEmpty)
+        restored.beginTerminalHold("two")
+        await until { second.state == .listening }
+        second.receive("separate terminal")
+        let third = FakeSpeechCapture()
+        let next = launch(third)
+        precondition(next.pausedDraft("two", mode: .terminal) == "separate terminal")
+        next.cancelWindowDraft("two", mode: .terminal)
+        precondition(launch(FakeSpeechCapture()).pausedDraft("two", mode: .terminal) == nil)
+        next.beginHold("one", mode: .thread)
+        await until { third.state == .listening }
+        precondition(next.transcript == "corrected words")
+        third.receive("plus more")
+        next.endHold("one")
+        third.finish("plus more")
+        await until { next.needsRetry }
+        precondition(commands.count == 1 && commands.first?.text == "corrected words plus more")
+        let afterSend = launch(FakeSpeechCapture())
+        precondition(afterSend.pausedDraft("one", mode: .thread) == nil && afterSend.mode == nil,
+            "A command that might have reached the Mac must never return as a fresh draft")
+        print("PASS: replacement restores only unsubmitted text by Mac and window, with explicit append or discard")
     }
 
     @MainActor

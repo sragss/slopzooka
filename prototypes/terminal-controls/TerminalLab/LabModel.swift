@@ -207,6 +207,7 @@ final class LabModel {
 
     private func updateSession(_ state: SessionState) {
         session = state
+        if state.acceptsControls { voice.connectionChanged(Self.terminalID, available: true) }
         if !state.acceptsControls {
             focusedKeyboard = false
             if voice.targetID == Self.reviewID {
@@ -214,7 +215,7 @@ final class LabModel {
                 voice.targetUnavailable(Self.reviewID)
             }
             if voice.mode != .rename || !canRename {
-                voice.targetUnavailable(Self.terminalID)
+                voice.connectionChanged(Self.terminalID, available: false)
             }
         }
     }

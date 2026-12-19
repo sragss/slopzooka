@@ -9,12 +9,20 @@ class ThreadRendererFixture: NSObject, WKScriptMessageHandlerWithReply {
     private var controls: [String: String] = [:]
     var awaitingInitialSnapshot = true
     var hasOlderTurns = false
+    var insertLiveBlocks = false
     var updated = false
     var unavailable = false
     var saved = false
     var provider = "codex"
     var sentOptions: [String: String]?
+    var questions: [[String: Any]] = [
+        ["id": "choice", "title": "How should older messages load?",
+         "options": [["label": "Automatic"], ["label": "Button"]], "allowOther": true]
+    ]
     var questionRequests: [(id: String, answers: [ThreadQuestionAnswer])] = []
+    var workspaceImageReads = 0
+    var failFirstImageRead = false
+    var moreAnswerText = false
     var seen: [(String, String)] = []
 
     func makeWindow(micClearance: Int) -> (WebKitTestWindow, WKWebView) {
@@ -40,6 +48,10 @@ class ThreadRendererFixture: NSObject, WKScriptMessageHandlerWithReply {
             replyHandler(nil, "invalid message"); return
         }
         seen.append((action, body["text"] ?? body["turnId"] ?? body["after"] ?? body["id"] ?? body["name"] ?? ""))
+        if action == "composer-draft" {
+            replyHandler("null", nil)
+            return
+        }
         if action == "models" {
             replyHandler(#"{"models":[{"id":"fixture-model","label":"Fixture Model","isDefault":true,"efforts":["low","high"],"defaultEffort":"low"}]}"#, nil)
             return
@@ -102,7 +114,20 @@ class ThreadRendererFixture: NSObject, WKScriptMessageHandlerWithReply {
             replyHandler(##"{"name":"daily.md","type":"text/markdown","text":"# Day preview"}"##, nil)
             return
         }
-        if action == "artifact", let reference = body["reference"], reference.hasPrefix("viewed") {
+        if action == "artifact", let reference = body["reference"], reference.hasPrefix("workspace-image/") {
+            guard reference == "workspace-image/.build/launcher-review/compare-threads.png",
+                  body["turnId"] == "turn", body["itemId"] == "answer" else {
+                replyHandler(nil, "Unexpected workspace image")
+                return
+            }
+            workspaceImageReads += 1
+            if failFirstImageRead && workspaceImageReads == 1 {
+                replyHandler(nil, "Preview unavailable")
+                return
+            }
+        }
+        if action == "artifact", let reference = body["reference"],
+           reference.hasPrefix("viewed") || reference.hasPrefix("workspace-image/") {
             replyHandler(#"{"name":"fixture.png","type":"image/png","base64":"iVBORw0KGgoAAAANSUhEUgAAABAAAAAKCAIAAAAy3EnLAAAAMklEQVR4nGNYsOU2SYhhOGgITJmIjLAqQlaArgFTD5osFg3IejClsGuA6MEqjlMDLgQAeA8jMAJAmuUAAAAASUVORK5CYII="}"#, nil)
             return
         }
@@ -114,9 +139,9 @@ class ThreadRendererFixture: NSObject, WKScriptMessageHandlerWithReply {
             replyHandler(nil, "fixture connection dropped")
             return
         }
-        let revision = saved ? "history:3" : updated ? "fixture:2" : hasOlderTurns ? "fixture:older" : "fixture:1"
+        let revision = saved ? "history:3" : moreAnswerText ? "fixture:more" : updated ? "fixture:2" : hasOlderTurns ? "fixture:older" : "fixture:1"
         if body["after"] == revision { replyHandler("{}", nil); return }
-        let active: [[String: Any]] = [
+        var active: [[String: Any]] = [
             ["id": "prompt", "kind": "prompt", "text": "Check the release notes against the changes and send me the review.", "sources": [["id":"prompt:source:0", "name":"notes.png"]]],
             ["id": "delegation", "kind": "prompt",
                 "text": String(repeating: "Review the thread changes and write a short summary. ", count: 12) + "<b>Literal text</b>",
@@ -140,19 +165,27 @@ class ThreadRendererFixture: NSObject, WKScriptMessageHandlerWithReply {
                 "icon": ["kind": "app", "id": "connector_fixture", "name": "Gmail"]],
             ["id": "send-two", "kind": "activity", "label": "Tool", "text": "gmail.send_email",
                 "icon": ["kind": "app", "id": "connector_fixture", "name": "Gmail"]]]
+        if insertLiveBlocks && hasOlderTurns {
+            active.insert(contentsOf: [
+                ["id": "live-text", "kind": "commentary", "text": "Checking the diff."],
+                ["id": "live-tool", "kind": "activity", "label": "Command", "text": "git status", "activeLabel": "Checking status"]
+            ], at: active.firstIndex { $0["id"] as? String == "summary-mail" }!)
+        }
         let items = active + (updated ? [
             ["id": "summary-tracker", "kind": "summary", "text": "Updating the tracker", "completedLabel": "Updated the tracker"],
             ["id": "write-tracker", "kind": "activity", "label": "Files", "text": "tracker.md"],
             ["id": "browser-completion", "kind": "activity", "label": "Browser", "text": "Checked the <Overview> tab"],
             ["id": "answer", "kind": "answer",
             "text": "I checked the release notes against the changes. The reconnect behavior is covered, and the remaining headset check is called out in the review.\n\n## Release review\n\n| Project | State | Checks |\n| --- | :---: | ---: |\n| Companion | Ready | 8 |\n\n$$\n\\sqrt{12}\n$$\n\n```sh\ngit diff --stat\n```\n\n[Open the report](https://example.com/report)\n\nSee [Daily notes](/workspace/slopzooka/outputs/daily.md).\n\n<script>throw 1</script> ![image](https://example.com/image.png)\n\n" +
+                "![Threads before and after](</workspace/slopzooka/.build/launcher-review/compare-threads.png>)\n\n" +
+                (moreAnswerText ? "Finished checking.\n\n" : "") +
+                "![Private](/workspace/other/.build/launcher-review/private.png)\n\n" +
                 "\u{E200}visualize\u{E202}{\"path\":\"/workspace/slopzooka/work/header-options.html\"}\u{E201}"]] : [])
         var snapshot: [String: Any] = [
             "thread": ["provider": provider, "id": "fixture", "title": "Review the release notes", "cwd": "/workspace/slopzooka", "updatedAt": 1, "canResumeTerminal": true],
             "revision": revision, "turns": [["id": "turn", "state": updated && !saved ? "completed" : "running", "items": items, "startedAt": Date().timeIntervalSince1970 * 1000 - 24_000, "durationMs": 24_000]],
             "approvals": [], "busy": !updated, "canSend": !saved, "canEnableWriting": saved, "canAttachImages": !saved,
-            "questions": [["id": "question-fixture", "questions": [["id": "choice", "title": "How should older messages load?",
-                "options": [["label": "Automatic"], ["label": "Button"]], "allowOther": true]]]]]
+            "questions": [["id": "question-fixture", "questions": questions]]]
         if hasOlderTurns { snapshot["hasOlderTurns"] = true }
         let data = try! JSONSerialization.data(withJSONObject: ["snapshot": snapshot])
         let native = try! JSONDecoder().decode(ThreadUpdate.self, from: data)
@@ -170,8 +203,10 @@ class ThreadRendererFixture: NSObject, WKScriptMessageHandlerWithReply {
 
     func submitQuestion(_ view: WKWebView, loadOlder: Bool = false) async throws {
         _ = try await view.evaluateJavaScript("""
-        document.querySelectorAll('.question-option')[1].click();
-        document.querySelector('.question-send').click();
+        const choice = document.querySelectorAll('.question-option')[1];
+        choice.click();
+        if (!choice.disabled) throw Error('Expected choice to submit immediately');
+        choice.click();
         if (\(loadOlder)) document.querySelector('#load-older').click();
         0
         """)

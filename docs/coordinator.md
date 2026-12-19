@@ -146,6 +146,29 @@ reset, disconnect, or 60 seconds idle between calls. A competing native tool cal
 receives a busy result; after an idle expiry the worker must reset and observe
 again. Human input and other applications operate outside this mechanism.
 
+### Dev rolls
+
+SlopZooka Dev checks these locations in order on startup, including when
+opened from Finder.
+
+1. `SLOPZOOKA_COORDINATOR_CONFIG`, if set in the launch environment.
+2. `~/.slopzooka-dev/coordinator.json`, if present.
+3. `~/.slopzooka/coordinator-development/config.json`, the development profile
+   used by the Mac smoke checks.
+
+Dev reads the selected file in place. A broken override stays selected so
+you can fix it without accidentally switching accounts. Dev never falls back
+to the production `~/.slopzooka/coordinator.json`. If you need to set up Ask,
+create one of the two development files with the fields and permissions above,
+then rerun `pnpm dev:roll --mac`.
+
+The roll reports **Ask SlopZooka configured** when the settings pass validation
+and the retained service supports workers. This check sends no model request.
+If `devAsk` in Dev health is `unconfigured`, check the selected file and its
+permissions. If it is `service-unavailable`, keep active sessions running and
+follow the [service update instructions](../CONTRIBUTING.md#rolling-with-work-in-flight)
+after work drains.
+
 ## Current limits
 
 - Speech uses the existing terminal capture and hold-to-talk UX. GPT Realtime,

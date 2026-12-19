@@ -1,7 +1,7 @@
 import MarkdownIt from "markdown-it";
 import {
   clearPreviews,
-  enhancePreviews,
+  renderPreviewMarkup,
   installPreviews,
   openFile,
   viewedThumbnail,
@@ -97,6 +97,7 @@ const threadHost = window as Window & {
   };
 };
 const native = threadHost.webkit?.messageHandlers?.thread;
+if (native) document.body.setAttribute("data-native-thread", "");
 const micClearance = threadHost.slzThreadMicClearance;
 if (
   native &&
@@ -145,7 +146,7 @@ const questionCard = threadQuestionCard(
       },
     }).dispose,
 );
-const draftImages = threadDraftImages(composer, syncComposer, (value) => {
+const draftImages = threadDraftImages(composer, composerEdited, (value) => {
   $("message").textContent = value;
 });
 const providerName = (provider: ThreadIdentity["provider"]) =>
@@ -175,6 +176,8 @@ class ThreadViewer {
 
   resumeID?: string;
   requesting = false;
+  draftId?: string;
+  recoveryNotice?: string;
   interrupting?: string;
   pendingSend?: ThreadTurnOptions & {
     requestId: string;
@@ -484,7 +487,10 @@ function order(parent: HTMLElement, children: HTMLElement[]): void {
     else parent.insertBefore(child, cursor);
   }
 }
-function previewContext(turnId?: string): PreviewContext | undefined {
+function previewContext(
+  turnId?: string,
+  itemId?: string,
+): PreviewContext | undefined {
   const identity = viewer.target;
   const thread = viewer.current?.thread;
   return thread && identity
@@ -501,11 +507,12 @@ function previewContext(turnId?: string): PreviewContext | undefined {
                 reference,
                 edits: JSON.stringify(edits ?? {}),
                 ...(turnId ? { turnId } : {}),
+                ...(itemId ? { itemId } : {}),
               }),
             ) as ThreadArtifact;
           return api<ThreadArtifact>(
             "/api/threads/" + key(identity) + "/artifact",
-            { reference, edits, turnId },
+            { reference, edits, turnId, itemId },
           );
         },
       }
@@ -573,12 +580,26 @@ function renderDelegation(
   node.replaceChildren(attribution, bubble, actions);
 }
 function renderItem(view: TurnView, item: ThreadItem): HTMLElement {
-  const value = JSON.stringify(item);
+  // Native snapshots need not preserve JSON key order. Compare only rendered fields.
+  const value = JSON.stringify([
+    item.kind,
+    item.text,
+    item.imageName,
+    item.sources?.map(({ id, name }) => [id, name]),
+    !!item.delegation,
+    item.delegation?.sentAt,
+    item.label,
+    item.icon?.kind,
+    item.icon?.id,
+    item.icon?.name,
+  ]);
   const previous = view.items.get(item.id);
   if (previous?.value === value) return previous.node;
   const node = previous?.node ?? document.createElement("div");
   node.className = item.kind === "activity" ? "activity-item" : item.kind;
-  clearPreviews(node);
+  const richText =
+    !item.imageName && (item.kind === "answer" || item.kind === "commentary");
+  if (!richText) clearPreviews(node);
   if (item.kind === "prompt" && item.delegation) {
     renderDelegation(node, item.text, item.delegation.sentAt);
   } else if (item.imageName) {
@@ -601,10 +622,13 @@ function renderItem(view: TurnView, item: ThreadItem): HTMLElement {
     );
     node.replaceChildren(strip);
     if (item.text) node.append(document.createTextNode(item.text));
-  } else if (item.kind === "answer" || item.kind === "commentary") {
-    const context = previewContext();
-    node.innerHTML = markdown.render(item.text, { preview: context });
-    enhancePreviews(node, context, markdown);
+  } else if (richText) {
+    renderPreviewMarkup(
+      node,
+      item.text,
+      previewContext(view.id, item.id),
+      markdown,
+    );
   } else {
     node.textContent = item.text;
     if (item.label) {
@@ -670,7 +694,11 @@ function activityView(
   return group;
 }
 
-function renderTurn(turn: ThreadTurn, running: boolean): HTMLElement {
+function renderTurn(
+  turn: ThreadTurn,
+  running: boolean,
+  reveal: boolean,
+): HTMLElement {
   const view = viewer.turns.get(turn.id) ?? {
     id: turn.id,
     node: document.createElement("article"),
@@ -860,6 +888,17 @@ function renderTurn(turn: ThreadTurn, running: boolean): HTMLElement {
       turn.state === "interrupted" ? "Turn interrupted" : "Turn failed";
     children.push(end);
   }
+  // Only enter new blocks. Streaming edits reuse the same node, so existing
+  // text never fades again and layout/scroll anchoring remain synchronous.
+  if (reveal) {
+    for (const child of children) {
+      if (!child.parentNode && child.matches(".commentary, .answer, details"))
+        child.animate([{ opacity: 0.35 }, { opacity: 1 }], {
+          duration: 160,
+          easing: "ease-out",
+        });
+    }
+  }
   order(view.node, children);
   for (const [id, item] of view.items)
     if (!items.has(id)) {
@@ -1004,7 +1043,10 @@ function syncComposer(): void {
     viewing.questionReply = undefined;
   questionCard.update(
     current?.questions ?? [],
-    connected && !!current?.canSend,
+    {
+      canAnswer: connected && !!current?.canSend,
+      advanceOnChoice: !!native && current?.thread.provider === "codex",
+    },
     async (questionId, answers) => {
       if (!viewing.active) return;
       const encoded = JSON.stringify(answers);
@@ -1138,7 +1180,7 @@ document.addEventListener("keydown", (event) => {
   (native ? scroll : detailsToggle).focus();
 });
 
-function render(snapshot: ThreadSnapshot): void {
+function render(snapshot: ThreadSnapshot, reconnecting: boolean): void {
   const { current, historyTurns } = viewer;
   const atEnd = !current || nearEnd();
   const finished = current?.busy && !snapshot.busy;
@@ -1168,7 +1210,13 @@ function render(snapshot: ThreadSnapshot): void {
     snapshot.thread.cwd.split("/").filter(Boolean).at(-1) ?? "";
   project.title = snapshot.thread.cwd;
   status(snapshotStatus(snapshot));
-  renderTimeline();
+  renderTimeline(
+    !!native &&
+      !!current &&
+      !reconnecting &&
+      snapshot.thread.provider === "codex" &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
   if (snapshot.canSend) viewer.writeError = "";
   composer.hidden = false;
   composerControls.setThread(snapshot.thread);
@@ -1200,14 +1248,22 @@ function render(snapshot: ThreadSnapshot): void {
   }
 }
 
-function renderTimeline(): void {
+function renderTimeline(reveal = false): void {
   const { historyTurns, current, historyCursor, loadingHistory } = viewer;
   const timeline = visibleThreadTimeline(historyTurns, current?.turns ?? []);
   const liveID = activeTurn()?.id;
   order(
     turnList,
-    timeline.map((turn) => renderTurn(turn, turn.id === liveID)),
+    timeline.map((turn) =>
+      renderTurn(turn, turn.id === liveID, reveal && turn === timeline.at(-1)),
+    ),
   );
+  // An evicted turn must release its blobs and any unstarted lazy reads.
+  for (const [id, turn] of viewer.turns) {
+    if (turn.node.parentNode === turnList) continue;
+    clearPreviews(turn.node);
+    viewer.turns.delete(id);
+  }
   const older = $<HTMLButtonElement>("load-older");
   // Older retained services only expose the recent turns and partial markers.
   const hasOlderTurns =
@@ -1304,7 +1360,15 @@ async function watch(viewing: ThreadViewer): Promise<void> {
       turnList.removeAttribute("data-stale");
       if (update.snapshot) {
         if (failures && !viewing.current) $("message").textContent = "";
-        render(update.snapshot);
+        if (
+          !viewing.current &&
+          native &&
+          update.snapshot.thread.provider === "codex"
+        ) {
+          await restoreComposer(viewing, update.snapshot.thread.id);
+          if (!viewing.active) return;
+        }
+        render(update.snapshot, failures > 0);
         revision = update.snapshot.revision;
       } else if (viewing.current) {
         syncComposer();
@@ -1383,6 +1447,59 @@ function open(thread: ThreadIdentity): void {
   void watch(viewer);
 }
 
+async function restoreComposer(viewing: ThreadViewer, threadId: string) {
+  if (!native) return;
+  try {
+    const draft = JSON.parse(
+      await native.postMessage({ action: "composer-draft", threadId }),
+    ) as {
+      id: string;
+      text: string;
+      attempted: boolean;
+      hasImages: boolean;
+    } | null;
+    if (!draft?.id || !viewing.active || viewing.draftId || input.value) return;
+    viewing.draftId = draft.id;
+    input.value = draft.text;
+    const notices = [];
+    if (draft.attempted)
+      notices.push(
+        "Delivery wasn’t confirmed. Check this thread before sending again.",
+      );
+    if (draft.hasImages) notices.push("Reattach any images before sending.");
+    if (notices.length) {
+      viewing.recoveryNotice = notices.join(" ");
+      $("message").textContent = viewing.recoveryNotice;
+    }
+  } catch {
+    if (viewing.active)
+      $("message").textContent = "Couldn’t recover the draft on this device.";
+  }
+}
+
+function composerEdited() {
+  syncComposer();
+  const viewing = viewer;
+  const thread = viewing.current?.thread;
+  if (!native || thread?.provider !== "codex") return;
+  if (!input.value && viewing.recoveryNotice === $("message").textContent)
+    $("message").textContent = "";
+  const id = requestId();
+  viewing.draftId = id;
+  void native
+    .postMessage({
+      action: "composer-draft",
+      threadId: thread.id,
+      id,
+      text: input.value,
+      hasImages: String(draftImages.list().length > 0),
+    })
+    .catch(() => {
+      if (viewing.active && viewing.draftId === id)
+        $("message").textContent = "Couldn’t save the draft on this device.";
+    });
+}
+
 composer.onsubmit = (event) => {
   event.preventDefault();
   const thread = viewer.target;
@@ -1399,7 +1516,7 @@ composer.onsubmit = (event) => {
     return;
   const viewing = viewer;
   const { signal } = viewing.controller;
-  const { pendingSend } = viewing;
+  const { pendingSend, draftId } = viewing;
   const settings = composerControls.selection();
   const payload =
     pendingSend?.text === text &&
@@ -1411,6 +1528,7 @@ composer.onsubmit = (event) => {
       : { requestId: requestId(), text, images, ...settings };
   const fields = {
     requestId: payload.requestId,
+    ...(draftId ? { draftId } : {}),
     text,
     ...(payload.model ? { model: payload.model } : {}),
     ...(payload.effort ? { effort: payload.effort } : {}),
@@ -1432,8 +1550,11 @@ composer.onsubmit = (event) => {
   })()
     .then((reply) => {
       if (!viewing.active || !reply) return;
-      if (input.value.trim() === text) input.value = "";
       draftImages.remove(payload.images);
+      if (viewing.draftId === draftId && input.value.trim() === text) {
+        input.value = "";
+        viewing.draftId = undefined;
+      } else if (payload.images.length) composerEdited();
       viewing.pendingSend = undefined;
       viewing.refreshAfterAction();
     })
@@ -1447,7 +1568,7 @@ composer.onsubmit = (event) => {
       }
     });
 };
-input.oninput = syncComposer;
+input.oninput = composerEdited;
 input.onkeydown = (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();

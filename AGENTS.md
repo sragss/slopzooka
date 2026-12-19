@@ -14,6 +14,11 @@ Historical plans in `docs/archive` are context, not current requirements.
   Keep one slopzooka and one slopzooka-dev. Never install per-branch copies,
   reuse Prod for development, or restart the session service during a roll.
   On interruption rerun the same command. Never replay uncertain agent input.
+  Check for **Ask SlopZooka configured** on every roll (`devAsk: configured`
+  in Dev health). Dev automatically selects the private development profile
+  unless overridden. If unavailable, report the warning and follow
+  [Ask setup](docs/coordinator.md#dev-rolls). Never copy a key from Prod,
+  print credentials, send a test prompt or restart the service to pass this check.
 
 - Keep process and workspace ownership on the Mac. Headset views request intent
   and render state; terminal processes belong to the session service.
@@ -46,14 +51,15 @@ Avoid permanent presets or pixel tests for individual styling details.
   `threads.pending-question` or `threads.question-retry`. Check suspect widths explicitly.
 
 1. **Before editing**, pin a sweep with `lab_start` or
-   `pnpm lab start voice terminal --voice countdown --progress 1 --sweep --focus countdown --corners`.
+   `pnpm lab start voice terminal --voice countdown --progress 1 --sweep --focus countdown`.
    Keep the simulator warm. Use `--voice submit --focus submitPulse` for the window border.
 2. For native edits, use `lab_review` with `{"experiment":"voice","size":"compact"}`
    or `pnpm lab review voice --size compact --check`. Focus on the affected size.
    **Before handoff**, omit the size to verify the entire sweep against the original
-   baseline. Use full reviews for Threads. Inspect findings and images for
-   truncation, fades and corners. Use `lab_inspect` to list targets or zoom saved
-   images without a rerun, e.g. `pnpm lab inspect voice --size compact --focus countdown --corners`.
+   baseline. Use full reviews for Threads. Inspect findings and images relevant to the change.
+   Use `lab_inspect` to list targets or zoom saved
+   images without a rerun. Reserve `--corners` for new or changed shapes, clipping,
+   or suspected outline alignment issues. Skip it for routine reviews.
 3. For an active draft, exercise Cancel with `lab_cancel`. For hit targets or the
    actions menu, run [background probes](CONTRIBUTING.md#simulator-gaze-and-pinch-probes)
    one at a time with `lab_probe`. Inspect hover and post-pinch together. Leave

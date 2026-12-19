@@ -52,6 +52,13 @@ Pair once over Local Network. Look for the orange DEV badge in every Dev window.
 - **Signing** — use a consistent Mac identity (see [signing](docs/mac-companion.md#signing-and-distribution)).
   Dev disables Direct and the shared Portless alias. Use the Mac's LAN address and port 7780 for manual pairing.
 
+### Ask SlopZooka on Dev
+
+Every roll checks Ask on the Mac, including `--mac` and resumed installs.
+Look for **Ask SlopZooka configured** or check `devAsk` in Dev health.
+The host automatically finds the [private development profile](docs/coordinator.md#dev-rolls).
+A warning leaves the rest of Dev usable. Report it when handing off a roll.
+
 ### Rolling with work in flight
 
 Leave the Dev session service running. Each roll replaces the menu and HTTP
@@ -140,14 +147,14 @@ Use synthetic text only. The experiment saves its inputs locally and reuses
 them on every review, including single-size reviews.
 
 ```sh
-pnpm lab start draft terminal --voice countdown --progress 1 --text "Ready to send" --sweep --focus countdown --corners
+pnpm lab start draft terminal --voice countdown --progress 1 --text "Ready to send" --sweep --focus countdown
 pnpm lab inspect draft --size compact
 pnpm lab inspect draft --size compact --focus countdown --overlay --zoom 2
-pnpm lab review draft --size compact --focus countdown --corners --check
+pnpm lab review draft --size compact --focus countdown --check
 pnpm lab review draft --check
 ```
 
-With MCP, pass `{"experiment":"draft","scenario":"terminal","voice":"countdown","progress":1,"text":"Ready to send","sweep":true,"focus":"countdown","corners":true}`
+With MCP, pass `{"experiment":"draft","scenario":"terminal","voice":"countdown","progress":1,"text":"Ready to send","sweep":true,"focus":"countdown"}`
 to `lab_start`. The same inspection options work on `lab_review` and `lab_inspect`.
 For a disposable CLI capture, use `pnpm lab show terminal --voice listening --text "A short draft"`
 and `pnpm lab inspect --focus transcript`.
@@ -155,7 +162,8 @@ and `pnpm lab inspect --focus transcript`.
 - Plain `inspect` lists available targets from the capture. Use `--focus` with a name
   or an exact rectangle in screenshot pixels, e.g. `--focus 1400,780,160,160`
   (left, top, width, height). Omit the target to zoom the window.
-- `--corners` shows all four corners in their original arrangement at 3×.
+- For a new shape or suspected clipping, try `pnpm lab inspect draft --focus countdown --corners`
+  on a saved capture. This optional view shows all four corners at 3×.
   `--zoom 1` through `--zoom 8` magnifies the original pixels. `--overlay`
   draws a dashed frame guide. Reviews show reference and current side by side.
   Inspecting saved images works after `lab stop` and leaves the baseline untouched.
@@ -189,7 +197,10 @@ pnpm lab stop
 
 The lab renders the production SwiftUI launcher with offline catalogs.
 Choose `launcher.repos`, `launcher.worktrees`, `launcher.threads`,
-`launcher.running` or `launcher.frontends` for a tab. Use `launcher.empty`
+`launcher.running` or `launcher.frontends` for a tab. Append `-loading` to any
+of these five scenarios to hold its first response open, for example
+`pnpm lab start cold launcher.threads-loading --sweep`. Compare the first row
+and pinned controls with the populated tab at the same size. Use `launcher.empty`
 for no repos and `launcher.long-names` for long repo and branch names.
 `launcher.threads` shows the native list. For a question inside a thread,
 use the [WebKit scenarios](#threads-question-cards).

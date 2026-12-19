@@ -262,6 +262,18 @@ struct WindowGatewayChecks {
         let defaults = UserDefaults(suiteName: suite)!
         let oldBuild = UUID().uuidString, newBuild = UUID().uuidString
         precondition(!SceneReplacement(build: oldBuild, defaults: defaults).covers([nil]))
+        let original = DevSceneSize(kind: .thread, id: "first", build: oldBuild, defaults: defaults)!
+        original.save(CGSize(width: 1024, height: 712))
+        original.save(.zero)
+        precondition(original.priorSize == nil)
+        precondition(DevSceneSize(kind: .thread, id: "second", build: newBuild, defaults: defaults)?.priorSize == nil)
+        precondition(DevSceneSize(kind: .terminal, id: "first", build: newBuild, defaults: defaults)?.priorSize == nil)
+        precondition(DevSceneSize(kind: .thread, id: nil, build: newBuild, defaults: defaults) == nil)
+        precondition(DevSceneSize(kind: .thread, id: "first", build: nil, defaults: defaults) == nil)
+        let restoredSizePreference = DevSceneSize(kind: .thread, id: "first", build: newBuild, defaults: defaults)!
+        precondition(restoredSizePreference.priorSize == CGSize(width: 1024, height: 712))
+        restoredSizePreference.clear()
+        precondition(restoredSizePreference.priorSize == nil)
         let replacement = SceneReplacement(build: newBuild, defaults: defaults, now: 0)
         precondition(replacement.isUpgrade)
         precondition(replacement.covers([oldBuild], now: 1))
@@ -348,7 +360,7 @@ struct WindowGatewayChecks {
             switch command {
             case .open(let window): opened.append(window.id)
             case .close(let window): dismissed.append(window.id)
-            case .openLauncher, .openCoordinator, .closeCoordinator: break
+            case .openLauncher, .openCoordinator, .closeCoordinator, .openBranch, .closeBranch: break
             }
         }
         gateway.closeCoordinator()
@@ -1017,6 +1029,8 @@ struct WindowGatewayChecks {
         try await checkPreviewRenameRebase()
 
         try await checkCodexResume()
+        try await checkBranchWindows()
+        try await checkBranchReplacement()
         checkThreadApprovalObservation()
     }
 
@@ -1132,6 +1146,172 @@ struct WindowGatewayChecks {
         precondition(Fixture.layouts[base.host!]!.windows == [other] && !restarted.isNamePending(reference),
             "A queued rename must never reopen a remotely closed preview")
         print("PASS: preview name intent survives a restart, rebases over owner changes, allows duplicate labels, and respects remote close")
+    }
+
+    @MainActor
+    static func checkBranchWindows() async throws {
+        let suite = "BranchWindowChecks.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let base = URL(string: "http://branch.invalid:7777")!
+        let source = ThreadWindowTarget(hostID: "branch-host", provider: .codex, threadID: UUID().uuidString)
+        let result = ThreadWindowTarget(hostID: source.hostID, provider: .codex, threadID: UUID().uuidString)
+        let worktree = ThreadWindowTarget(hostID: source.hostID, provider: .codex, threadID: UUID().uuidString)
+        let store = WindowPersistence(defaults: defaults)
+        var commands: [WindowCommand] = []
+        var requests: [String] = []
+        var beforeReply: (() async throws -> Void)?
+        let client = CompanionClient(defaults: defaults, credentials: testCredentials()) { request in
+            let path = request.url!.path
+            let inWorktree = path == source.apiPath + "/branch-worktree"
+            guard request.httpMethod == "POST", inWorktree || path == source.apiPath + "/branch" else {
+                return try await Fixture.exchange(request)
+            }
+            guard case .openBranch = commands.last else {
+                preconditionFailure("Present the branch scene before asking the Mac to fork")
+            }
+            let body = try JSONDecoder().decode([String: String].self, from: request.httpBody!)
+            requests.append(body["requestId"]!)
+            if let callback = beforeReply { beforeReply = nil; try await callback() }
+            return try json(["thread": ["provider": "codex", "id": inWorktree ? worktree.threadID : result.threadID,
+                "title": "Branch", "cwd": "/project", "updatedAt": 2000, "canResumeTerminal": true]], for: request)
+        }
+        try client.accept(fixtureHealth(source.hostID, endpoint: base), endpoint: base, authenticated: true)
+        let gateway = WindowGateway(persistence: store, client: client)
+        gateway.attachPresenter(UUID()) { commands.append($0) }
+
+        var release: CheckedContinuation<Void, Never>?
+        beforeReply = { await withCheckedContinuation { release = $0 } }
+        let closing = Task { try await gateway.branchThread(source, worktree: false) }
+        await until { release != nil }
+        guard case .openBranch(let closingID) = commands.first else { preconditionFailure("Missing pending window") }
+        precondition(gateway.branchProgress(for: closingID)?.worktree == false)
+        precondition(gateway.threadViewerID(for: closingID) == nil && store.windows(hostID: source.hostID).isEmpty)
+        try await gateway.branchThread(source, worktree: false)
+        precondition(requests.count == 1 && commands == [.openBranch(closingID)], "A second tap must not fork twice")
+        gateway.close(id: closingID)
+        release!.resume(); release = nil
+        try await closing.value
+        precondition(commands == [.openBranch(closingID), .closeBranch(closingID)])
+        precondition(gateway.branchProgress(for: closingID) == nil && gateway.threadViewerID(for: closingID) == nil)
+        precondition(store.windows(hostID: source.hostID).isEmpty, "A late response must not reopen a closed branch")
+
+        beforeReply = { await withCheckedContinuation { release = $0 } }
+        let disconnected = Task { try await gateway.branchThread(source, worktree: true) }
+        await until { release != nil }
+        guard case .openBranch(let sceneID) = commands.last else { preconditionFailure("Missing worktree branch") }
+        precondition(gateway.branchProgress(for: sceneID)?.worktree == true)
+        gateway.observe(id: sceneID, isPresented: true, isFocused: true)
+        gateway.observe(id: sceneID, isPresented: false, isFocused: false)
+        let beforeSuccess = commands
+        release!.resume(); release = nil
+        try await disconnected.value
+        let record = WindowRecord(id: sceneID, kind: .thread, targetID: "codex:\(worktree.threadID)")
+        precondition(commands == beforeSuccess, "A successful branch must resolve inside the existing scene")
+        precondition(gateway.branchProgress(for: sceneID) == nil && gateway.threadTarget(for: sceneID) == worktree)
+        let viewer = gateway.threadViewerID(for: sceneID)
+        precondition(viewer != nil && store.windows(hostID: source.hostID) == [record])
+        await until { Fixture.layouts[base.host!]?.windows == [record] }
+        try gateway.openThread(worktree)
+        precondition(commands.last == .open(record) && gateway.threadViewerID(for: sceneID) == viewer)
+        precondition(store.windows(hostID: source.hostID) == [record], "Reopening by canonical ID must reuse the scene")
+
+        beforeReply = { throw URLError(.networkConnectionLost) }
+        try await gateway.branchThread(source, worktree: false)
+        guard case .openBranch(let retryID) = commands.last else { preconditionFailure("Missing retry scene") }
+        precondition(gateway.branchProgress(for: retryID)?.error?.isEmpty == false)
+        precondition(gateway.threadViewerID(for: retryID) == nil && store.windows(hostID: source.hostID) == [record])
+        let beforeRetry = commands
+        try await gateway.branchThread(source, worktree: false)
+        precondition(requests.count == 4 && requests[2] == requests[3], "A lost response must retain the request ID")
+        precondition(commands == beforeRetry && gateway.branchProgress(for: retryID) == nil)
+        precondition(gateway.threadTarget(for: retryID) == result && gateway.threadViewerID(for: retryID) != nil)
+        precondition(store.windows(hostID: source.hostID).count == 2)
+        print("PASS: pending branch scenes survive disconnect, honor close, and resolve or retry without duplicate forks")
+    }
+
+    @MainActor
+    static func checkBranchReplacement() async throws {
+        let suite = "BranchReplacement.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let base = URL(string: "http://branch-replacement.invalid:7777")!
+        let source = ThreadWindowTarget(hostID: "replacement-host", provider: .codex, threadID: UUID().uuidString)
+        let target = ThreadWindowTarget(hostID: source.hostID, provider: .codex, threadID: UUID().uuidString)
+        var requests: [String] = []
+        var commands: [WindowCommand] = []
+        var loseReply = true
+        let client = CompanionClient(defaults: defaults, credentials: testCredentials()) { request in
+            guard request.url?.path == source.apiPath + "/branch-worktree" else { return try await Fixture.exchange(request) }
+            let body = try JSONDecoder().decode([String: String].self, from: request.httpBody!)
+            requests.append(body["requestId"]!)
+            let saved = WindowPersistence(defaults: defaults).pendingBranches
+            precondition(saved.count == 1 && saved.first?.requestID.uuidString == requests.last,
+                "The intent must already be on disk when dispatch begins")
+            if loseReply { throw URLError(.networkConnectionLost) }
+            return try json(["thread": ["provider": "codex", "id": target.threadID, "title": "Fork", "cwd": "/project",
+                "updatedAt": 2000, "canResumeTerminal": true]], for: request)
+        }
+        try client.accept(fixtureHealth(source.hostID, endpoint: base), endpoint: base, authenticated: true)
+        func launch(replacing: Bool = false) -> WindowGateway {
+            commands.removeAll()
+            let gateway = WindowGateway(persistence: WindowPersistence(defaults: defaults), client: client, restoringScenes: replacing)
+            gateway.attachPresenter(UUID()) { commands.append($0) }
+            return gateway
+        }
+
+        try await launch().branchThread(source, worktree: true)
+        guard case .openBranch(let id) = commands.first else { preconditionFailure("Missing original pending branch") }
+        let replacement = launch(replacing: true)
+        replacement.discardPendingBranch(id, replacing: true)
+        precondition(commands.isEmpty, "Give system-restored scenes time to reattach")
+        replacement.finishSceneRestoration()
+        precondition(commands == [.openBranch(id)] && requests.count == 1)
+        precondition(replacement.branchProgress(for: id)?.error != nil && replacement.branchProgress(for: id)?.source == source)
+        precondition(replacement.branchProgress(for: id)?.worktree == true && replacement.threadViewerID(for: id) == nil)
+        replacement.observe(id: id, isPresented: true, isFocused: true)
+        replacement.observe(id: id, isPresented: false, isFocused: false)
+
+        let restored = launch(replacing: true)
+        restored.observe(id: id, isPresented: true, isFocused: true)
+        restored.finishSceneRestoration()
+        precondition(commands.isEmpty && requests.count == 1, "A restored scene must not reopen or repeat the write")
+        loseReply = false
+        try await restored.branchThread(source, worktree: true)
+        let record = WindowRecord(id: id, kind: .thread, targetID: "codex:\(target.threadID)")
+        precondition(requests.count == 2 && requests[0] == requests[1] && commands.isEmpty)
+        precondition(restored.threadTarget(for: id) == target && restored.threadViewerID(for: id) != nil)
+        precondition(WindowPersistence(defaults: defaults).pendingBranches.isEmpty)
+        await until { Fixture.layouts[base.host!]?.windows == [record] }
+
+        // Open the catalog entry before the next app has fetched the saved
+        // layout. Rebase onto its established scene instead of saving a second ID.
+        let cold = launch()
+        try cold.openThread(target)
+        await until { cold.threadTarget(for: id) == target }
+        precondition(Fixture.layouts[base.host!]?.windows == [record] && cold.branchProgress(for: id) == nil)
+        try cold.openThread(target)
+        precondition(commands.last == .open(record) && requests.count == 2)
+        loseReply = true
+        try await cold.branchThread(source, worktree: true)
+        guard case .openBranch(let discardedID) = commands.last else { preconditionFailure("Missing second pending window") }
+        precondition(discardedID != id && requests[2] != requests[1])
+        cold.discardPendingBranch(discardedID)
+        let afterClose = launch()
+        precondition(afterClose.branchProgress(for: discardedID) == nil && requests.count == 3)
+        precondition(!commands.contains(.openBranch(discardedID)) && WindowPersistence(defaults: defaults).pendingBranches.isEmpty)
+        // A crash between queuing the real open and removing its placeholder
+        // must not restore the placeholder once the outbox is acknowledged.
+        let interrupted = WindowPersistence(defaults: defaults)
+        try interrupted.set(WindowReference(hostID: source.hostID, window: record), isOpen: true)
+        let stale = BranchIntent(hostID: source.hostID, threadID: source.threadID,
+                                 worktree: true, requestID: UUID(uuidString: requests[0])!)
+        try interrupted.saveBranch(stale)
+        let recovered = WindowPersistence(defaults: defaults)
+        precondition(recovered.pendingBranches.isEmpty)
+        try await recovered.synchronize(hostID: source.hostID, client: client)
+        precondition(WindowPersistence(defaults: defaults).pendingBranches.isEmpty)
+        print("PASS: replacement recovers the same branch only for explicit retry, preserves canonical identity, and respects permanent discard")
     }
 
     @MainActor

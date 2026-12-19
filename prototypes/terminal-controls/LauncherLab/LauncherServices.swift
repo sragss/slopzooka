@@ -28,33 +28,55 @@ enum LauncherWidgetCatalog {
 final class CompanionClient: ObservableObject {
     static let hostID = "launcher-fixture"
     let current: ConnectedHost? = ConnectedHost(id: hostID)
+    let catalogEndpoint: URL? = nil
     let launcherConnectionLabel = "Studio Mac"
     let hasWorkspace = true
     let isReady = true
     let needsPairing = false
+    let healthState: HealthState = .success
     let isActivelyReconnecting = false
     let pairedHostIDs: Set<String> = [hostID]
     var onConnected: ((ConnectedHost) -> Void)?
 
+    let loading: Bool
     private let repos: RecentReposResponse
     private let trees: RecentWorkspacesResponse
     private let threads: ThreadCatalog
     private let catalog: FrontendCatalog
 
-    init(repositories: RecentReposResponse, workspaces: RecentWorkspacesResponse, threads: ThreadCatalog, frontends: FrontendCatalog) {
+    init(repositories: RecentReposResponse, workspaces: RecentWorkspacesResponse, threads: ThreadCatalog,
+         frontends: FrontendCatalog, loading: Bool = false) {
+        self.loading = loading
         repos = repositories
         trees = workspaces
         self.threads = threads
-        catalog = frontends
+        catalog = loading ? FrontendCatalog(frontends: [], warning: nil) : frontends
     }
 
-    func repositories(hostID: String) async throws -> RecentReposResponse { repos }
-    func workspaces(hostID: String) async throws -> RecentWorkspacesResponse { trees }
-    func threadCatalog(hostID: String) async throws -> ThreadCatalog { threads }
+    // Keep cold requests pending until the scene changes and SwiftUI cancels the task.
+    private func waitForCatalog() async throws {
+        while loading { try await Task.sleep(for: .seconds(60)) }
+    }
+
+    func repositories(hostID: String) async throws -> RecentReposResponse {
+        try await waitForCatalog()
+        return repos
+    }
+    func workspaces(hostID: String) async throws -> RecentWorkspacesResponse {
+        try await waitForCatalog()
+        return trees
+    }
+    func threadCatalog(hostID: String) async throws -> ThreadCatalog {
+        try await waitForCatalog()
+        return threads
+    }
     func owners(hostID: String) async throws -> AvailableOwnersResponse { AvailableOwnersResponse(owners: []) }
+    func sessionLoadError(for hostID: String) -> String? { nil }
+    func hasSessionSnapshot(for hostID: String) -> Bool { !loading }
+    func hasFrontendCatalog(for hostID: String?) -> Bool { !loading }
     func frontends(for hostID: String?) -> FrontendCatalog { catalog }
     func refreshFrontends(hostID: String, force: Bool) async {}
-    func refreshSessions(hostID: String, force: Bool = false) async {}
+    func refreshSessions(hostID: String, force: Bool = false) async { try? await waitForCatalog() }
     func frontendOpenError(id: String, hostID: String) -> String? {
         guard let frontend = catalog.frontends.first(where: { $0.id == id }), frontend.status != "stopped" else {
             return "Start this app on your Mac first."
@@ -91,9 +113,9 @@ struct TerminalSessionState: Identifiable {
 @MainActor
 final class WindowGateway: ObservableObject {
     let terminalSessions: [TerminalSessionState]
-    private let writers: [ThreadSummary]
+    private let writers: [ThreadSummary]?
 
-    init(terminals: [TerminalSessionState], writers: [ThreadSummary]) {
+    init(terminals: [TerminalSessionState], writers: [ThreadSummary]?) {
         terminalSessions = terminals
         self.writers = writers
     }

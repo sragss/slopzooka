@@ -1,4 +1,5 @@
 import type MarkdownIt from "markdown-it";
+import { workspaceImageReference } from "./thread-image-reference.js";
 import type {
   ThreadArtifact as Artifact,
   ThreadSummary,
@@ -77,7 +78,9 @@ export function installPreviews(markdown: Markdown): void {
   const esc = markdown.utils.escapeHtml;
   const http = (url: string) => /^https?:\/\//i.test(url);
   markdown.validateLink = (url) =>
-    http(url) || (/^\/(?!\/)/.test(url) && extensions.test(url));
+    http(url) ||
+    (/^\/(?!\/)/.test(url) && extensions.test(url)) ||
+    (/^(?:\.\/)?(?:\.build|outputs)\//.test(url) && inlineMedia.test(url));
 
   const linkOpen =
     markdown.renderer.rules.link_open ??
@@ -99,7 +102,10 @@ export function installPreviews(markdown: Markdown): void {
   markdown.renderer.rules.image = (tokens, index, _options, env) => {
     const token = tokens[index]!;
     const href = String(token.attrGet("src") ?? "");
-    const local = reference(href, env?.preview as PreviewContext | undefined);
+    const context = env?.preview as PreviewContext | undefined;
+    const local =
+      (context && workspaceImageReference(context.thread, href)) ??
+      reference(href, context);
     if (!local || !inlineMedia.test(local)) return esc(token.content);
     return `<span class="inline-preview" data-artifact="${esc(local)}" data-caption="${esc(token.content)}"></span>`;
   };
@@ -192,7 +198,11 @@ function bytes(artifact: Artifact): Uint8Array<ArrayBuffer> {
 }
 
 const blobURLs = new WeakMap<HTMLElement, string>();
+const pending = new WeakMap<HTMLElement, IntersectionObserver>();
 export function clearPreviews(node: HTMLElement): void {
+  node
+    .querySelectorAll<HTMLElement>('[aria-busy="true"]')
+    .forEach((child) => pending.get(child)?.disconnect());
   for (const child of Array.from(
     node.querySelectorAll<HTMLElement>("[data-preview-blob]"),
   )) {
@@ -382,6 +392,7 @@ export async function openFile(
   context: PreviewContext,
   markdown: Markdown,
   name?: string,
+  loaded?: HTMLImageElement,
 ): Promise<void> {
   const dialog = element("dialog");
   const close = element("button", "Close");
@@ -400,7 +411,9 @@ export async function openFile(
     dialog.remove();
   };
   document.body.append(dialog);
+  if (loaded) content.replaceChildren(loaded.cloneNode());
   dialog.showModal();
+  if (loaded) return;
   try {
     const artifact = await context.read(ref);
     if (!dialog.isConnected) return;
@@ -447,23 +460,96 @@ export function viewedThumbnail(
   button.disabled = !context;
   if (!context) return button;
   button.onclick = () => void openFile("viewed/" + id, context, markdown, name);
-  const observer = new IntersectionObserver((entries) => {
-    if (!entries.some((entry) => entry.isIntersecting)) return;
-    observer.disconnect();
-    void context
-      .read("viewed-thumbnail/" + id)
-      .then((artifact) => {
-        if (button.isConnected) thumb.replaceChildren(media(artifact, ""));
-      })
-      .catch(() => {
-        button.dataset.unavailable = "";
-      });
-  });
-  observer.observe(button);
+  lazyMedia(
+    thumb,
+    () => context.read("viewed-thumbnail/" + id),
+    "",
+    (preview) => thumb.replaceChildren(preview),
+    () => {
+      thumb.textContent = compact ? "" : name;
+    },
+  );
   return button;
 }
 
-export function enhancePreviews(
+// Retain the loaded blob or ongoing read only within the same message.
+export function renderPreviewMarkup(
+  node: HTMLElement,
+  text: string,
+  context: PreviewContext | undefined,
+  markdown: Markdown,
+): void {
+  const next = element("div");
+  next.innerHTML = markdown.render(text, { preview: context });
+  const existing = Array.from(
+    node.querySelectorAll<HTMLElement>(".inline-preview"),
+  );
+  next.querySelectorAll<HTMLElement>(".inline-preview").forEach((slot) => {
+    const index = existing.findIndex(
+      (old) =>
+        old.dataset.artifact === slot.dataset.artifact &&
+        old.dataset.caption === slot.dataset.caption &&
+        !!old.closest("a") === !!slot.closest("a"),
+    );
+    if (index >= 0) slot.replaceWith(existing.splice(index, 1)[0]!);
+  });
+  clearPreviews(node);
+  node.replaceChildren(...Array.from(next.childNodes));
+  enhancePreviews(node, context, markdown);
+}
+
+function lazyMedia(
+  holder: HTMLElement,
+  read: () => Promise<Artifact>,
+  label: string,
+  show: (preview: HTMLElement) => void,
+  unavailable: (retry: () => void) => void,
+): void {
+  const busy = () => {
+    holder.replaceChildren();
+    holder.setAttribute("aria-busy", "true");
+  };
+  const start = async () => {
+    busy();
+    for (let attempt = 0; attempt < 2 && holder.isConnected; attempt++) {
+      let preview: HTMLElement | undefined;
+      try {
+        const artifact = await read();
+        if (!holder.isConnected) return;
+        preview = media(artifact, label);
+        if (preview instanceof HTMLImageElement) await preview.decode();
+        if (holder.isConnected) {
+          holder.removeAttribute("aria-busy");
+          show(preview);
+          return;
+        }
+      } catch {
+        // Keep the same placeholder across one short interruption.
+      }
+      if (preview) {
+        const url = blobURLs.get(preview);
+        if (url) URL.revokeObjectURL(url);
+      }
+      if (!holder.isConnected) return;
+      if (!attempt) await new Promise((resolve) => setTimeout(resolve, 900));
+    }
+    if (holder.isConnected) {
+      holder.removeAttribute("aria-busy");
+      unavailable(() => void start());
+    }
+  };
+  busy();
+  const observer = new IntersectionObserver((entries) => {
+    if (!entries.some((entry) => entry.isIntersecting)) return;
+    observer.disconnect();
+    pending.delete(holder);
+    void start();
+  });
+  pending.set(holder, observer);
+  observer.observe(holder);
+}
+
+function enhancePreviews(
   node: HTMLElement,
   context: PreviewContext | undefined,
   markdown: Markdown,
@@ -480,26 +566,36 @@ export function enhancePreviews(
     for (const holder of Array.from(
       node.querySelectorAll<HTMLElement>(".inline-preview"),
     )) {
-      const start = () => {
-        const caption =
-          holder.dataset.caption || holder.dataset.artifact!.split("/").at(-1)!;
-        holder.textContent = "Loading preview…";
-        void context
-          .read(holder.dataset.artifact!)
-          .then((artifact) => {
-            if (holder.isConnected)
-              holder.replaceChildren(media(artifact, caption));
-          })
-          .catch((error: unknown) => failure(holder, error));
-      };
-      // Loading media lazily keeps multiple-viewer catch-up inexpensive.
-      const observer = new IntersectionObserver((entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          observer.disconnect();
-          start();
-        }
-      });
-      observer.observe(holder);
+      if (holder.hasChildNodes() || holder.hasAttribute("aria-busy")) continue;
+      const ref = holder.dataset.artifact!;
+      const caption = holder.dataset.caption || ref.split("/").at(-1)!;
+      lazyMedia(
+        holder,
+        () => context.read(ref),
+        caption,
+        (preview) => {
+          if (preview instanceof HTMLImageElement && !holder.closest("a")) {
+            const zoom = element("button");
+            zoom.type = "button";
+            zoom.setAttribute("aria-label", "Enlarge " + caption);
+            zoom.onclick = () =>
+              void openFile(ref, context, markdown, caption, preview);
+            zoom.append(preview);
+            holder.replaceChildren(zoom);
+          } else holder.replaceChildren(preview);
+        },
+        (retry) => {
+          if (holder.closest("a")) {
+            holder.textContent = caption;
+            return;
+          }
+          const button = element("button", "Retry preview");
+          button.className = "preview-retry";
+          button.type = "button";
+          button.onclick = retry;
+          holder.replaceChildren(button);
+        },
+      );
     }
     for (const button of Array.from(
       node.querySelectorAll<HTMLButtonElement>("button[data-widget]"),

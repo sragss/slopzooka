@@ -51,13 +51,15 @@ final class LauncherFixtures {
 
         let repositories = RecentReposResponse(repos: repos, githubUnavailable: false)
         let workspaces = RecentWorkspacesResponse(workspaces: worktrees)
-        client = CompanionClient(repositories: repositories, workspaces: workspaces, threads: threads, frontends: Self.frontends)
+        let loading = scenario.hasSuffix("-loading")
+        client = CompanionClient(repositories: repositories, workspaces: workspaces, threads: threads,
+                                 frontends: Self.frontends, loading: loading)
         state = LauncherState(client: client, hostID: CompanionClient.hostID, repositories: repositories,
                               workspaces: workspaces, threads: threads)
-        windows = WindowGateway(terminals: [
+        windows = WindowGateway(terminals: loading ? [] : [
             Self.terminal("terminal-map", map, "Codex CLI", focused: true),
             Self.terminal("terminal-nav", guidance, "Shell", focused: false)
-        ], writers: threads.threads.filter { $0.live == true })
+        ], writers: loading ? nil : threads.threads.filter { $0.live == true })
         state.gateway = windows
     }
 
