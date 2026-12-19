@@ -81,7 +81,7 @@ xcrun simctl launch --terminate-running-process booted com.samragsdale.SlopZooka
 
 Run the **Voice Magic** scheme in `TerminalLab.xcodeproj` to watch a 30-second
 tour in mixed immersion. It draws and recalls a Comet, gathers Fireflies,
-plucks the Harp and finishes with the Orb. The lab simulates speech and
+sends a Waveform and finishes with the Orb. The lab simulates speech and
 delivers only to an offline fixture. It never needs the mic or a Mac session.
 Allow hand tracking on Vision Pro to use your own fingers after the tour.
 
@@ -150,12 +150,12 @@ Eclipse. Running a comparison leaves your choices intact.
   racing around the edges.
 - **Watch Eclipse orbit** follows a tilted loop at 2.25×. The star spins
   independently while the lab shows a full turn around it. The terminal
-  and the room stay still. Watch the crown in the glass, then follow both
+  and the room stay still. Watch the crown collapse, then follow both
   streams as the upward flick turns into a send. Use `--actual-size` with
   `--eclipse-orbit` to check the regular pinch size.
 - **Compare Eclipse colors** replays that ten-second orbit, simulated speech
   and flick in Gold, Tide, Blood Moon and Opal. Follow each color from the
-  crown into its reflection, the stream and the ripple around the window.
+  crown into the stream and the ripple around the window.
   Add `--actual-size` to `--eclipse-colors` for the regular pinch size.
 - **Watch solar pinch** shows the star forming at 2.3×. The first pinch waits
   1.3 seconds before speech. Follow a wisp around the ember as the star lights
@@ -261,7 +261,7 @@ predict the headset's frame time.
   [absorption](https://pbr-book.org/4ed/Volume_Scattering/Transmittance).
   Aurora and Ink sample five points in each of 32 layers at 192 × 192.
   Plasma samples four points in each of 48 layers at 256 × 256. Photosphere,
-  Eclipse and Magnetar use 320 × 320. Their two smaller mip levels average
+  Eclipse uses 224 × 224 and Magnetar uses 320 × 320. Their two smaller mip levels average
   light with premultiplied alpha to preserve thin filaments at a distance. Half the
   samples on each axis cover the central 35% of the diameter. An 8 × 8 grid
   on each layer maps those samples back to their physical positions. Keep
@@ -288,11 +288,12 @@ predict the headset's frame time.
   informed the bright and dark streaks. On visionOS 27, test the short-range
   [physical space light](https://developer.apple.com/videos/play/wwdc2026/279/?time=433)
   near a desk. The simulator can't verify lighting in your room.
-- **Eclipse glass and sound.** The window samples the finished star and
-  stream textures along rays reflected from the tracked head center.
-  The simulator assumes a centered viewer 1.05 m in front of the window.
-  Try a sideways lean on device. The broad pool of light should stay with
-  the source while the reflection shifts. On visionOS 27, a downward
+- **Waveform.** Look for a single line from the pinch to the center of the
+  window. The near bead responds immediately. The far bead repeats the
+  pulse 0.66 seconds later. Try a short word followed by silence.
+- **Eclipse light and sound.** Follow the stream to the front of the pane.
+  The window should pick up a soft glow without a copy of the star.
+  On visionOS 27, a downward
   spotlight projects a 128 × 128 texture sampled from the underside of
   the rotating gas field. The nearby desk should brighten as the crown
   opens. Two mono sources follow the
@@ -300,7 +301,7 @@ predict the headset's frame time.
   flight to check that both stop and the separate success cue stays silent.
 - **Eclipse fingertips.** On Vision Pro, use a manual hold with **Eclipse**.
   Try each hand and rotate the pinch during a sustained word. The colored
-  highlights should stay on the fingers while the star lags behind. Check
+  highlights should stay on the fingers while the gas stretches. Check
   that they clear on release or loss of tracking. The lab's automatic
   tours have no tracked finger joints. Mac tests use a synthetic pinch to
   check the mesh, speech pulses and alignment independently of passthrough.
@@ -309,7 +310,7 @@ predict the headset's frame time.
   wisps. As the core grows, the volume contracts to its usual size. Once the
   star has formed, the extra particles stop running for the rest of the hold.
 - **Solar inertia.** A damped spring lets the visible center lag the filtered
-  pinch by up to 16 mm. Different columns of gas shear at different rates.
+  pinch by up to 3 mm. Different columns of gas shear at different rates.
   Metal carries the flare particles with each column and uses the inverse
   deformation to sample the gas, lighting and trail occlusion.
 - **Solar flick.** A quick release carries the last measured velocity into

@@ -11,7 +11,7 @@ extension EnvironmentValues {
 @MainActor @Observable
 final class VoiceMagicSpace {
     private static let preference = "immersiveVoiceEffect"
-    private(set) var effect = VoiceEffect(rawValue: UserDefaults.standard.string(forKey: preference) ?? "") ?? .orb
+    private(set) var effect = VoiceEffect.restored(UserDefaults.standard.string(forKey: preference))
 
     var particles = VoiceParticleSettings.restored(from: .standard, isDev: CompanionHealthResponse.isDev) {
         didSet { particles.save(to: .standard) }
@@ -99,7 +99,7 @@ final class VoiceMagicSpace {
         #endif
     }
 
-    func fingertips(relativeTo terminal: float4x4, eclipse: Bool) -> (position: SIMD3<Float>, grip: EclipseGrip?)? {
+    func fingertips(relativeTo terminal: float4x4, eclipse: Bool, displayTime: TimeInterval) -> (position: SIMD3<Float>, grip: EclipseGrip?)? {
         #if TERMINAL_LAB
         if let point = simulatedPinch?(ProcessInfo.processInfo.systemUptime) {
             return ((terminal * SIMD4<Float>(point, 1)).xyz, nil)
@@ -114,7 +114,9 @@ final class VoiceMagicSpace {
         #endif
         #else
         guard let hand = pinch.hand, let provider, provider.state == .running else { return nil }
-        let anchors = provider.latestAnchors
+        // Query both tips at the same predicted display time. Reading latestAnchors
+        // consumed a sample even when RealityKit updated faster than hand tracking.
+        let anchors = provider.handAnchors(at: displayTime)
         guard let anchor = hand == .left ? anchors.leftHand : anchors.rightHand,
               anchor.isTracked, let skeleton = anchor.handSkeleton else { return nil }
         func point(_ name: HandSkeleton.JointName) -> SIMD3<Float>? {
@@ -181,7 +183,7 @@ struct SpatialVoiceTarget: ViewModifier {
         content
             .environment(\.voicePinch, space?.pinch)
             .environment(\.voiceCue, space?.presented == true ? space?.selection.cue ?? "terminal-voice-submit" : "terminal-voice-submit")
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: space?.selection == .harp ? .center : .bottom) {
                 if let space, space.presented, !reduceMotion {
                     if voice.mode == .terminal, voice.targetID == id {
                         VoiceLanding(space: space, id: id)
@@ -298,8 +300,6 @@ struct VoiceArrival: View {
 @MainActor
 final class VoiceLandingSurface {
     let marker = Entity()
-    var size = SIMD2<Float>.zero
-    var centerY: Float = 0
 }
 
 /// The marker lives in the actual terminal window so moving or resizing it
@@ -313,17 +313,12 @@ private struct VoiceLanding: View {
     var body: some View {
         GeometryReader { geometry in
             let inset = WindowVoiceControlLayout.edgeInset + WindowVoiceControlLayout.hitSize / 2
-            let center = Point3D(x: geometry.size.width / 2, y: geometry.size.height - inset, z: 0)
+            let landingY = space.selection == .harp ? geometry.size.height / 2 : geometry.size.height - inset
+            let center = Point3D(x: geometry.size.width / 2, y: landingY, z: 0)
             RealityView { content in
                 content.add(surface.marker)
             } update: { content in
-                let bottom = Point3D(x: geometry.size.width, y: geometry.size.height, z: 0)
-                let corner = content.convert(Point3D.zero, from: .local, to: .scene)
-                let opposite = content.convert(bottom, from: .local, to: .scene)
-                let point = content.convert(center, from: .local, to: .scene)
-                surface.marker.position = point
-                surface.size = [abs(opposite.x - corner.x), abs(opposite.y - corner.y)]
-                surface.centerY = (corner.y + opposite.y) * 0.5 - point.y
+                surface.marker.position = content.convert(center, from: .local, to: .scene)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .frame(depth: 0)
@@ -434,7 +429,7 @@ private final class VoiceEffectRenderer {
         if requested != .classic && particles == nil {
             AppLog("voice-magic").warn("renderer.fallback", ["renderer": requested.rawValue])
         }
-        // Preserve the physical gesture (strings, ribbon or flock) while
+        // Preserve the physical gesture (waveform, ribbon or flock) while
         // swapping the light at the fingertips. Classic doubles as fallback.
         switch selection {
         case .orb: break
@@ -451,8 +446,9 @@ private final class VoiceEffectRenderer {
     }
 
     func start(_ content: RealityViewContent, space: VoiceMagicSpace, voice: TerminalVoiceController) {
-        subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self] _ in
-            self?.update(space: space, voice: voice)
+        subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self] event in
+            let lead = min(1.0 / 60, max(0, event.deltaTime))
+            self?.update(space: space, voice: voice, displayTime: CACurrentMediaTime() + lead)
         }
     }
 
@@ -475,7 +471,7 @@ private final class VoiceEffectRenderer {
         target = nil
     }
 
-    private func update(space: VoiceMagicSpace, voice: TerminalVoiceController) {
+    private func update(space: VoiceMagicSpace, voice: TerminalVoiceController, displayTime: TimeInterval) {
         // Publish once at contact and clear on every exit, including recall,
         // tracking loss and cancellation. Only lastSubmission signals success.
         var contact: SolarImpact?
@@ -496,7 +492,10 @@ private final class VoiceEffectRenderer {
         }
         let time = ProcessInfo.processInfo.systemUptime
         let held = voice.heldTargetID == id
-        let destination = transform.columns.3.xyz
+        let normal = simd_normalize(transform.columns.2.xyz)
+        // The last 35 mm belong to the window's ripple. Leave room for the
+        // thickness of the stream and the raised terminal controls.
+        let destination = transform.columns.3.xyz + normal * 0.035
         let look = settings?.activeSolarLook
         let solar = look != nil
         var grip: EclipseGrip?
@@ -508,7 +507,7 @@ private final class VoiceEffectRenderer {
             progress = 1
             flight.fly(to: destination, progress: 1, at: time, solar: solar)
         } else if held {
-            let sample = space.fingertips(relativeTo: transform, eclipse: look == .eclipse)
+            let sample = space.fingertips(relativeTo: transform, eclipse: look == .eclipse, displayTime: displayTime)
             flight.follow(sample?.position, at: time)
             grip = sample?.grip
         } else if solar {
@@ -525,7 +524,10 @@ private final class VoiceEffectRenderer {
             }
             return
         }
-        var energy = held ? Float(voice.audioMeter.displayLevels(at: time).last ?? 0) : 0.35
+        var energy: Float
+        if !held { energy = 0.35 }
+        else if style == .harp { energy = VoiceWaveHistory.level(voice.audioMeter.levels) }
+        else { energy = Float(voice.audioMeter.displayLevels(at: time).last ?? 0) }
         #if TERMINAL_LAB
         if let flow = space.flow {
             let elapsed = time - flow.start
@@ -544,6 +546,7 @@ private final class VoiceEffectRenderer {
         root.isEnabled = true
         var frame = VoiceEffectFrame(position: position, destination: destination,
             right: simd_normalize(transform.columns.0.xyz), time: time, energy: energy, progress: progress, held: held)
+        frame.windowNormal = normal
         if let renderer = settings?.renderer, VoiceRenderer.volumes.contains(renderer) {
             frame.solarPull = flight.solarPull
             frame.solarCoast = flight.solarCoast
@@ -573,18 +576,17 @@ private final class VoiceEffectRenderer {
             plasmaClock.advance(&frame)
             if spin { frame.plasmaRotation = VoiceEffectFrame.eclipseSpin(frame.plasmaTime) }
             if forming { gather.advance(&frame) }
-            if solar {
-                inertia.advance(&frame)
-                wake.advance(&frame)
-            }
+            if solar { inertia.advance(&frame) }
+            frame.clearWindow()
+            if solar { wake.advance(&frame) }
             viewpoint.face(space.directionToViewer(from: frame.position))
             frame.plasmaBasis = viewpoint.basis
             frame.plasmaDistance = viewpoint.distance
+        } else {
+            frame.clearWindow()
         }
-        if look == .eclipse, let plasma = layers.last as? VoicePlasma {
+        if look == .eclipse {
             frame.eclipseGrip = grip
-            plasma.landing = surface
-            plasma.window = transform
             eclipseAudio?.update(frame)
         }
         for layer in layers { layer.update(frame) }
@@ -701,7 +703,7 @@ extension VoiceEffect {
         case .orb: .cyan
         case .comet: Color(red: 0.94, green: 0.53, blue: 1)
         case .fireflies: Color(red: 1, green: 0.78, blue: 0.34)
-        case .harp: .mint
+        case .harp: Color(red: 0.83, green: 0.78, blue: 1)
         }
     }
 
@@ -710,7 +712,7 @@ extension VoiceEffect {
         case .orb: "Hold still and watch the light breathe with each word."
         case .comet: "Draw a loop, then release to reel in the ribbon."
         case .fireflies: "Sweep sideways, then pause to let the swarm catch up."
-        case .harp: "Pull the strings to one side and let go to pluck them."
+        case .harp: "Speak to send a waveform from your fingertips to the center of the terminal."
         }
     }
 

@@ -75,6 +75,9 @@ struct VoicePinchHold: ViewModifier {
                         if mode == .terminal && voice.heldTargetID == id {
                             pinch?.hand = first.chirality
                         }
+                    } else if mode == .terminal, voice.heldTargetID == id, pinch?.hand == nil,
+                              let event = events.first(where: { $0.id == owner && $0.phase == .active }) {
+                        pinch?.hand = event.chirality
                     }
                     finish(events)
                 }

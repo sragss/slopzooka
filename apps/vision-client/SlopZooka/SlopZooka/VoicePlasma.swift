@@ -31,9 +31,6 @@ final class VoicePlasma {
     private let spill: Entity?
     private let footlight: EclipseFootlight?
     private let fingers: EclipseFingertips?
-    private let reflection: EclipseGlass?
-    weak var landing: VoiceLandingSurface?
-    var window = matrix_identity_float4x4
     private let colors: (cool: SIMD4<Float>, hot: SIMD4<Float>)
 
     init?(style: VoiceEffect, settings: VoiceParticleSettings) {
@@ -44,9 +41,15 @@ final class VoicePlasma {
         eclipsePalette = solarLook == .eclipse ? settings.eclipsePalette : .gold
         variant = Float(index)
         let atlas: PlasmaAtlas = renderer == .plasma ? .stellar : .standard
-        // The same normalized slice mesh can carry a denser atmosphere.
-        width = solarLook == .classic ? atlas.width : atlas.columns * 320
-        height = solarLook == .classic ? atlas.height : atlas.rows * 320
+        // Keep all 48 depth layers and the dense central sampling. Eclipse
+        // uses half as many texels per frame as the 320-pixel solar looks.
+        let tile: Int = switch solarLook {
+        case .classic: atlas.width / atlas.columns
+        case .eclipse: 224
+        case .photosphere, .magnetar: 320
+        }
+        width = atlas.columns * tile
+        height = atlas.rows * tile
         let levels = solarLook != .classic && Self.filter != nil ? 3 : 1
         let descriptor = LowLevelTexture.Descriptor(
             pixelFormat: .rgba16Float, width: width, height: height, mipmapLevelCount: levels,
@@ -73,7 +76,7 @@ final class VoicePlasma {
         case .orb: ([0.19, 0.025, 1], [0.01, 0.85, 1])
         case .comet: ([0.39, 0.015, 1], [1, 0.075, 0.46])
         case .fireflies: ([1, 0.085, 0.004], [1, 0.72, 0.045])
-        case .harp: ([0.002, 0.29, 0.78], [0.03, 1, 0.53])
+        case .harp: ([0.17, 0.08, 0.75], [0.91, 0.86, 1])
         }
         // The fourth components carry the field and transfer function.
         colors = (SIMD4(tints.0, Float(PlasmaShape.allCases.firstIndex(of: shape) ?? 0)),
@@ -101,7 +104,6 @@ final class VoicePlasma {
         if let footlight { spill?.addChild(footlight.lamp) }
         fingers = solarLook == .eclipse ? EclipseFingertips(palette: eclipsePalette) : nil
         if let fingers { root.addChild(fingers.model) }
-        reflection = solarLook == .eclipse ? EclipseGlass() : nil
         if let spill { root.addChild(spill) }
         reset()
     }
@@ -158,7 +160,6 @@ final class VoicePlasma {
         root.isEnabled = false
         transfer?.root.isEnabled = false
         fingers?.model.isEnabled = false
-        reflection?.reset()
         embers?.reset()
     }
 
@@ -254,12 +255,7 @@ final class VoicePlasma {
             }
             // The core has consumed its particle buffer. The transfer can now
             // reuse that storage without allocating a second light buffer.
-            if let transfer, let flux {
-                var stream: MTLTexture?
-                guard transfer.encode(frame, buffer: buffer, flux: flux, output: &stream) else { return false }
-                reflection?.encode(frame, surface: landing, window: window, palette: eclipsePalette.shaderIndex, core: output,
-                                   trail: stream, stream: transfer.root.transform, buffer: buffer)
-            }
+            if let transfer, let flux, !transfer.encode(frame, buffer: buffer, flux: flux) { return false }
             illuminate(frame, buffer: buffer)
             if let contact { fingers?.encode(contact, lighting: incident, objectFromEye: objectFromEye, buffer: buffer) }
             return true
@@ -607,8 +603,7 @@ private final class SolarStream {
         root.isEnabled = false
     }
 
-    func encode(_ frame: VoiceEffectFrame, buffer: MTLCommandBuffer, flux: MTLBuffer,
-                output: inout MTLTexture?) -> Bool {
+    func encode(_ frame: VoiceEffectFrame, buffer: MTLCommandBuffer, flux: MTLBuffer) -> Bool {
         guard let volume = SolarStreamVolume(frame, look: look, palette: palette) else {
             transferring = false
             root.isEnabled = false
@@ -638,75 +633,10 @@ private final class SolarStream {
                   bind(encoder, params)
                   let map = texture.replace(using: buffer)
                   encoder.setTexture(map, index: 0)
-                  output = map
               }) else { return false }
         root.transform = Transform(scale: volume.size, rotation: volume.rotation, translation: volume.center)
         transferring = volume.transfer != nil
         root.isEnabled = true
         return true
-    }
-}
-
-/// A window-local plane, separate from the immersive draw. The mirror and
-/// the two volumes share one command buffer, including during a rewind.
-@MainActor
-private final class EclipseGlass {
-    private static let pipeline = VoiceKernel("slzVoiceGlass")
-    private static let width = 1024
-    private static let height = 704
-    private let texture: LowLevelTexture
-    private let sheet: ModelEntity
-
-    init?() {
-        let descriptor = LowLevelTexture.Descriptor(
-            pixelFormat: .rgba16Float, width: Self.width, height: Self.height,
-            textureUsage: [.shaderRead, .shaderWrite])
-        guard Self.pipeline != nil, let texture = try? LowLevelTexture(descriptor: descriptor),
-              let resource = try? TextureResource(from: texture) else { return nil }
-        self.texture = texture
-        var material = UnlitMaterial(applyPostProcessToneMap: false)
-        material.color = .init(tint: .white, texture: .init(resource))
-        material.blending = .transparent(opacity: 1.0)
-        material.writesDepth = false
-        sheet = ModelEntity(mesh: .generatePlane(width: 1, height: 1), materials: [material])
-    }
-
-    func reset() {
-        sheet.removeFromParent()
-    }
-
-    func encode(_ frame: VoiceEffectFrame, surface: VoiceLandingSurface?, window: simd_float4x4, palette: Float,
-                core: MTLTexture, trail: MTLTexture?, stream: Transform, buffer: MTLCommandBuffer) {
-        guard let surface, let pipeline = Self.pipeline, surface.size.x > 0, surface.size.y > 0,
-              frame.solarPull < 1 else { reset(); return }
-        // Preserve the scale of a resized window when converting local units to meters.
-        func axis(_ c: SIMD4<Float>) -> SIMD3<Float> { [c.x, c.y, c.z] }
-        let x = axis(window.columns.0), y = axis(window.columns.1), z = axis(window.columns.2)
-        let scale = SIMD2(simd_length(x), simd_length(y))
-        guard scale.x > 0, scale.y > 0, simd_length_squared(z) > 0 else { reset(); return }
-        let axes = simd_float3x3(columns: (x / scale.x, y / scale.y, simd_normalize(z)))
-        let size = surface.size * scale
-        let center = surface.centerY * scale.y
-        let star = axes.transpose * (frame.position - frame.destination)
-        let eyeFromWindow = (frame.plasmaBasis.transpose * axes).columns
-        let eye = frame.plasmaDistance.map { star + (axes.transpose * frame.plasmaBasis.columns.2) * $0 }
-            ?? SIMD3<Float>(0, center, 1.05)
-        let roll = simd_float3x3(stream.rotation).columns
-        let params: [SIMD4<Float>] = [
-            [size.x, size.y, center, frame.plasmaRadius], SIMD4(star, frame.solarPull),
-            SIMD4(eye, frame.plasmaPower), SIMD4(eyeFromWindow.0, frame.solarBirth.z * frame.solarBirth.w),
-            SIMD4(eyeFromWindow.1, 0), SIMD4(eyeFromWindow.2, 0), SIMD4(stream.translation, 0),
-            SIMD4(trail == nil ? .zero : stream.scale, 0), [roll.0.x, roll.0.y, roll.1.x, roll.1.y],
-            SIMD4(star + axes.transpose * frame.solarOutflow, palette)
-        ]
-        guard pipeline.dispatch(on: buffer, width: Self.width, height: Self.height, encode: { encoder in
-            params.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 0) }
-            encoder.setTexture(core, index: 0)
-            encoder.setTexture(trail ?? core, index: 1)
-            encoder.setTexture(texture.replace(using: buffer), index: 2)
-        }) else { reset(); return }
-        if sheet.parent !== surface.marker { surface.marker.addChild(sheet) }
-        sheet.position = [0, surface.centerY, 0]
-        sheet.scale = [surface.size.x, surface.size.y, 1]
     }
 }

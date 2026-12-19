@@ -672,8 +672,7 @@ enum MagicRehearsal {
         // Cross the release time at peak speed. The live flight model takes
         // over from that tangent, including the speech recognition delay.
         let stroke = simd_smoothstep(-0.245, 0.245, Float(seconds - eclipseHold))
-        // Throw across the normal to the glass so the real and mirrored
-        // streams stay separated until the last knot reaches the target.
+        // Throw across the window to exercise the bend into the target.
         return point + SIMD3<Float>(-0.065, 0.185, 0.018) * stroke
     }
 
@@ -719,7 +718,7 @@ enum MagicRehearsal {
             return [-0.16 * cos(sweep), 0.222 + 0.052 * sin(2 * sweep), 0.24]
         case .harp:
             let pull = min(.pi, phase * 0.56)
-            return [-0.18 * cos(pull), 0.245 + 0.052 * sin(phase), 0.24 + 0.04 * sin(pull)]
+            return [-0.18 * cos(pull), -0.095 + 0.052 * sin(phase), 0.24 + 0.04 * sin(pull)]
         case .orb:
             return [0.055 * sin(phase), 0.235 + 0.025 * cos(phase), 0.24]
         }

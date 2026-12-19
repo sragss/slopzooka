@@ -1862,7 +1862,7 @@ kernel void slzVoicePlasma(texture2d<half, access::write> image [[texture(0)]],
 
 // Minification must average radiance, not the colors of transparent texels.
 // Filter in premultiplied space, then restore the straight alpha expected
-// by RealityKit. Each 320px tile divides exactly into 160 and 80px tiles.
+// by RealityKit. Both mip levels divide each tile exactly.
 kernel void slzVoiceFilter(texture2d<half, access::read_write> image [[texture(0)]],
                           constant uint &mip [[buffer(0)]],
                           uint2 pixel [[thread_position_in_grid]]) {
@@ -2357,96 +2357,6 @@ kernel void slzVoiceWake(texture2d<half,access::write> image [[texture(0)]],
     float3 mapped = 1 - exp(-solarFire(light,params[4].w,params[5].w));
     float alpha = max(mapped.r,max(mapped.g,mapped.b));
     image.write(half4(float4(mapped/max(alpha,0.00001f),alpha)),pixel);
-}
-
-namespace Glass {
-// Trace the reflected ray against the actual gas planes. The far side of the
-// star is usually nearest to the glass. Reversing the depth test here lets
-// the black disk hide the near-side prominences in the mirror.
-inline float4 trace(texture2d<half> atlas, float3 origin, float3 ray, float3 size, bool stellar) {
-    if (any(size <= 0)) return 0;
-    // Intersect the whole box first. At glancing angles a reflected ray
-    // may run almost parallel to the layers for its entire length.
-    float3 inverse = select(float3(-1),float3(1),ray >= 0)/max(abs(ray),1e-7f);
-    float3 mid = -origin*inverse, span = 0.5f*size*abs(inverse);
-    float3 near = mid-span, far = mid+span;
-    float start = max(0.0f,max(near.z,max(near.x,near.y)));
-    float range = min(far.z,min(far.x,far.y)) - start;
-    if (range <= 0) return 0;
-    constexpr sampler glass(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
-    int count = stellar ? 48 : 32;
-    float3 path = ray*range/size;
-    int steps = clamp(int(ceil(max(abs(path.z)*count,length(path.xy)*96))),1,128);
-    float step = range/steps;
-    float thickness = min(2.0f,step*count/size.z);
-    float4 sum = 0;
-    float2 tiles = float2(8,count/8);
-    for (int i=0; i<steps; ++i) {
-        float3 p = (origin + ray*(start + (i+0.5f)*step))*(2/size);
-        if (stellar && dot(p,p) >= 1) continue;
-        float2 uv = (stellar ? Stream::grid(p.xy) : p.xy)*0.5f+0.5f;
-        uv = clamp(uv,0.007f,0.993f);
-        // Interpolate premultiplied radiance in depth. Reading each
-        // slab just once exposes the gaps as stripes across a turned rim.
-        float layer = clamp((p.z+1)*(count*0.5f)-0.5f,0.0f,float(count-1));
-        int a = int(layer), b = min(a+1,count-1);
-        float mip = stellar ? 1.65f : 0.0f;
-        float4 lo = float4(atlas.sample(glass,(float2(a%8,a/8)+uv)/tiles,level(mip)));
-        float4 hi = float4(atlas.sample(glass,(float2(b%8,b/8)+uv)/tiles,level(mip)));
-        lo.rgb *= lo.a;
-        hi.rgb *= hi.a;
-        float4 gas = mix(lo,hi,layer-a);
-        if (gas.a <= 0) continue;
-        float opacity = 1 - powr(max(1e-6f,1-gas.a),thickness);
-        sum += gas*(opacity*(1-sum.a)/gas.a);
-        if (sum.a > 0.997f) break;
-    }
-    return sum;
-}
-}
-
-kernel void slzVoiceGlass(texture2d<half> core [[texture(0)]],
-                          texture2d<half> trail [[texture(1)]],
-                          texture2d<half,access::write> image [[texture(2)]],
-                          constant float4 *params [[buffer(0)]],
-                          uint2 pixel [[thread_position_in_grid]]) {
-    float2 uv = (float2(pixel)+0.5f)/float2(image.get_width(),image.get_height());
-    // RealityKit's generated window plane has its texture origin at top left.
-    float2 point = (uv-0.5f)*float2(params[0].x,-params[0].y) + float2(0,params[0].z);
-    float radius = params[0].w;
-    float3 star = params[1].xyz, eye = params[2].xyz;
-    float pull = params[1].w;
-    float fade = (1-smoothstep(0.82f,1.0f,pull))*smoothstep(0.0f,0.07f,eye.z)
-               * smoothstep(-0.03f,0.01f,star.z);
-    if (fade <= 0 || radius <= 0) {
-        image.write(half4(0),pixel);
-        return;
-    }
-    float3x3 basis(params[3].xyz,params[4].xyz,params[5].xyz);
-    float3 origin = basis*(float3(point,0)-star);
-    float3 reflected = normalize(float3(point-eye.xy,eye.z));
-    float3 ray = basis*reflected;
-    float4 light = Glass::trace(core,origin,ray,float3(2*radius),true);
-    if (params[7].z > 0) {
-        float2x2 unroll = transpose(float2x2(params[8].xy,params[8].zw));
-        float3 offset = origin-params[6].xyz;
-        float4 wisps = Glass::trace(trail,float3(unroll*offset.xy,offset.z),
-                                    float3(unroll*ray.xy,ray.z),params[7].xyz,false);
-        light += wisps*(1-light.a);
-    }
-    // A broad pool of incident light moves with the source, while the
-    // sharper image above has parallax. Keep the terminal text legible.
-    Plasma::EclipseRelease coil = Plasma::eclipseRelease(2,pull);
-    float gain = 1 - 0.28f*coil.squeeze + 0.64f*coil.discharge;
-    float3 lamp = params[9].xyz;
-    float height = max(0.045f,lamp.z);
-    float2 r = (point-lamp.xy)/(0.036f+0.66f*height);
-    float pool = params[3].w*(0.024f+0.048f*params[2].w+0.07f*coil.discharge)
-               * (0.36f/(height+0.16f))*powr(1+dot(r,r),-1.5f);
-    float sheen = (0.41f + 0.26f*powr(1-saturate(reflected.z),3.0f))*gain;
-    float3 rgb = light.rgb*sheen + Plasma::eclipseLight(params[9].w).rim*pool;
-    float alpha = min(0.54f,max(0.17f*light.a,max(rgb.r,max(rgb.g,rgb.b))));
-    image.write(half4(float4(rgb/max(0.00001f,alpha),alpha*fade)),pixel);
 }
 
 // Angular variation in the light escaping the underside of the corona.

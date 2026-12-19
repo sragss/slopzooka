@@ -158,7 +158,7 @@ final class VoiceFlow {
         case .orb: ([0.31, 0.12, 1], [0.01, 0.91, 1])
         case .comet: ([0.5, 0.09, 1], [1, 0.24, 0.76])
         case .fireflies: ([1, 0.22, 0.01], [1, 0.85, 0.16])
-        case .harp: ([0.02, 0.46, 0.9], [0.04, 1, 0.68])
+        case .harp: ([0.36, 0.24, 0.94], [0.94, 0.91, 1])
         }
         if volume == .plasma {
             switch palette {

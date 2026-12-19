@@ -24,7 +24,7 @@ final class VoiceFilaments {
         case .orb: (.cyan, .systemIndigo)
         case .comet: (.systemPurple, .systemPink)
         case .fireflies: (.systemYellow, .systemOrange)
-        case .harp: (.systemMint, .systemTeal)
+        case .harp: (.white, .systemIndigo)
         }
         do {
             mesh = try Self.makeMesh()

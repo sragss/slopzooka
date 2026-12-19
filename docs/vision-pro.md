@@ -343,7 +343,7 @@ Look at a terminal mic, pinch and hold, then speak. The light follows the midpoi
 - **Orb** pulses with your voice. Try whispering, then speaking up.
 - **Comet** draws a violet ribbon. Trace a loop and let it reel in.
 - **Fireflies** trail your hand. Sweep sideways, then stop to let them gather.
-- **Harp** stretches three strings to the terminal. Pull them sideways and release to pluck them.
+- **Waveform** connects your orb to the center of the terminal. A pearl beside your fingers pulses with your voice. Watch each syllable travel down the violet line and light up the bead at the window. Pause and the line settles.
 
 Choose **Particles** to change how the light looks for all four effects. Changes apply on your next hold. The wrist button changes the effect and keeps your particle choice.
 
@@ -366,7 +366,7 @@ Choose **Eclipse color** to change the crown and the light it casts. **Gold** is
 
 On visionOS 27 and later, try holding one of the new stars near your desk. It can cast a little colored light on nearby surfaces. With **Eclipse**, look for a shifting pool of light just below the star. The light switches off if the headset gets too warm.
 
-With **Eclipse**, hold the star a little off to one side of the terminal. Move your head and watch the smaller reflection slide across the glass. You can catch a flare in the reflection just as it slips behind the star. Flick upward and let go. The crown squeezes in, flashes and spills into two streams that meet at the bottom of the window. Listen for a low rush at the star and a finer hiss that races ahead to the glass. Both start after recording stops and cut out if you catch the star.
+With **Eclipse**, hold the star a little off to one side of the terminal. Flick upward and let go. The crown squeezes in, flashes and spills into two streams that meet in front of the window, at the center for Waveform and near the bottom for other effects. Listen for a low rush at the star and a finer hiss that races ahead to the glass. Both start after recording stops and cut out if you catch the star.
 
 Try a short word, then hold a vowel. The glow pulses with the flares and settles between syllables. Watch your thumb and index finger as a bright arch passes close to one of them. The app draws translucent light over the tracked fingers while visionOS shows your hands in passthrough. The glow clears when you let go or tracking loses a finger. No camera access is required.
 
@@ -374,7 +374,7 @@ Pinch and wait a beat. Wisps of fire curl in from around your fingers and feed a
 
 Pause to watch little loops of fire curl above the surface. Say a few words to launch taller flares. Follow a bright knot up one side of the arch and back down the other. A second syllable can set off another flare before the first one lands.
 
-Keep pinching and sweep your hand sideways. The bright center lags just behind your fingertips. The thinner gas peels away in twisting sheets, with some strands racing ahead of others. Stop sharply and the center rocks forward a little while the edges keep flowing.
+Keep pinching and sweep your hand sideways. The bright center stays close to your fingertips. The thinner gas peels away in twisting sheets, with some strands racing ahead of others. Stop sharply and the edges keep flowing for a moment.
 
 Try drawing a loop in the air. Thin trails of plasma peel off the star and trace the curve, even when you're quiet. A quick flick draws them out farther. Stop and watch the strands curl back in, leaving a brief glow where they land.
 

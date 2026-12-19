@@ -5,7 +5,12 @@ enum VoiceEffect: String, CaseIterable, Sendable {
     case orb = "Orb"
     case comet = "Comet"
     case fireflies = "Fireflies"
-    case harp = "Harp"
+    case harp = "Waveform"
+
+    static func restored(_ value: String?) -> Self {
+        if value == "Harp" { return .harp }
+        return value.flatMap(Self.init(rawValue:)) ?? .orb
+    }
 }
 
 /// A snapshot of the same pinch and delivery across the renderers.
@@ -18,6 +23,8 @@ struct VoiceEffectFrame {
     let energy: Float
     let progress: Float
     let held: Bool
+    // The marker's local +Z is the front of the terminal, even after a resize or tilt.
+    var windowNormal: SIMD3<Float> = [0, 0, 1]
     var plasmaBasis = matrix_identity_float3x3
     var plasmaDistance: Float?
     var plasmaRotation = matrix_identity_float3x3
@@ -48,8 +55,23 @@ struct VoiceEffectFrame {
         let side = solarMomentum - axis * simd_dot(axis, solarMomentum)
         let decay = 1 - solarPull
         let scale = min(0.77 * decay * sqrt(decay), 0.37 * length / max(0.001, simd_length(side)))
-        return side * scale
+        let bow = side * scale
+        // The quadratic control point sits two bow lengths from the midpoint.
+        // Keep it on the viewer side too, without changing the bend's direction.
+        let inward = -simd_dot(bow, windowNormal)
+        guard inward > 0 else { return bow }
+        let depth = max(0, simd_dot(position - destination, windowNormal))
+        return bow * min(1, depth / (4 * inward))
     }
+    // Keep the visible gas in front of the pane, letting its center approach
+    // the mouth as the core shrinks. A live pinch always owns its actual pose.
+    mutating func clearWindow() {
+        guard !held else { return }
+        let depth = simd_dot(position - destination, windowNormal)
+        let minimum = max(0, plasmaRadius - 0.020)
+        position += windowNormal * max(0, minimum - depth)
+    }
+
     var solarTangent: SIMD3<Float> { destination - position + 4 * solarBow }
 
     /// Follow the last bright material into the mouth as the core empties.
@@ -197,7 +219,8 @@ struct SolarInertia {
         let axis = lag / max(0.001, distance)
         let travel = 0.016 * distance / hypot(0.024, distance)
         let amount = weight * simd_smoothstep(0.001, 0.004, distance)
-        frame.position -= axis * (travel * amount)
+        // Most displacement belongs to the gas. Limit the dense center to 3 mm.
+        frame.position -= axis * (travel * (0.003 / 0.016) * amount)
 
         // The thin atmosphere keeps flowing as the denser center comes
         // to rest. Filter a vector so reversing passes through zero strain.
@@ -334,6 +357,13 @@ struct SolarWake {
             let a = path[index - 1], b = path[index]
             let t = (distance - a.distance) / (b.distance - a.distance)
             points[i] = a.position + t * (b.position - a.position) - frame.position
+        }
+        if !frame.held {
+            let fromPane = frame.position - frame.destination
+            for i in points.indices {
+                let depth = simd_dot(fromPane + points[i], frame.windowNormal)
+                points[i] -= frame.windowNormal * min(0, depth)
+            }
         }
         let carry = throwing ? 1 + (frame.solarThrow - 1) * simd_smoothstep(0, 0.16, frame.solarPull) : 1
         frame.solarTrail = SolarTrail(points: points, strength: strength * carry, returning: returnSignal, impact: heat)
@@ -590,6 +620,7 @@ struct VoiceFlight {
     private(set) var solarMomentum = SIMD3<Float>.zero
     private var velocity = SIMD3<Float>.zero
     private var launch: (time: TimeInterval, reach: SIMD3<Float>, duration: Float, strength: Float)?
+    private var recallUntil: TimeInterval = 0
     private var resumeSampling: TimeInterval = 0
     private var rewind: (time: TimeInterval, pull: Float, momentum: SIMD3<Float>)?
     private var origin: SIMD3<Float>?
@@ -598,7 +629,10 @@ struct VoiceFlight {
     private var lastPinch: SIMD3<Float>?
 
     mutating func follow(_ pinch: SIMD3<Float>?, at time: TimeInterval) {
-        if origin != nil { resumeSampling = time + 0.2 }
+        if origin != nil {
+            recallUntil = time + 0.2
+            resumeSampling = recallUntil
+        }
         origin = nil
         launch = nil
         solarCoast = false
@@ -616,13 +650,16 @@ struct VoiceFlight {
         }
         let dt = max(0, time - (lastTime ?? time))
         if let position, dt < 0.2 {
-            // A short exponential response filters jitter and recalls an in-flight orb.
-            let rate: Float = simd_distance(position, pinch) > 0.12 ? 16 : 44
+            // Filter small joint noise at rest. During deliberate motion, follow
+            // the new pose within one display tick. Only recall needs a long chase.
+            let error = simd_distance(position, pinch)
+            let moving = simd_smoothstep(0.001, 0.009, error)
+            let rate: Float = time < recallUntil ? (error > 0.12 ? 16 : 44) : 58 + 180 * moving
             let next = simd_mix(position, pinch, SIMD3(repeating: 1 - exp(-rate * Float(dt))))
             self.position = next
             // Measure a short run of consistent motion. A reacquired joint
             // or the automatic flight back to a re-grab is not a throw.
-            if simd_distance(pinch, position) >= 0.12 ||
+            if error >= 0.12 ||
                simd_distance(pinch, lastPinch ?? pinch) > max(0.05, 3 * Float(dt)) {
                 resumeSampling = max(resumeSampling, time + 0.12)
             }
@@ -840,5 +877,51 @@ struct VoiceWake {
             let scale = min(lag, 0.024 / max(distance, 0.00001))
             samples[i] = samples[i - 1] + delta * SIMD4(scale, scale, scale, lag)
         }
+    }
+}
+
+/// Short history of normalized mic energy, with no samples of recorded audio.
+/// Distance along the beam represents time, independent of the display rate.
+struct VoiceWaveHistory {
+    static let count = 56
+    static let duration: TimeInterval = 0.66
+    private static let step = duration / Double(count - 1)
+    private var history = Array(repeating: Float.zero, count: count)
+    private var head = 0
+    private var tick: TimeInterval?
+    private var previous: TimeInterval?
+    private var fraction: Float = 0
+    private(set) var level: Float = 0
+
+    static func level(_ levels: [Double]) -> Float {
+        guard let peak = levels.max() else { return 0 }
+        let mean = levels.reduce(0, +) / Double(levels.count)
+        // Preserve the leading consonant even when it falls between display ticks.
+        return min(1, max(0, Float(0.65 * peak + 0.35 * mean) - 0.055) * 1.28)
+    }
+
+    mutating func advance(at time: TimeInterval, energy: Float) {
+        let dt = time - (previous ?? time)
+        if dt < 0 || dt > 0.15 { self = VoiceWaveHistory() }
+        let start = previous ?? time
+        previous = time
+        let next = max(min(1, max(0, energy)), level * exp(-Float(time - start) * 32))
+        if tick == nil { history[head] = next }
+        var cursor = tick ?? time
+        while cursor + Self.step <= time {
+            cursor += Self.step
+            head = (head + 1) % Self.count
+            let t = Float((cursor - start) / max(0.000001, time - start))
+            history[head] = level + (next - level) * t
+        }
+        tick = cursor
+        fraction = Float((time - cursor) / Self.step)
+        level = next
+    }
+
+    func amplitude(_ index: Int) -> Float {
+        if index == 0 { return level }
+        let i = (head + Self.count - index) % Self.count
+        return history[i] + (history[(i + 1) % Self.count] - history[i]) * fraction
     }
 }

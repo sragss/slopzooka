@@ -287,6 +287,7 @@ struct Atlas {
 }
 
 let plasmaAtlas = Atlas(device: device, tile: 256, rows: 6, knots: [0, 0.16, 0.35, 0.62, 1])
+let eclipseAtlas = Atlas(device: device, tile: 224, rows: 6, knots: plasmaAtlas.knots)
 let solarAtlas = Atlas(device: device, tile: 320, rows: 6, knots: plasmaAtlas.knots)
 let uniformAtlas = Atlas(device: device, tile: 192, rows: 4, knots: [0, 1])
 let fluxBytes = solarAtlas.texture.width * solarAtlas.texture.height * MemoryLayout<UInt32>.stride
@@ -301,7 +302,7 @@ func render(time: Float, energy: Float, opposite: Bool = false,
             flares: simd_float4x4 = .init(diagonal: .zero), pull: Vector = .zero,
             birth: Vector = [0, 1, 1, 1], wisps: Bool = true, impact: Vector = .zero,
             stretch: Vector = .zero, look: Float = 0, eclipse: Float = 0) -> Volume {
-    let atlas = look > 0 ? solarAtlas : (renderer == 0 ? plasmaAtlas : uniformAtlas)
+    let atlas = look == 2 ? eclipseAtlas : look > 0 ? solarAtlas : (renderer == 0 ? plasmaAtlas : uniformAtlas)
     let texture = atlas.texture
     let width = texture.width, height = texture.height
     let sign: Float = opposite ? -1 : 1
@@ -1161,110 +1162,6 @@ func checkSolarImpact() throws {
 }
 try checkSolarImpact()
 
-// Isolate the reflected texture by subtracting the same frame with empty
-// slabs. Diffuse light alone must never satisfy the mirror checks.
-func checkSolarGlass() throws {
-    let glass = try pipeline("Glass", from: volumeLibrary)
-    let width = 192, height = 120
-    let surface: Vector = [0.64, 0.40, 0.105, 0.064]
-    let star = SIMD3<Float>(0.036, 0.134, 0.188)
-    let eye = SIMD3<Float>(star.x, star.y, 0.72)
-    let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-        pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)
-    descriptor.storageMode = .shared
-    descriptor.usage = .shaderWrite
-    guard let output = device.makeTexture(descriptor: descriptor) else { fatalError("Missing glass target") }
-
-    func atlas(_ layers: [(Int, Pixel)], rows: Int = 6) -> MTLTexture {
-        let grid = Atlas(device: device, tile: 32, rows: rows, knots: [0, 1])
-        let image = grid.texture
-        var pixels = [Pixel](repeating: .zero, count: image.width * image.height)
-        for (layer, color) in layers {
-            for y in 8..<24 {
-                let row = grid.rowOffset(y, layer)
-                for x in 8..<24 { pixels[row+x] = color }
-            }
-        }
-        pixels.withUnsafeBytes {
-            image.replace(region: MTLRegionMake2D(0, 0, image.width, image.height), mipmapLevel: 0,
-                          withBytes: $0.baseAddress!, bytesPerRow: image.width * MemoryLayout<Pixel>.stride)
-        }
-        return image
-    }
-    let empty = atlas([])
-    let stream = atlas([(15, [1, 0.6, 0.1, 1]), (16, [1, 0.6, 0.1, 1])], rows: 4)
-    func frame(_ core: MTLTexture, _ camera: SIMD3<Float>, trail: Bool = false, pull: Float = 0,
-               basis: simd_float3x3 = matrix_identity_float3x3, eclipse: Float = 0) -> [SIMD3<Float>] {
-        let params: [Vector] = [
-            surface, Vector(star, pull), Vector(camera, 0.5),
-            Vector(basis[0], 1), Vector(basis[1], 0), Vector(basis[2], 0),
-            [0.10, -0.07, -0.06, 0], trail ? [0.08, 0.18, 0.05, 0] : .zero, [1, 0, 0, 1], Vector(star, eclipse)
-        ]
-        run { buffer in
-            dispatch(glass, on: buffer, width: width, height: height) { encoder in
-                params.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 0) }
-                encoder.setTexture(core, index: 0)
-                encoder.setTexture(stream, index: 1)
-                encoder.setTexture(output, index: 2)
-            }
-        }
-        var pixels = [Pixel](repeating: .zero, count: width * height)
-        pixels.withUnsafeMutableBytes {
-            output.getBytes($0.baseAddress!, bytesPerRow: width * MemoryLayout<Pixel>.stride,
-                            from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-        }
-        return pixels.map { p in
-            precondition(all(p .>= 0) && p.max().isFinite && p.w <= 1, "Invalid reflection RGBA")
-            if pull == 1 { precondition(p == .zero, "Reflection outlived the flight") }
-            return emission(p)
-        }
-    }
-    // Isolate the moving pool of light from the star's reflected image.
-    checkEclipseColors("glass spill") { color in
-        simd_normalize(frame(empty, eye, eclipse: color).reduce(.zero, +))
-    }
-    // Two contrasting opaque layers at z = ±0.3125. The mirror sees
-    // the negative slab first, the opposite order from the direct view.
-    let near: (Int, Pixel) = (16, [1, 0, 0, 1]), far: (Int, Pixel) = (31, [0, 0, 1, 1])
-    let both = frame(atlas([near, far]), eye)
-    func error(_ reference: [SIMD3<Float>]) -> Float {
-        zip(both, reference).reduce(0) { $0 + simd_distance($1.0, $1.1) }
-    }
-    precondition(error(frame(atlas([near]), eye)) < 0.1 * error(frame(atlas([far]), eye)),
-                 "Mirror failed to reverse slab occlusion")
-
-    func center(_ core: MTLTexture, _ camera: SIMD3<Float>, trail: Bool = false) -> SIMD2<Float> {
-        let blank = frame(empty, camera)
-        let image = frame(core, camera, trail: trail)
-        var moment = SIMD2<Float>.zero, total: Float = 0
-        for i in image.indices {
-            let weight = simd_distance(image[i], blank[i])
-            moment += weight * SIMD2(Float(i % width), Float(i / width))
-            total += weight
-        }
-        precondition(total > 0, "No reflected volume")
-        let uv = (moment / total + 0.5) / SIMD2(Float(width), Float(height))
-        return (uv - 0.5) * SIMD2(surface.x, -surface.y) + SIMD2(0, surface.z)
-    }
-    let core = atlas([(23, [1, 1, 1, 1]), (24, [1, 1, 1, 1])])
-    for offset: Float in [-0.16, 0.16] {
-        let camera = eye + SIMD3(offset, 0.5 * offset, 0)
-        let expected = (star * camera.z + camera * star.z) / (camera.z + star.z)
-        precondition(simd_distance(center(core, camera), SIMD2(expected.x, expected.y)) < 0.007,
-                     "Reflection missed the eye-to-virtual-star ray")
-    }
-    let reflected = center(empty, eye, trail: true) - SIMD2(star.x, star.y)
-    precondition(reflected.x > 0.04 && reflected.y < -0.03, "Stream reflection lost its offset")
-    // Even a ray parallel to the stack sees the central two slabs.
-    let side = simd_float3x3(simd_quatf(angle: .pi / 2, axis: [0, 1, 0]))
-    let edge = frame(core, eye, basis: side)
-    let background = frame(empty, eye, basis: side)
-    precondition(zip(edge, background).contains { simd_distance($0, $1) > 0.2 },
-                 "The reflection vanished at a grazing angle")
-    _ = frame(core, eye, trail: true, pull: 1)
-}
-try checkSolarGlass()
-
 func checkSolarFootlight() throws {
     let lamp = try pipeline("Footlight", from: volumeLibrary)
     let n = 128
@@ -1492,9 +1389,8 @@ print("PASS: three Plasma shapes, five colors, stream sparsity, replay, motion, 
 print("PASS: Solar release direction, depletion, stream taper, axial and short paths, arrival and impact ripple")
 print("PASS: Solar hand trail depth, path, taper, motion, return and clearing")
 print("PASS: Solar look separation, speech response, continuous motion and color through impact")
-print("PASS: Eclipse palette separation during speech, hand motion, glass spill, flight and impact")
+print("PASS: Eclipse palette separation during speech, hand motion, flight and impact")
 print("PASS: Eclipse compression, discharge, recoil, rewind and launch timing")
-print("PASS: Eclipse glass occlusion, parallax, stream placement and clearing")
 print("PASS: Eclipse footlight falloff and flow")
 print("PASS: Eclipse fingertip geometry, voice response, range and fade")
 print("Close-up 90 Hz mean change \(motion), two-frame / one-frame change \(persistence)")

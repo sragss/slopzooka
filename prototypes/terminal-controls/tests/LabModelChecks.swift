@@ -4,7 +4,49 @@ import simd
 
 @main
 struct LabModelChecks {
+    static func checkWaveformAndLanding() {
+        precondition(VoiceEffect.restored("Harp") == .harp && VoiceEffect.restored("Waveform") == .harp)
+        precondition(VoiceWaveHistory.level([]) == 0)
+        precondition(VoiceWaveHistory.level([0, 1, 0, 0, 0]) > 0.8)
+        for fps in [60, 90, 120] {
+            var wave = VoiceWaveHistory()
+            for i in 0...fps * 2 {
+                let time = Double(i) / Double(fps)
+                let speaking = (0.05...0.15).contains(time)
+                wave.advance(at: time, energy: speaking ? 1 : 0)
+                if speaking { precondition(wave.amplitude(0) == 1) }
+                if (0.41...0.45).contains(time) {
+                    precondition(wave.amplitude(0) < 0.01 && wave.amplitude(28) > 0.95)
+                }
+                if (0.74...0.78).contains(time) { precondition(wave.amplitude(55) > 0.95) }
+                if time > 1.15 { precondition((0..<VoiceWaveHistory.count).allSatisfy { wave.amplitude($0) < 0.001 }) }
+            }
+            wave.advance(at: 2.01, energy: 1)
+            wave.advance(at: 2.4, energy: 0)
+            precondition((0..<VoiceWaveHistory.count).allSatisfy { wave.amplitude($0) == 0 })
+        }
+        let normal = simd_normalize(SIMD3<Float>(0.45, 0.2, 0.87))
+        let hand = SIMD3<Float>(0.12, 0.1, -0.4)
+        var frame = VoiceEffectFrame(position: hand, destination: .zero, right: [1, 0, 0],
+                                     time: 0, energy: 1, progress: 0, held: true)
+        frame.windowNormal = normal
+        frame.clearWindow()
+        precondition(frame.position == hand)
+        frame = VoiceEffectFrame(position: hand, destination: .zero, right: [1, 0, 0],
+                                 time: 0, energy: 1, progress: 0, held: false)
+        frame.windowNormal = normal
+        frame.solarMomentum = -normal
+        frame.clearWindow()
+        precondition(simd_dot(frame.position, normal) >= max(0, frame.plasmaRadius - 0.020) - 0.00001)
+        for i in 0...100 {
+            let u = Float(i) / 100
+            let point = frame.position * (1 - u) + frame.solarBow * (4 * u * (1 - u))
+            precondition(simd_dot(point, normal) >= -0.00001)
+        }
+    }
+
     static func checkFlight() {
+        checkWaveformAndLanding()
         var flight = VoiceFlight()
         let pinch = SIMD3<Float>(0, 1, -0.4)
         let terminal = SIMD3<Float>(0, 1, -1.4)
@@ -196,7 +238,11 @@ struct LabModelChecks {
             frame.solarCoast = flight.solarCoast
             frame.solarMomentum = flight.solarMomentum
             inertia.advance(&frame)
+            frame.clearWindow()
             wake.advance(&frame)
+            if !frame.held, let trail = frame.solarTrail {
+                precondition(trail.points.allSatisfy { frame.position.z + $0.z >= target.z - 0.00001 })
+            }
             return frame
         }
         for tick in (-fps / 5)...0 {
@@ -347,7 +393,7 @@ struct LabModelChecks {
             frame.solarPull = pull
             inertia.advance(&frame)
             let s = frame.solarStretch
-            precondition((0...1).contains(s.w) && simd_distance(frame.position, tip) < 0.018)
+            precondition((0...1).contains(s.w) && simd_distance(frame.position, tip) < 0.0031)
             if s.w > 0.05 {
                 let direction = SIMD3(s.x, s.y, s.z)
                 precondition(abs(simd_length(direction) - 1) < 0.001)
@@ -365,8 +411,9 @@ struct LabModelChecks {
             flight.follow(axis * Float(time), at: time)
             pose = sample(tick, flight.position!)
         }
-        precondition(pose.lag > 0.005 && pose.stretch > 0.1)
+        precondition((0.001...0.0031).contains(pose.lag) && pose.stretch > 0.1)
         let tip = flight.position!
+        precondition(simd_distance(tip, axis * Float(Double(stop) * dt)) < 0.0013)
         let moving = inertia
         for tick in (stop + 1)...(2 * stop) {
             let previous = pose
@@ -390,7 +437,7 @@ struct LabModelChecks {
         for i in 1...(fps / 10) {
             let pull = Float(Double(i) * dt / 2)
             let send = sample(stop + i, tip, held: false, pull: pull)
-            if i == 1 { precondition(send.lag > 0.005 && send.stretch > 0.1) }
+            if i == 1 { precondition(send.lag > 0.001 && send.stretch > 0.1) }
             if i == fps / 10 { precondition(send == (0, 0)) }
         }
         for (held, pull, inspect): (Bool, Float, Bool) in [

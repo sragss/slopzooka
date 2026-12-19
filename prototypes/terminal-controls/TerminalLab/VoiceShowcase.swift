@@ -257,7 +257,7 @@ struct VoiceShowcase: View {
         if recalling && tour?.recallsStar == true { return "Caught! The star is reforming." }
         if tour == .solarRelease { return "The first star lands. The second returns mid-flight." }
         if tour?.flow() != nil {
-            if tour == .eclipseOrbit { return "Follow Eclipse and its reflection · \(currentLabel) · Simulated speech" }
+            if tour == .eclipseOrbit { return "Follow Eclipse into the terminal · \(currentLabel) · Simulated speech" }
             if voice.sendDeadline != nil { return "Sending \(currentLabel) to the terminal…" }
             if tour == .eclipseColors { return "Compare the same orbit and flick with simulated speech." }
             if tour == .solarPinch { return "Watch the wisps gather into a star as speech begins." }
