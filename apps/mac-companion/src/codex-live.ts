@@ -230,7 +230,9 @@ export class LiveCodex {
           try {
             Object.assign(
               run,
-              await readCodexTurns(this.history, thread.id, run.agentNames),
+              await readCodexTurns(this.history, thread.id, {
+                agentNames: run.agentNames,
+              }),
             );
           } catch {
             // The fork exists. Keep its writer tracked until unsubscribe
@@ -303,11 +305,9 @@ export class LiveCodex {
     if (run.writer === "attached") return;
     if (run.writer) return run.writer;
     // Refresh history before subscribing. A disconnect retires the entire attempt.
-    const attaching = readCodexTurns(
-      this.history,
-      run.thread.id,
-      run.agentNames,
-    )
+    const attaching = readCodexTurns(this.history, run.thread.id, {
+      agentNames: run.agentNames,
+    })
       .then(async (history) => {
         if (run.writer !== attaching)
           throw new ServiceError("Codex disconnected.", 503);

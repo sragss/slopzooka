@@ -195,7 +195,8 @@ class ThreadRendererFixture: NSObject, WKScriptMessageHandlerWithReply {
             ], at: active.firstIndex { $0["id"] as? String == "summary-mail" }!)
         }
         if savedProgress {
-            active.append(["id": "external", "kind": "activity", "label": "Tool", "text": "External progress"])
+            active.insert(["id": "external", "kind": "commentary", "text": "External progress"],
+                          at: active.firstIndex { $0["id"] as? String == "summary-mail" }!)
         }
         let items = active + (updated ? [
             ["id": "summary-tracker", "kind": "summary", "text": "Updating the tracker", "completedLabel": "Updated the tracker"],

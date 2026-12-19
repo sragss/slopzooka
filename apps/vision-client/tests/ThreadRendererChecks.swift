@@ -55,6 +55,9 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
         savedProgress = true
         try await check("document.querySelector('#turns').textContent.includes('External progress')")
         let stable = """
+        entries.length === (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1) &&
+        document.querySelector('.agent-activity summary') === window.agentSummary &&
+        !window.agentSummary.closest('details').open &&
         document.querySelectorAll('summary[data-kind=Summary] .text-shimmer').length === 1 &&
         document.querySelector('summary[data-kind=Summary] .text-shimmer') === row &&
         row.getAnimations()[0] === motion && row.closest('details').open &&
@@ -66,7 +69,7 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
         try await checkControls(status: "live", details: "false")
         try await check(stable)
         savedProgress = false
-        _ = try await view.evaluateJavaScript("document.querySelector('#jump').click(); 0")
+        _ = try await view.evaluateJavaScript("entries.length = 0; document.querySelector('#jump').click(); 0")
         precondition(!seen.contains { ["attach", "interrupt", "send"].contains($0.0) })
     }
 

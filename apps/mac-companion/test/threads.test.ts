@@ -636,6 +636,20 @@ test(
             startedAt: 1234,
             items: [
               { id: "step", type: "agentMessage", phase: "commentary", text },
+              {
+                id: "agent",
+                type: "subAgentActivity",
+                kind: "started",
+                agentThreadId: "child",
+                agentPath: "/root/review",
+              },
+              {
+                id: "wait",
+                type: "collabAgentToolCall",
+                tool: "wait",
+                receiverThreadIds: ["child"],
+                status: "inProgress",
+              },
             ],
           }),
         );
@@ -648,6 +662,10 @@ test(
       await writeExternal("Step one");
       const savedInitial = (await follow()).snapshot!;
       assert.equal(savedInitial.turns.at(-1)?.state, "running");
+      assert.equal(
+        savedInitial.turns.at(-1)?.items.at(-1)?.activeLabel,
+        "Waiting for Review",
+      );
       assert.equal(savedInitial.busy, false);
       assert.equal(savedInitial.canSend, false);
       assert.ok(savedInitial.revision.length <= 100);
@@ -667,6 +685,10 @@ test(
       await writeExternal("Step two", "completed");
       const final = (await follow(next.revision)).snapshot!;
       assert.equal(final.turns[0]?.state, "completed");
+      assert.equal(
+        final.turns.at(-1)?.items.at(-1)?.agent?.status,
+        "interrupted",
+      );
       assert.equal(final.canSend, false);
       assert.doesNotMatch(
         (await fs.readFile(callsFile, "utf8")).slice(before.length),

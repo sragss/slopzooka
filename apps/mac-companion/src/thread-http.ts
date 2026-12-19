@@ -197,12 +197,10 @@ class ThreadHistory {
     return this.codex.withHistoryReader(async (rpc) => {
       const { thread, file } = await this.metadata(rpc, id);
       const stamp = await historyStamp(file);
-      const { turns, hasOlderTurns } = await readCodexTurns(
-        this.codex,
-        id,
-        undefined,
-        rpc,
-      );
+      const { turns, hasOlderTurns } = await readCodexTurns(this.codex, id, {
+        reader: rpc,
+        activeUntil: stamp?.activeUntil,
+      });
       const snapshot: ThreadSnapshot = {
         thread,
         revision: "",

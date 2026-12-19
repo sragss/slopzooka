@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { ThreadSnapshot } from "../../../packages/protocol/src/threads.js";
+import { codexTurn } from "../src/thread-projection.js";
 import { historyStamp, SavedCodex } from "../src/saved-codex.js";
 
 test("saved viewers converge through racing writes, replacement, read failure and idle expiry", async (t) => {
@@ -33,12 +34,23 @@ test("saved viewers converge through racing writes, replacement, read failure an
         canResumeTerminal: true,
       },
       turns: [
-        {
-          id: "t",
-          state: "interrupted",
-          startedAt: 1,
-          items: [{ id: "i", kind: "commentary", text: String(version) }],
-        },
+        codexTurn(
+          {
+            id: "t",
+            status: "interrupted",
+            startedAt: 1,
+            items: [
+              {
+                id: "i",
+                type: "agentMessage",
+                phase: "commentary",
+                text: String(version),
+              },
+            ],
+          },
+          undefined,
+          (stamp?.activeUntil ?? 0) > now,
+        )!,
       ],
     };
     return { snapshot, stamp };

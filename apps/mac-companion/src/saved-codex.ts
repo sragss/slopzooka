@@ -15,7 +15,7 @@ export async function historyStamp(file: string) {
   return {
     file,
     key: [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join(":"),
-    modified: info.mtimeMs,
+    activeUntil: Math.min(Date.now(), info.mtimeMs) + 30_000,
   };
 }
 
@@ -52,20 +52,13 @@ export class SavedCodex {
     const { snapshot, stamp } = await load();
     // Recheck metadata-only changes and recover when a path moves or is unavailable.
     let expires = Date.now() + (stamp ? 60_000 : 10_000);
-    const last = snapshot.turns.at(-1);
-    // A separate App Server reconstructs unfinished turns as interrupted.
-    // Bound the visual hint so a crash cannot leave activity animating forever.
+    // Re-evaluate inferred activity even if an external writer goes quiet.
     if (
       stamp &&
-      last?.state === "interrupted" &&
-      last.startedAt !== undefined &&
-      last.durationMs === undefined &&
-      !last.items.some((item) => item.kind === "answer") &&
-      stamp.modified + 30_000 > Date.now()
-    ) {
-      last.state = "running";
-      expires = Math.min(expires, stamp.modified + 30_000);
-    }
+      snapshot.turns.at(-1)?.state === "running" &&
+      stamp.activeUntil > Date.now()
+    )
+      expires = Math.min(expires, stamp.activeUntil);
     const revision =
       "history:" +
       createHash("sha256")
