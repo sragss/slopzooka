@@ -23,6 +23,8 @@ targets:
     type: framework
     platform: visionOS
     sources:
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/VoiceFlight.swift
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/ImmersiveWorkspaceState.swift
       - path: TerminalLab/LabChannel.swift
       - path: TerminalLab/LabControl.swift
       - path: TerminalLab/LabModel.swift
@@ -49,6 +51,18 @@ targets:
       - path: TerminalLab
         excludes: [Info.plist, LabChannel.swift, LabControl.swift, LabModel.swift]
       - path: LauncherLab/LauncherLabWindow.swift
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/VoiceFlow.metal
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/VoiceFlow.swift
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/VoiceFilaments.swift
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/VoicePlasma.metal
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/VoicePlasma.swift
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/VoiceComet.swift
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/VoiceFireflies.swift
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/VoiceResonance.swift
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/VoiceSolarAudio.swift
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/VoiceMagicSpace.swift
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/HandGuides.swift
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/WristWorkspaceView.swift
       - path: ../../apps/shared/AppCorners.swift
       - path: ../../apps/vision-client/SlopZooka/SlopZooka/ContentView.swift
       - path: ../../apps/vision-client/SlopZooka/SlopZooka/RepoRowView.swift
@@ -69,6 +83,12 @@ targets:
       - path: ../../apps/vision-client/SlopZooka/SlopZooka/TerminalVoiceControls.swift
       - path: ../../apps/vision-client/SlopZooka/SlopZooka/WindowVoiceControlLayout.swift
       - path: ../../apps/vision-client/SlopZooka/SlopZooka/TerminalZoomControls.swift
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/voice-comet.wav
+        buildPhase: resources
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/voice-fireflies.wav
+        buildPhase: resources
+      - path: ../../apps/vision-client/SlopZooka/SlopZooka/voice-harp.wav
+        buildPhase: resources
       - path: ../../apps/vision-client/SlopZooka/SlopZooka/terminal-voice-submit.wav
         buildPhase: resources
     settings:
@@ -84,3 +104,11 @@ schemes:
         TerminalLab: all
     run:
       config: Debug
+  Voice Magic:
+    build:
+      targets:
+        TerminalLab: all
+    run:
+      config: Debug
+      commandLineArguments:
+        "--magic-tour": true

@@ -33,6 +33,8 @@
 	<string>SlopZooka uses the microphone for native terminal dictation.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>SlopZooka uses speech recognition to turn your voice into terminal input.</string>
+	<key>NSHandsTrackingUsageDescription</key>
+	<string>SlopZooka uses hand tracking to place controls on your forearm and follow your fingertips during Voice Magic.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationPreferredDefaultSceneSessionRole</key>

@@ -1,5 +1,21 @@
 import SwiftUI
 
+@MainActor
+final class VoicePinch {
+    var hand: Chirality?
+    private(set) var generation: UInt64 = 0
+
+    func begin(_ side: Chirality?) {
+        generation &+= 1
+        hand = side
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var voicePinch: VoicePinch?
+    @Entry var voiceCue = "terminal-voice-submit"
+}
+
 private let voiceAccent = Color("AccentHighlight")
 
 struct TerminalVoiceButton: View {
@@ -45,11 +61,12 @@ struct TerminalVoiceButton: View {
 }
 
 /// Track the original spatial input through release, even after its location leaves the mic.
-private struct VoicePinchHold: ViewModifier {
+struct VoicePinchHold: ViewModifier {
     let id: String
     let mode: TerminalVoiceController.Mode
     let hints: [String]
     let voice: TerminalVoiceController
+    @Environment(\.voicePinch) private var pinch
     @State private var owner: SpatialEventCollection.Event.ID?
     @GestureState private var tracking = false
 
@@ -61,6 +78,12 @@ private struct VoicePinchHold: ViewModifier {
                     if owner == nil, let first = events.first(where: { $0.phase == .active }) {
                         owner = first.id
                         voice.beginHold(id, mode: mode, hints: hints)
+                        if mode == .terminal && voice.heldTargetID == id {
+                            pinch?.begin(first.chirality)
+                        }
+                    } else if mode == .terminal, voice.heldTargetID == id, pinch?.hand == nil,
+                              let event = events.first(where: { $0.id == owner && $0.phase == .active }) {
+                        pinch?.hand = event.chirality
                     }
                     finish(events)
                 }
@@ -215,6 +238,7 @@ struct TerminalVoiceOverlay: ViewModifier {
     @EnvironmentObject private var voice: TerminalVoiceController
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.voiceCue) private var cue
     @State private var submitSound = TerminalVoiceSubmitSound()
     @State private var submitPulse = false
     #if TERMINAL_LAB
@@ -283,7 +307,7 @@ struct TerminalVoiceOverlay: ViewModifier {
                 #if TERMINAL_LAB
                 if checkpoint?.effect == .submit { return }
                 #endif
-                submitSound.play(commandID: command.commandID)
+                submitSound.play(commandID: command.commandID, cue: cue)
             }
             #if TERMINAL_LAB
             .onChange(of: checkpoint) { _, _ in submitPulse = false }

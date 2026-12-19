@@ -98,6 +98,7 @@ private struct SceneActions: ViewModifier {
 /// Native immersive actions stay in this scene adapter, shared by Settings and the wrist.
 struct ImmersiveWorkspaceControl: View {
     var exitOnly = false
+    var quick = false
     @EnvironmentObject private var windows: WindowGateway
     @EnvironmentObject private var workspace: ImmersiveWorkspaceState
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
@@ -105,7 +106,11 @@ struct ImmersiveWorkspaceControl: View {
 
     var body: some View {
         Group {
-            if exitOnly {
+            if quick {
+                ImmersiveShortcut(active: workspace.isPresented, busy: workspace.isTransitioning) {
+                    changeMode(!workspace.isPresented)
+                }
+            } else if exitOnly {
                 Button("Exit Immersive Mode", systemImage: "arrow.uturn.backward") { changeMode(false) }
             } else {
                 Toggle("Immersive mode", isOn: Binding(
@@ -126,7 +131,7 @@ struct ImmersiveWorkspaceControl: View {
                 }
             }, dismiss: {
                 // Keep a way back when the wrist is the last remaining scene.
-                windows.openLauncher(from: .immersiveExit)
+                if exitOnly { windows.openLauncher(from: .immersiveExit) }
                 await dismissImmersiveSpace()
             })
         }

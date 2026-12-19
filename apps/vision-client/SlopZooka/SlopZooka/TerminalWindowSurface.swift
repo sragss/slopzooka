@@ -121,6 +121,7 @@ struct TerminalWindowSurface<Terminal: View, Previews: View>: View {
             .padding(14)
         }
         .modifier(TerminalVoiceOverlay(id: payload.id, isAvailable: canReceiveVoice, canRename: canRename, mode: voiceMode))
+        .modifier(SpatialVoiceTarget(id: payload.id))
         .overlay {
             if unread {
                 WindowAttentionBorder()

@@ -9,25 +9,38 @@
 /* Begin PBXBuildFile section */
 		047F9379A2798824E3AC0FE7 /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = A92D7F60AC462B0F2CDE9F52 /* Diagnostics.swift */; };
 		0A444A3F1C8DC8359C124286 /* TerminalVoiceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08083DE73C08C68B1532178E /* TerminalVoiceController.swift */; };
+		0C7E03DDBD9889B7E37A1ACC /* WristWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C3ED434B5664BE77578D420 /* WristWorkspaceView.swift */; };
 		0FA439E37990A87D75A230EF /* terminal-voice-submit.wav in Resources */ = {isa = PBXBuildFile; fileRef = 63493004F0E43DD24C5F4E7B /* terminal-voice-submit.wav */; };
 		10509BF95B39B9ABE16A8F39 /* TerminalNameHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 825D609D9C5940FAF8C87E2F /* TerminalNameHeader.swift */; };
+		140626BDFE4F7FD2B70AC395 /* voice-comet.wav in Resources */ = {isa = PBXBuildFile; fileRef = 5F8E7045D23A8747DA314FFC /* voice-comet.wav */; };
+		18BCEAA573C87C0F8E49ACAF /* VoiceFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95141959C92969A12EF1F49E /* VoiceFlow.swift */; };
 		18F019D4888193FF15D48A0F /* RepoRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5098D3D49D6D87E3CFCC0FA /* RepoRowView.swift */; };
 		1C63C0802FEBFEA8611090D9 /* FixtureSurfaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = A606951856585596211D868A /* FixtureSurfaces.swift */; };
 		1D9FE35FA3C06A6A60C7C27D /* LabSupport.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BCD1C485CF6D354562AC43B9 /* LabSupport.framework */; };
 		20AEFF75E5D0E0DEAA3049C6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 93F9B25EFBAD3D369806293D /* Assets.xcassets */; };
+		20DA668744C9B8B5AF1AA526 /* VoiceComet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4744CF09DE21DE86E50E3718 /* VoiceComet.swift */; };
 		2591F9068BC27AABE9DA08DC /* LabModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C373FB2C9FE57E5ACE7AE33A /* LabModel.swift */; };
 		265DA15646E89FCEF28427F4 /* RunningLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9331BC3D0AC527CEA90210F5 /* RunningLauncher.swift */; };
+		2C64810AD6E65FF570D2BCA3 /* VoicePlasma.swift in Sources */ = {isa = PBXBuildFile; fileRef = 351414E92E21B59F88D67B6B /* VoicePlasma.swift */; };
 		2F21E26681F00F0A2CA04836 /* LauncherServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 383DD1CDB5ED5943216E89C4 /* LauncherServices.swift */; };
 		32EB52A8C9BD68101D4FBB1F /* LabControlView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54B4EAE70DB19BBA1A547EDE /* LabControlView.swift */; };
+		33B46D1358E8A107488BE78F /* VoiceSolarAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC27EFD50021B7C6C153D2EA /* VoiceSolarAudio.swift */; };
 		3F0E75848E077B676C12580A /* AppCorners.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78295189EDEB7DB2C67CBD31 /* AppCorners.swift */; };
+		404413B920BF0B55ED4E5587 /* VoiceFireflies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D30DABF5E425D6A2003FF8A /* VoiceFireflies.swift */; };
+		4065DEA01C75DFB28827372F /* voice-fireflies.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4545881268BCC50AF9BCE8E6 /* voice-fireflies.wav */; };
 		41291D42D5EA3F66FF15E3C9 /* LabTerminalWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ED25CF2FFD23A9732EAC502 /* LabTerminalWindow.swift */; };
+		41A8A55DBCF2498FAB12C0E6 /* VoiceMagic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5ECFD88EE5EF28622CD37561 /* VoiceMagic.swift */; };
 		47F7682CEEAE606A534F474D /* LauncherRowSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AC01B0B115933C3B1C564C5 /* LauncherRowSurface.swift */; };
 		4B963C42CE5C0ABD9428EE66 /* LabControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94F7C6945C38E57BB9604F2F /* LabControl.swift */; };
 		4CD3CC802A1DB49492A61180 /* WindowLoadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28B049F6360853C90AE117BC /* WindowLoadView.swift */; };
+		5085B992EC56E56537CC4CC6 /* HandGuides.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AB4F86C3829318D7D47FD7C /* HandGuides.swift */; };
+		532599FA95FDF9A662467AC4 /* VoiceShowcase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D33C5EB3514ACF2EF099AE1 /* VoiceShowcase.swift */; };
 		546944CD356E627B675F1F99 /* NativeLogFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 682DB0650991B1FE0E5615F6 /* NativeLogFile.swift */; };
 		60144F2EA0618C3342D8537D /* ThreadsLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 016E0522FF325311EF9A7C7B /* ThreadsLauncher.swift */; };
 		66720FA99D03B3B9C830AE52 /* WindowVoiceControlLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3823DEFD1FB6A19CBD013E54 /* WindowVoiceControlLayout.swift */; };
 		67A07A77DCAF57517D4AEB0C /* TerminalZoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = 593AB87451D4A85303F1B9AD /* TerminalZoom.swift */; };
+		6941F852D03CAE5D66D76F66 /* VoiceFilaments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05EB228AC018749C53C1423D /* VoiceFilaments.swift */; };
+		7187973A2DA0FE2CDA2C1A95 /* VoiceResonance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43D5D59E54F01E5AD3AF2CF4 /* VoiceResonance.swift */; };
 		7419E0F585E899EC602875BE /* TerminalVoiceSubmitSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45DC5A1F76D52003FF800FF9 /* TerminalVoiceSubmitSound.swift */; };
 		7CD753D22B924ABD58CCEFB2 /* LauncherState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4767F91AB181741AAD6233FF /* LauncherState.swift */; };
 		7DE8122F82AE38239D0324C4 /* LauncherLabWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C01440C845E6B46BECE8BE3 /* LauncherLabWindow.swift */; };
@@ -37,13 +50,19 @@
 		9AEF90036D2F2BF6EBFA1FFA /* TerminalGlassControlStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD95E105CF25F9724BAA3BEC /* TerminalGlassControlStyle.swift */; };
 		9D2841DFA8A6528EFCA84844 /* TerminalRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B746B8E5BDE4FC4E5183A47A /* TerminalRowView.swift */; };
 		9DD1FA99E390B18A17ED981E /* TerminalWindowSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 610EB25306F446BA22F77AB5 /* TerminalWindowSurface.swift */; };
+		A21B53745348DCC656295088 /* VoicePlasma.metal in Sources */ = {isa = PBXBuildFile; fileRef = C666C0B6B3846E8EB53DDBEF /* VoicePlasma.metal */; };
+		A8594FF8CE5911732ACE07F1 /* voice-harp.wav in Resources */ = {isa = PBXBuildFile; fileRef = E9364D8217A3D3ECE456F1F0 /* voice-harp.wav */; };
 		B252F1489E632345BF778C82 /* LabSupport.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = BCD1C485CF6D354562AC43B9 /* LabSupport.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		BDB9E5BA94D145B43CBB4292 /* LabWindowProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18D499F291DB8058BD4A423E /* LabWindowProbe.swift */; };
 		C6B74139F6F23DDD9A9DBC49 /* TerminalLabApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A255E20B60A177DAF51190 /* TerminalLabApp.swift */; };
 		CB1B768F0A37844F2F1BD31A /* LauncherFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6BAE18920A8D5374650B3FA /* LauncherFixtures.swift */; };
+		CE626B050142D972ED3E71A2 /* ImmersiveWorkspaceState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B05040F1B393CA6E19FABF3 /* ImmersiveWorkspaceState.swift */; };
+		D323BFD0583326E9DED3C4D7 /* VoiceFlow.metal in Sources */ = {isa = PBXBuildFile; fileRef = C39D2CA3983BF6AEB51C9100 /* VoiceFlow.metal */; };
 		D7C645A6A03472BFE7424328 /* LabChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66908DD5CD7940F5FD76BDB2 /* LabChannel.swift */; };
 		D857E202105BBD887FA9D0CC /* CompanionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AEC56A1340590B8126CDA2E /* CompanionModels.swift */; };
 		DE8E9D95C72A356DACF4271B /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5D0A8BA27BE5ED90D9184C /* ContentView.swift */; };
+		F16401752B35D711BFB983F9 /* VoiceFlight.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8EB335722C3EF50BA92707B /* VoiceFlight.swift */; };
+		F1889A591DA6D22C87D88BA3 /* VoiceMagicSpace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BDF22C144576C90FF7E386D /* VoiceMagicSpace.swift */; };
 		F4E993DDD72B9B8B8C6DEEE1 /* TerminalZoomControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99747B366CA45E6BDCAAA5EE /* TerminalZoomControls.swift */; };
 		FD32BC31C2779318D64155F2 /* WindowAttentionBorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4248E6157E52F60DCD7E26E6 /* WindowAttentionBorder.swift */; };
 		FDDD7DE8019874A03B7DFAC1 /* TerminalVoiceControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C091A3E82FBDAD1074794FE /* TerminalVoiceControls.swift */; };
@@ -76,26 +95,37 @@
 
 /* Begin PBXFileReference section */
 		016E0522FF325311EF9A7C7B /* ThreadsLauncher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadsLauncher.swift; sourceTree = "<group>"; };
+		05EB228AC018749C53C1423D /* VoiceFilaments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceFilaments.swift; sourceTree = "<group>"; };
 		08083DE73C08C68B1532178E /* TerminalVoiceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalVoiceController.swift; sourceTree = "<group>"; };
 		0C01440C845E6B46BECE8BE3 /* LauncherLabWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherLabWindow.swift; sourceTree = "<group>"; };
 		18D499F291DB8058BD4A423E /* LabWindowProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabWindowProbe.swift; sourceTree = "<group>"; };
 		28B049F6360853C90AE117BC /* WindowLoadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowLoadView.swift; sourceTree = "<group>"; };
+		351414E92E21B59F88D67B6B /* VoicePlasma.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicePlasma.swift; sourceTree = "<group>"; };
 		3823DEFD1FB6A19CBD013E54 /* WindowVoiceControlLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowVoiceControlLayout.swift; sourceTree = "<group>"; };
 		383DD1CDB5ED5943216E89C4 /* LauncherServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherServices.swift; sourceTree = "<group>"; };
+		3BDF22C144576C90FF7E386D /* VoiceMagicSpace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceMagicSpace.swift; sourceTree = "<group>"; };
+		3C3ED434B5664BE77578D420 /* WristWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WristWorkspaceView.swift; sourceTree = "<group>"; };
 		4248E6157E52F60DCD7E26E6 /* WindowAttentionBorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowAttentionBorder.swift; sourceTree = "<group>"; };
+		43D5D59E54F01E5AD3AF2CF4 /* VoiceResonance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceResonance.swift; sourceTree = "<group>"; };
+		4545881268BCC50AF9BCE8E6 /* voice-fireflies.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "voice-fireflies.wav"; sourceTree = "<group>"; };
 		45DC5A1F76D52003FF800FF9 /* TerminalVoiceSubmitSound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalVoiceSubmitSound.swift; sourceTree = "<group>"; };
+		4744CF09DE21DE86E50E3718 /* VoiceComet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceComet.swift; sourceTree = "<group>"; };
 		4767F91AB181741AAD6233FF /* LauncherState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherState.swift; sourceTree = "<group>"; };
 		4C5D0A8BA27BE5ED90D9184C /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		54B4EAE70DB19BBA1A547EDE /* LabControlView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabControlView.swift; sourceTree = "<group>"; };
 		593AB87451D4A85303F1B9AD /* TerminalZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalZoom.swift; sourceTree = "<group>"; };
 		5C091A3E82FBDAD1074794FE /* TerminalVoiceControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalVoiceControls.swift; sourceTree = "<group>"; };
+		5ECFD88EE5EF28622CD37561 /* VoiceMagic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceMagic.swift; sourceTree = "<group>"; };
+		5F8E7045D23A8747DA314FFC /* voice-comet.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "voice-comet.wav"; sourceTree = "<group>"; };
 		60A255E20B60A177DAF51190 /* TerminalLabApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalLabApp.swift; sourceTree = "<group>"; };
 		610EB25306F446BA22F77AB5 /* TerminalWindowSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalWindowSurface.swift; sourceTree = "<group>"; };
 		63493004F0E43DD24C5F4E7B /* terminal-voice-submit.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "terminal-voice-submit.wav"; sourceTree = "<group>"; };
 		66908DD5CD7940F5FD76BDB2 /* LabChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabChannel.swift; sourceTree = "<group>"; };
 		682DB0650991B1FE0E5615F6 /* NativeLogFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeLogFile.swift; sourceTree = "<group>"; };
 		6AC01B0B115933C3B1C564C5 /* LauncherRowSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherRowSurface.swift; sourceTree = "<group>"; };
+		6D30DABF5E425D6A2003FF8A /* VoiceFireflies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceFireflies.swift; sourceTree = "<group>"; };
 		78295189EDEB7DB2C67CBD31 /* AppCorners.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCorners.swift; sourceTree = "<group>"; };
+		7AB4F86C3829318D7D47FD7C /* HandGuides.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandGuides.swift; sourceTree = "<group>"; };
 		7AEC56A1340590B8126CDA2E /* CompanionModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionModels.swift; sourceTree = "<group>"; };
 		7E33CBACC39304447DA95E22 /* WorkspaceRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceRowView.swift; sourceTree = "<group>"; };
 		825D609D9C5940FAF8C87E2F /* TerminalNameHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalNameHeader.swift; sourceTree = "<group>"; };
@@ -103,18 +133,26 @@
 		9331BC3D0AC527CEA90210F5 /* RunningLauncher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunningLauncher.swift; sourceTree = "<group>"; };
 		93F9B25EFBAD3D369806293D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		94F7C6945C38E57BB9604F2F /* LabControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabControl.swift; sourceTree = "<group>"; };
+		95141959C92969A12EF1F49E /* VoiceFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceFlow.swift; sourceTree = "<group>"; };
 		99747B366CA45E6BDCAAA5EE /* TerminalZoomControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalZoomControls.swift; sourceTree = "<group>"; };
+		9B05040F1B393CA6E19FABF3 /* ImmersiveWorkspaceState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveWorkspaceState.swift; sourceTree = "<group>"; };
+		9D33C5EB3514ACF2EF099AE1 /* VoiceShowcase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceShowcase.swift; sourceTree = "<group>"; };
 		A606951856585596211D868A /* FixtureSurfaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixtureSurfaces.swift; sourceTree = "<group>"; };
 		A8A89A9C3AC1A4FFF59340F1 /* NameEditorButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NameEditorButton.swift; sourceTree = "<group>"; };
 		A92D7F60AC462B0F2CDE9F52 /* Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics.swift; sourceTree = "<group>"; };
 		AC23C90774573313223875ED /* RepositoryAvatar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepositoryAvatar.swift; sourceTree = "<group>"; };
 		B6BAE18920A8D5374650B3FA /* LauncherFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherFixtures.swift; sourceTree = "<group>"; };
 		B746B8E5BDE4FC4E5183A47A /* TerminalRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalRowView.swift; sourceTree = "<group>"; };
+		BC27EFD50021B7C6C153D2EA /* VoiceSolarAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceSolarAudio.swift; sourceTree = "<group>"; };
 		BCD1C485CF6D354562AC43B9 /* LabSupport.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = LabSupport.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		C373FB2C9FE57E5ACE7AE33A /* LabModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabModel.swift; sourceTree = "<group>"; };
+		C39D2CA3983BF6AEB51C9100 /* VoiceFlow.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = VoiceFlow.metal; sourceTree = "<group>"; };
+		C666C0B6B3846E8EB53DDBEF /* VoicePlasma.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = VoicePlasma.metal; sourceTree = "<group>"; };
+		C8EB335722C3EF50BA92707B /* VoiceFlight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceFlight.swift; sourceTree = "<group>"; };
 		CB6543BA3CF2AB2D85DC1B18 /* TerminalLab.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TerminalLab.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DD95E105CF25F9724BAA3BEC /* TerminalGlassControlStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalGlassControlStyle.swift; sourceTree = "<group>"; };
 		E5098D3D49D6D87E3CFCC0FA /* RepoRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepoRowView.swift; sourceTree = "<group>"; };
+		E9364D8217A3D3ECE456F1F0 /* voice-harp.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "voice-harp.wav"; sourceTree = "<group>"; };
 		EE20D7E02B4EE42C5F13C9D5 /* FrontendListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrontendListView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -147,6 +185,8 @@
 				7AEC56A1340590B8126CDA2E /* CompanionModels.swift */,
 				4C5D0A8BA27BE5ED90D9184C /* ContentView.swift */,
 				EE20D7E02B4EE42C5F13C9D5 /* FrontendListView.swift */,
+				7AB4F86C3829318D7D47FD7C /* HandGuides.swift */,
+				9B05040F1B393CA6E19FABF3 /* ImmersiveWorkspaceState.swift */,
 				6AC01B0B115933C3B1C564C5 /* LauncherRowSurface.swift */,
 				4767F91AB181741AAD6233FF /* LauncherState.swift */,
 				A8A89A9C3AC1A4FFF59340F1 /* NameEditorButton.swift */,
@@ -164,10 +204,25 @@
 				593AB87451D4A85303F1B9AD /* TerminalZoom.swift */,
 				99747B366CA45E6BDCAAA5EE /* TerminalZoomControls.swift */,
 				016E0522FF325311EF9A7C7B /* ThreadsLauncher.swift */,
+				5F8E7045D23A8747DA314FFC /* voice-comet.wav */,
+				4545881268BCC50AF9BCE8E6 /* voice-fireflies.wav */,
+				E9364D8217A3D3ECE456F1F0 /* voice-harp.wav */,
+				4744CF09DE21DE86E50E3718 /* VoiceComet.swift */,
+				05EB228AC018749C53C1423D /* VoiceFilaments.swift */,
+				6D30DABF5E425D6A2003FF8A /* VoiceFireflies.swift */,
+				C8EB335722C3EF50BA92707B /* VoiceFlight.swift */,
+				C39D2CA3983BF6AEB51C9100 /* VoiceFlow.metal */,
+				95141959C92969A12EF1F49E /* VoiceFlow.swift */,
+				3BDF22C144576C90FF7E386D /* VoiceMagicSpace.swift */,
+				C666C0B6B3846E8EB53DDBEF /* VoicePlasma.metal */,
+				351414E92E21B59F88D67B6B /* VoicePlasma.swift */,
+				43D5D59E54F01E5AD3AF2CF4 /* VoiceResonance.swift */,
+				BC27EFD50021B7C6C153D2EA /* VoiceSolarAudio.swift */,
 				4248E6157E52F60DCD7E26E6 /* WindowAttentionBorder.swift */,
 				28B049F6360853C90AE117BC /* WindowLoadView.swift */,
 				3823DEFD1FB6A19CBD013E54 /* WindowVoiceControlLayout.swift */,
 				7E33CBACC39304447DA95E22 /* WorkspaceRowView.swift */,
+				3C3ED434B5664BE77578D420 /* WristWorkspaceView.swift */,
 			);
 			name = SlopZooka;
 			path = "../../apps/vision-client/SlopZooka/SlopZooka";
@@ -184,6 +239,8 @@
 				8ED25CF2FFD23A9732EAC502 /* LabTerminalWindow.swift */,
 				18D499F291DB8058BD4A423E /* LabWindowProbe.swift */,
 				60A255E20B60A177DAF51190 /* TerminalLabApp.swift */,
+				5ECFD88EE5EF28622CD37561 /* VoiceMagic.swift */,
+				9D33C5EB3514ACF2EF099AE1 /* VoiceShowcase.swift */,
 			);
 			path = TerminalLab;
 			sourceTree = "<group>";
@@ -304,6 +361,9 @@
 			files = (
 				20AEFF75E5D0E0DEAA3049C6 /* Assets.xcassets in Resources */,
 				0FA439E37990A87D75A230EF /* terminal-voice-submit.wav in Resources */,
+				140626BDFE4F7FD2B70AC395 /* voice-comet.wav in Resources */,
+				4065DEA01C75DFB28827372F /* voice-fireflies.wav in Resources */,
+				A8594FF8CE5911732ACE07F1 /* voice-harp.wav in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -316,6 +376,7 @@
 			files = (
 				D857E202105BBD887FA9D0CC /* CompanionModels.swift in Sources */,
 				047F9379A2798824E3AC0FE7 /* Diagnostics.swift in Sources */,
+				CE626B050142D972ED3E71A2 /* ImmersiveWorkspaceState.swift in Sources */,
 				D7C645A6A03472BFE7424328 /* LabChannel.swift in Sources */,
 				4B963C42CE5C0ABD9428EE66 /* LabControl.swift in Sources */,
 				2591F9068BC27AABE9DA08DC /* LabModel.swift in Sources */,
@@ -326,6 +387,7 @@
 				0A444A3F1C8DC8359C124286 /* TerminalVoiceController.swift in Sources */,
 				7419E0F585E899EC602875BE /* TerminalVoiceSubmitSound.swift in Sources */,
 				67A07A77DCAF57517D4AEB0C /* TerminalZoom.swift in Sources */,
+				F16401752B35D711BFB983F9 /* VoiceFlight.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -337,6 +399,7 @@
 				DE8E9D95C72A356DACF4271B /* ContentView.swift in Sources */,
 				1C63C0802FEBFEA8611090D9 /* FixtureSurfaces.swift in Sources */,
 				907FEB266084012344E17680 /* FrontendListView.swift in Sources */,
+				5085B992EC56E56537CC4CC6 /* HandGuides.swift in Sources */,
 				32EB52A8C9BD68101D4FBB1F /* LabControlView.swift in Sources */,
 				41291D42D5EA3F66FF15E3C9 /* LabTerminalWindow.swift in Sources */,
 				BDB9E5BA94D145B43CBB4292 /* LabWindowProbe.swift in Sources */,
@@ -354,10 +417,23 @@
 				9DD1FA99E390B18A17ED981E /* TerminalWindowSurface.swift in Sources */,
 				F4E993DDD72B9B8B8C6DEEE1 /* TerminalZoomControls.swift in Sources */,
 				60144F2EA0618C3342D8537D /* ThreadsLauncher.swift in Sources */,
+				20DA668744C9B8B5AF1AA526 /* VoiceComet.swift in Sources */,
+				6941F852D03CAE5D66D76F66 /* VoiceFilaments.swift in Sources */,
+				404413B920BF0B55ED4E5587 /* VoiceFireflies.swift in Sources */,
+				D323BFD0583326E9DED3C4D7 /* VoiceFlow.metal in Sources */,
+				18BCEAA573C87C0F8E49ACAF /* VoiceFlow.swift in Sources */,
+				41A8A55DBCF2498FAB12C0E6 /* VoiceMagic.swift in Sources */,
+				F1889A591DA6D22C87D88BA3 /* VoiceMagicSpace.swift in Sources */,
+				A21B53745348DCC656295088 /* VoicePlasma.metal in Sources */,
+				2C64810AD6E65FF570D2BCA3 /* VoicePlasma.swift in Sources */,
+				7187973A2DA0FE2CDA2C1A95 /* VoiceResonance.swift in Sources */,
+				532599FA95FDF9A662467AC4 /* VoiceShowcase.swift in Sources */,
+				33B46D1358E8A107488BE78F /* VoiceSolarAudio.swift in Sources */,
 				FD32BC31C2779318D64155F2 /* WindowAttentionBorder.swift in Sources */,
 				4CD3CC802A1DB49492A61180 /* WindowLoadView.swift in Sources */,
 				66720FA99D03B3B9C830AE52 /* WindowVoiceControlLayout.swift in Sources */,
 				976980C620202A8BF1C167AD /* WorkspaceRowView.swift in Sources */,
+				0C7E03DDBD9889B7E37A1ACC /* WristWorkspaceView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -121,7 +121,7 @@ function simulator() {
     runtime.identifier,
   );
 }
-function build(target) {
+function build(target, release) {
   const id = randomUUID();
   const device = target !== "mac" && target !== "sim";
   const simulatorID = target === "sim" ? simulator() : null;
@@ -139,13 +139,14 @@ function build(target) {
   });
   if (target !== "mac") {
     const sdk = device ? "xros" : "xrsimulator";
+    const configuration = release ? "Release" : "Debug";
     const args = [
       "-project",
       "apps/vision-client/SlopZooka/SlopZooka.xcodeproj",
       "-scheme",
       "SlopZooka",
       "-configuration",
-      "Debug",
+      configuration,
       "-sdk",
       sdk,
       "-destination",
@@ -159,6 +160,9 @@ function build(target) {
       "SLZ_LABEL= Dev",
     ];
     if (device) args.push("DEVELOPMENT_TEAM=" + process.env.DEVELOPMENT_TEAM);
+    if (release)
+      args.push("SWIFT_OPTIMIZATION_LEVEL=-O", "MTL_COMPILER_FLAGS=-O3");
+    console.log("Building SlopZooka Dev", configuration, "for", sdk);
     execFileSync("xcodebuild", [...args, "-quiet", "build"], {
       stdio: "inherit",
     });
@@ -166,7 +170,7 @@ function build(target) {
     run(
       "cp",
       "-cR",
-      root + "/DerivedData/Build/Products/Debug-" + sdk + "/SlopZooka.app",
+      `${root}/DerivedData/Build/Products/${configuration}-${sdk}/SlopZooka.app`,
       vision,
     );
   }
@@ -358,16 +362,22 @@ async function deploy(plan) {
 }
 async function main() {
   const args = process.argv.slice(2);
+  const releaseIndex = args.indexOf("--release");
+  const release = releaseIndex !== -1;
+  if (release) args.splice(releaseIndex, 1);
   const target = !args.length
     ? "sim"
-    : args.length === 1 && args[0] === "--mac"
+    : !release && args.length === 1 && args[0] === "--mac"
       ? "mac"
       : args.length === 2 &&
           args[0] === "--device" &&
           /^[a-f0-9-]{8,}$/i.test(args[1])
         ? args[1]
         : null;
-  assert(target, "Usage: pnpm dev:roll [--mac | --device ID]");
+  assert(
+    target,
+    "Usage: pnpm dev:roll --mac | pnpm dev:roll [--device ID] [--release]",
+  );
   fs.mkdirSync(home, { mode: 0o700, recursive: true });
   assert.equal(
     fs.realpathSync(home),
@@ -393,7 +403,7 @@ async function main() {
       "Set DEVELOPMENT_TEAM for hardware signing",
     );
   await health();
-  const plan = build(target);
+  const plan = build(target, release);
   const live = await health();
   plan.old = fs.existsSync(slot) ? plist(slot).SlopZookaDevBuild : null;
   plan.owner = await owner();

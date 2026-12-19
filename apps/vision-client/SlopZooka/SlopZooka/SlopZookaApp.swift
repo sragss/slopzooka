@@ -15,9 +15,13 @@ enum LauncherIdentity: String, Codable { case main }
 struct SlopZookaApp: App {
     @UIApplicationDelegateAdaptor(WindowApplicationDelegate.self) private var appDelegate
 
+    @State private var space = VoiceMagicSpace()
+    @AppStorage("immersiveVoiceMagic") private var voiceMagic = false
+
     var body: some Scene {
         WindowGroup("Launcher", id: "launcher", for: LauncherIdentity.self) { _ in
             WindowScene(windows: appDelegate.windows, kind: .launcher) { ContentView() }
+                .environment(\.voiceSpace, space)
                 .environmentObject(appDelegate.voice)
         } defaultValue: { .main }
         .defaultSize(width: 910, height: 580)
@@ -40,6 +44,7 @@ struct SlopZookaApp: App {
         WindowGroup("Terminal", id: "terminal", for: String.self) { sessionID in
             WindowScene(windows: appDelegate.windows, kind: .terminal, id: sessionID.wrappedValue) {
                 TerminalWindowView(sessionID: sessionID.wrappedValue)
+                    .environment(\.voiceSpace, voiceMagic ? space : nil)
             }
             .environmentObject(appDelegate.voice)
         }
@@ -71,6 +76,9 @@ struct SlopZookaApp: App {
 
         ImmersiveSpace(id: ImmersiveWorkspaceState.sceneID) {
             ImmersiveWorkspaceScene(windows: appDelegate.windows)
+                .environment(\.voiceSpace, space)
+                .task { await space.track() }
+                .environmentObject(appDelegate.voice)
         }
         .immersionStyle(selection: .constant(.mixed), in: .mixed)
     }

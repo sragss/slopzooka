@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LabTerminalWindow: View {
     @Environment(LabModel.self) private var lab
+    @Environment(\.voiceSpace) private var space
     @EnvironmentObject private var voice: TerminalVoiceController
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
@@ -27,6 +28,10 @@ struct LabTerminalWindow: View {
                     if !pairing { Button("Retry", systemImage: "arrow.clockwise", action: lab.reload) }
                 }
                 .labTerminalBounds("recovery")
+            } else if lab.practice, lab.dictation == .magic, let space, space.presented {
+                VoiceShowcase(space: space)
+                    .modifier(SpatialVoiceTarget(id: LabModel.terminalID))
+                    .overlay { VoiceMagic() }
             } else {
                 terminal
             }
@@ -39,6 +44,7 @@ struct LabTerminalWindow: View {
                 if lab.arrangement == .bottom && !lab.session.showsRecovery {
                     inputGroup
                 }
+                if lab.dictation == .magic { LabImmersionControl(autoEnter: true) }
                 // Keep lab navigation outside the evaluated terminal surface.
                 Button("Lab Controls", systemImage: "slider.horizontal.3") { openWindow(id: "controls") }
                     .buttonStyle(.bordered)
@@ -97,7 +103,7 @@ struct LabTerminalWindow: View {
                 readNotifications: { lab.unread = false },
                 rename: { lab.rename($0, target: $1) }
             ),
-            voiceMode: lab.dictation == .hold ? .terminal : .coordinator,
+            voiceMode: lab.dictation != .review ? .terminal : .coordinator,
             alternateToolbar: alternateToolbar
         ) { _ in
             FixtureTerminalSurface()
@@ -109,6 +115,7 @@ struct LabTerminalWindow: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if lab.dictation == .review { ReviewDictationBar() }
+            if lab.dictation == .magic { VoiceMagic() }
         }
     }
 
@@ -248,5 +255,38 @@ struct LabTerminalWindow: View {
     private func close() {
         openWindow(id: "controls")
         dismissWindow(id: "terminal")
+    }
+}
+
+struct LabImmersionControl: View {
+    var autoEnter = false
+    @Environment(\.openImmersiveSpace) private var enter
+    @Environment(\.dismissImmersiveSpace) private var leave
+    @EnvironmentObject private var workspace: ImmersiveWorkspaceState
+
+    @State private var attemptedLaunch = false
+
+    private func toggleSpace() {
+        Task {
+            await workspace.setEnabled(!workspace.isPresented, open: {
+                switch await enter(id: ImmersiveWorkspaceState.sceneID) {
+                case .opened: .opened
+                case .userCancelled: .cancelled
+                default: .failed
+                }
+            }, dismiss: { await leave() })
+        }
+    }
+
+    var body: some View {
+        Button(workspace.isPresented ? "Exit immersive mode" : "Enter immersive mode",
+               action: toggleSpace)
+            .disabled(workspace.isTransitioning)
+            .task {
+                guard autoEnter, !attemptedLaunch, !workspace.isPresented,
+                      VoiceShowcase.launchesTour || ProcessInfo.processInfo.arguments.contains("--immersive") else { return }
+                attemptedLaunch = true
+                toggleSpace()
+            }
     }
 }

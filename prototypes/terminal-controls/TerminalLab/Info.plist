@@ -4,6 +4,8 @@
 <dict>
     <key>CFBundleDisplayName</key>
     <string>SlopZooka Terminal Lab</string>
+    <key>NSHandsTrackingUsageDescription</key>
+    <string>Voice Magic uses your thumb and index finger positions to place the orb while you hold the terminal mic.</string>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationPreferredDefaultSceneSessionRole</key>

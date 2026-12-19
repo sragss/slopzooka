@@ -88,6 +88,14 @@ test("lab bench rejects unsupported scenarios, options and timing values", () =>
     assert.throws(() => parseCommand(args.split(" ")), args);
 });
 
+test("Voice Magic compute kernels produce bounded geometry and finite light", mac, () => {
+  execFileSync("xcrun", ["swift", "prototypes/terminal-controls/tests/ParticleChecks.swift"], {
+    cwd: root,
+    timeout: 60000,
+    stdio: "inherit",
+  });
+});
+
 test("native lab fixtures exercise the offline launcher, fresh geometry and button activation", mac, (t) => {
   const checks = path.join(temporary(t), "checks");
   const lab = "prototypes/terminal-controls";
@@ -112,6 +120,7 @@ test("native lab fixtures exercise the offline launcher, fresh geometry and butt
       native + "/TerminalVoiceController.swift",
       native + "/TerminalZoom.swift",
       native + "/WindowVoiceControlLayout.swift",
+      native + "/VoiceFlight.swift",
       lab + "/TerminalLab/LabModel.swift",
       lab + "/TerminalLab/LabChannel.swift",
       lab + "/TerminalLab/LabControl.swift",

@@ -33,12 +33,16 @@ private struct CodexCaptureApp: App {
 
 struct TerminalLabApp: App {
     @State private var lab: LabModel
+    @State private var space = VoiceMagicSpace()
+    @StateObject private var workspace = ImmersiveWorkspaceState()
 
     init() {
         let lab = LabModel()
         let arguments = ProcessInfo.processInfo.arguments
         lab.arrangement = Self.argument("--arrangement", in: arguments).flatMap { Arrangement(rawValue: $0) } ?? lab.arrangement
-        lab.dictation = Self.argument("--dictation", in: arguments).flatMap { DictationTreatment(rawValue: $0) } ?? .hold
+        let treatment = Self.argument("--dictation", in: arguments).flatMap { DictationTreatment(rawValue: $0) }
+        lab.practice = VoiceShowcase.launchesTour
+        lab.selectDictation(lab.practice ? .magic : treatment ?? .hold)
         lab.size = Self.argument("--size", in: arguments).flatMap { WindowSize(rawValue: $0) } ?? .standard
         let session = Self.argument("--session", in: arguments).flatMap { SessionState(rawValue: $0) }
         if let session { lab.selectSession(session) }
@@ -52,9 +56,11 @@ struct TerminalLabApp: App {
                 LabPreviewHost(initial: lab, launchNonce: nonce)
             } else {
                 LabTerminalWindow().environment(lab).environmentObject(lab.voice)
+                    .environment(\.voiceSpace, space).environmentObject(workspace)
             }
             #else
             LabTerminalWindow().environment(lab).environmentObject(lab.voice)
+                .environment(\.voiceSpace, space).environmentObject(workspace)
             #endif
         }
         .defaultSize(width: 1280, height: 832)
@@ -62,8 +68,20 @@ struct TerminalLabApp: App {
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.presented)
 
+        ImmersiveSpace(id: ImmersiveWorkspaceState.sceneID) {
+            WristWorkspaceView()
+                .environment(\.voiceSpace, space)
+                .environmentObject(lab.voice)
+                .task { await space.track() }
+                .onAppear { workspace.observe(isPresented: true) }
+                .onDisappear { workspace.observe(isPresented: false) }
+        }
+        .immersionStyle(selection: .constant(.mixed), in: .mixed)
+
         Window("Terminal Lab Controls", id: "controls") {
             LabControls()
+                .environmentObject(workspace)
+                .environment(\.voiceSpace, space)
                 .environment(lab)
                 .environmentObject(lab.voice)
         }
@@ -108,6 +126,8 @@ struct LabControls: View {
     @Environment(LabModel.self) private var lab
     @EnvironmentObject private var voice: TerminalVoiceController
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.voiceSpace) private var space
+    @EnvironmentObject private var workspace: ImmersiveWorkspaceState
 
     var body: some View {
         @Bindable var lab = lab
@@ -120,6 +140,15 @@ struct LabControls: View {
                     Text(lab.arrangement.summary).font(.footnote).foregroundStyle(.secondary)
                     Picker("Dictation", selection: Binding(get: { lab.dictation }, set: { lab.selectDictation($0) })) {
                         ForEach(DictationTreatment.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .disabled(workspace.isPresented || workspace.isTransitioning)
+                    if lab.dictation == .magic {
+                        Toggle("Practice stage", isOn: $lab.practice)
+                            .disabled(voice.targetID != nil)
+                        LabImmersionControl()
+                        Text(workspace.error ?? space?.trackingNotice ??
+                             "Hold the mic to gather light. Release to send. Hold again to recall.")
+                            .font(.footnote)
                     }
                     Picker("Window size", selection: $lab.size) {
                         ForEach(WindowSize.allCases) { Text($0.rawValue).tag($0) }
@@ -145,7 +174,7 @@ struct LabControls: View {
                             }
                         }
                     }
-                    if lab.dictation == .hold {
+                    if lab.dictation != .review {
                         Button("Start simulated hold") { voice.beginTerminalHold(LabModel.terminalID) }
                             .disabled(!lab.session.acceptsControls || voice.heldTargetID != nil)
                         Button("Release simulated hold") { voice.endTerminalHold(LabModel.terminalID) }

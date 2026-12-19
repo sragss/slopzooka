@@ -328,7 +328,85 @@ Terminal delivery gives a silent connection four seconds per attempt and retries
 
 ## Immersive mode
 
-**Settings → Immersive mode** adds an optional wrist menu at runtime. It opens the launcher and up to three recent terminals through the same window gateway. Choose either wrist; exit from Settings or the wrist menu. Your room and SlopZooka windows remain visible while other apps are hidden. Immersion starts off on each launch. The simulator shows a stationary version of the same menu; physical wrist tracking and comfort require Vision Pro validation. See [the immersive mode design](../.plans/2026-10-31-immersive-workspace.md) for architecture, scope, and device checks.
+Select **Immersive** beside the Mac connection in Launcher to enter from any tab. Select **Exit Immersive** in the same spot to leave. In a narrow window, look for the headset icon. Choose your wrist in **Settings → Immersive workspace**. Your room and SlopZooka windows stay visible. Other apps are hidden until you exit. Immersion starts off each launch.
+
+Allow hand tracking, then raise your selected wrist and turn your palm toward you. Look at **Launcher** or a recent terminal and pinch with either hand. You can also touch a button directly. With hand tracking enabled, the menu follows the same hand anchor as the skeleton while you press. Small movements are damped to keep the buttons steady while you poke. The button you first pinched keeps the gesture until you release. Lower your arm or turn it away to hide the menu.
+
+Choose **Position** to change how the controls sit on your arm.
+
+- **Inner** sits just below the wrist crease on the palm side. Try this first with your elbow relaxed.
+- **Outer** works like a watch. Turn the back of your hand toward you.
+- **Float** opens above your raised wrist on the palm side, leaving your hand visible.
+
+The chevron folds the three recent terminals away or brings them back. **Compact wrist menu** remembers that choice. Terminal dictation temporarily hides the controls. Use the return arrow on the wrist or turn off Immersive mode in Settings to exit. Without hand tracking permission, try touching the buttons on the back of your wrist directly.
+
+### Hand tracking guides in Dev
+
+Dev turns on **Hand tracking guides** at launch. To hide them for the session, turn them off in **Settings → Immersive workspace**. Cyan segments show tracked joints and orange marks estimates. Pink dots mark the tracked thumb and index tips. During a mic hold, pink lines connect them to the orb. The green index dot and skeleton share one visionOS fingertip anchor. The green wrist dot is a separate reference. If fingertip tracking drops out, the skeleton hides until the same anchor returns. Compare the green index marker to the pink index tip while still and after moving. The wrist marker can be hidden by the hand or controls. A white dot marks each wrist and a white line connects the selected wrist to the center of the controls.
+
+These are ARKit estimates. You can see them in a developer recording even when the real room and your hands are missing. The overlay does not save hand poses or start recording.
+
+### Voice Magic
+
+Enable **Voice Magic** in the same section and allow hand tracking. While holding the mic, roll your wrist or twist your pinch to turn the orb. Its light keeps that angle through release. The waveform stays connected to the window. Between holds, tap the tile showing your effect and particles on your wrist. Use the arrows to switch **Effect** and **Particles** independently. Tap the tile again to return to recent terminals. SlopZooka remembers both choices.
+
+In **SlopZooka Dev**, the first Orb starts with **Plasma → Star → Solar → Eclipse → Opal**. A Dev update keeps your previous choices. Use a scratch terminal with a blank editor open for your first try. The mic sends real input with Return after two seconds. Tap **×** during the countdown to discard it.
+
+Look at a terminal mic, pinch and hold, then speak. The light follows the midpoint between your thumb and index finger. If you turn your palm down, it uses the visible tip or estimates the pinch from the tracked joints.
+
+- **Orb** pulses with your voice. Try whispering, then speaking up.
+- **Comet** draws a violet ribbon. Trace a loop and let it reel in.
+- **Fireflies** trail your hand. Sweep sideways, then stop to let them gather.
+- **Waveform** connects your orb to the center of the terminal. Three luminous strings sway as you move and ring when you stop. Each syllable travels down the strings and lights up the bead at the window.
+
+Choose **Particles** to change how the light looks for all four effects. Changes apply on your next hold. The wrist button changes the effect and keeps your particle choice.
+
+- **Flow** is the default. Each syllable sends a pulse through a trail of sparks.
+- **Filaments** winds thin strands around your pinch. **Classic** keeps the original small glow.
+- **Plasma** lets you pick a **Shape** and **Color**. SlopZooka remembers both when you switch effects.
+- **Aurora** sends points of light up a folded green curtain. Follow the gold edge as the tips turn violet.
+- **Ink** curls two red plumes around a glowing pearl. Gold flakes catch the light as the plumes roll over.
+
+Try **Orb** with one of the last three. Hold still and move your head a little to see around the folds. Each syllable sends a wave out from the center. Sweep sideways and stop to see the fluid catch up.
+
+For a tiny sun, choose **Plasma → Star → Solar**. Open **Solar look** to pick a star. SlopZooka remembers your pick when you switch away.
+
+- **Classic** keeps the original golden star.
+- **Photosphere** has dark, slowly turning sunspots. Watch the tiny jets of gas around the rim.
+- **Eclipse** has a dark center and a slowly turning crown. Say a word to light a bead under a rising flare.
+- **Magnetar** spins a violet disk around a blue star. Listen for a pause between words and watch the pulses travel up and down the jets.
+
+Choose **Eclipse color** to change the crown and the light it casts. **Gold** is the original. **Tide** has mint flares over deep blue gas. **Blood Moon** has scarlet rays and a copper rim. Try **Opal** and lean to one side to see violet and icy blue slide around the rim. SlopZooka remembers your color when you switch stars.
+
+On visionOS 27 and later, try holding one of the new stars near your desk. It can cast a little colored light on nearby surfaces. With **Eclipse**, look for a shifting pool of light just below the star. The light switches off if the headset gets too warm.
+
+With **Eclipse**, hold the star a little off to one side of the terminal. Flick upward and let go. The crown squeezes in, flashes and spills into two streams that meet in front of the window, at the center for Waveform and near the bottom for other effects. Listen for a low rush at the star and a finer hiss that races ahead to the glass. Both start after recording stops and cut out if you catch the star.
+
+Try a short word, then hold a vowel. The glow pulses with the flares and settles between syllables. Watch your thumb and index finger as a bright arch passes close to one of them. The app draws translucent light over the tracked fingers while visionOS shows your hands in passthrough. The glow clears when you let go or tracking loses a finger. No camera access is required.
+
+Pinch and wait a beat. Wisps of fire curl in from around your fingers and feed a tiny ember. As the mic picks up your first words, they spiral tighter and the star lights up. You can also start talking right away. The effect follows the mic level, so nearby sounds can light the star too.
+
+Pause to watch little loops of fire curl above the surface. Say a few words to launch taller flares. Follow a bright knot up one side of the arch and back down the other. A second syllable can set off another flare before the first one lands.
+
+Keep pinching and sweep your hand sideways. The bright center stays close to your fingertips. The thinner gas peels away in twisting sheets, with some strands racing ahead of others. Stop sharply and the edges keep flowing for a moment.
+
+Try drawing a loop in the air. Thin trails of plasma peel off the star and trace the curve, even when you're quiet. A quick flick draws them out farther. Stop and watch the strands curl back in, leaving a brief glow where they land.
+
+Let go while holding still and the terminal draws the star straight in. Try opening your fingers halfway through a quick sideways flick. The star follows your throw for a beat. As it turns, bright strands peel off and race ahead to the terminal. Watch the wisps behind the star whip around the same bend and spiral in last. You can throw up or away from you, too. It always heads for the same terminal.
+
+When the first strands hit, a ripple spreads from the landing point. Watch it split along the bottom edge and race up both sides of the terminal. The two sparks meet at the top as the last wisps disappear.
+
+You can still catch the star while the edges glow. Hold the same mic again during the countdown to draw it back between your fingers and keep talking. The ripple stops as soon as you catch it.
+
+**Vortex** winds two currents around an open center. Look through it, then move to the side. **Bloom** opens a flower as you speak and sends pollen up the petals.
+
+**Automatic** keeps each shape's original colors. Try **Solar**, **Glacier**, **Orchid** or **Jade** with any shape. The [Voice Magic lab](../prototypes/terminal-controls/README.md#inspect-plasma) can replay the same phrase across shapes or colors and turn your favorite through 360° without sending anything.
+
+Release after words appear to send the draft to that terminal. During the two-second flight, hold the same mic again to add more or tap **×** to discard. Each effect has a confirmation sound that plays with the border pulse on successful delivery.
+
+Keep your hand in view. Losing hand tracking can hide the effect. Only the mic gesture controls sending. If hand tracking is unavailable or Reduce Motion is on, use the normal transcript and countdown. You can turn off Voice Magic and keep the wrist controls.
+
+Want to play without sending anything to a shell? The [Terminal Controls Lab](../prototypes/terminal-controls/README.md#try-voice-magic) has a hands-free tour and a practice stage with simulated speech.
 
 ## Terminal lifecycle
 
