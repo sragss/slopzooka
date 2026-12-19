@@ -18,7 +18,10 @@ private final class WristRig {
     private let fallback = AnchorEntity()
     let renderer = VoiceEffectRenderer()
     private let guideRoot = Entity()
-    private let references = Entity()
+    #if !targetEnvironment(simulator)
+    private let left = HandReference(.left)
+    private let right = HandReference(.right)
+    #endif
     var active = false
     private var guides: HandGuides?
 
@@ -28,15 +31,20 @@ private final class WristRig {
         // A second stacked RealityView adds layout depth to room coordinates.
         // All ARKit geometry shares the same unmodified immersive scene.
         content.add(renderer.root)
+        #if !targetEnvironment(simulator)
+        for anchor in [left.index, left.wrist, right.index, right.wrist] { content.add(anchor) }
+        #endif
+        content.add(guideRoot)
         if wristEnabled {
-            content.add(guideRoot)
-            content.add(references)
             content.add(base)
             content.add(fallback)
         }
         subscription?.cancel()
         subscription = content.subscribe(to: SceneEvents.Update.self) { [weak self, weak space] _ in
             guard let self, let space, self.active else { return }
+            #if !targetEnvironment(simulator)
+            space.sampleHands(left: self.left, right: self.right, in: self.guideRoot)
+            #endif
             if self.renderer.enabled { self.renderer.update(space: space, voice: voice) }
             if wristEnabled { self.update(space) }
         }
@@ -46,10 +54,8 @@ private final class WristRig {
         if space.showHandGuides && guides == nil {
             let overlay = HandGuides()
             guideRoot.addChild(overlay.root)
-            references.addChild(overlay.references)
             guides = overlay
         } else if !space.showHandGuides, let guides {
-            guides.references.removeFromParent()
             guides.root.removeFromParent()
             self.guides = nil
         }

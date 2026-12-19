@@ -2,31 +2,74 @@ import ARKit
 import RealityKit
 import UIKit
 
+/// Use ARKit for articulation and RealityKit for the displayed hand location.
+/// A window presentation can move the two origins relative to one another.
+struct TrackedHand {
+    let skeleton: HandSkeleton
+    let transform: float4x4
+}
+
+@MainActor
+final class HandReference {
+    let index: AnchorEntity
+    let wrist: AnchorEntity
+    private var reportedIndex = false
+    private let tipDot: ModelEntity
+    private let wristDot: ModelEntity
+
+    init(_ side: AnchoringComponent.Target.Chirality) {
+        index = AnchorEntity(.hand(side, location: .indexFingerTip), trackingMode: .continuous)
+        wrist = AnchorEntity(.hand(side, location: .wrist), trackingMode: .continuous)
+        let green = UnlitMaterial(color: .green, applyPostProcessToneMap: false)
+        tipDot = ModelEntity(mesh: .generateSphere(radius: 0.007), materials: [green])
+        wristDot = ModelEntity(mesh: .generateSphere(radius: 0.009), materials: [green])
+        index.addChild(tipDot)
+        wrist.addChild(wristDot)
+        tipDot.isEnabled = false
+        wristDot.isEnabled = false
+    }
+
+    func sample(_ hand: HandAnchor?, in room: Entity, guides: Bool, authorized: Bool) -> TrackedHand? {
+        tipDot.isEnabled = guides
+        wristDot.isEnabled = guides
+        guard let hand, hand.isTracked, let skeleton = hand.handSkeleton else { return nil }
+        var matrix = hand.originFromAnchorTransform
+        if authorized {
+            let tip = skeleton.joint(.indexFingerTip)
+            let point = matrix * tip.anchorFromJointTransform.columns.3
+            let offset = tip.isTracked ? delta(index, from: point, in: room) : nil
+            if offset != nil && !reportedIndex {
+                reportedIndex = true
+                AppLog("wrist").info("tracking.index.available", [:])
+            }
+            if let correction = offset ?? delta(wrist, from: matrix.columns.3, in: room) {
+                matrix.columns.3 += SIMD4(correction, 0)
+            }
+        }
+        return TrackedHand(skeleton: skeleton, transform: matrix)
+    }
+
+    private func delta(_ anchor: AnchorEntity, from point: SIMD4<Float>, in room: Entity) -> SIMD3<Float>? {
+        guard anchor.isAnchored else { return nil }
+        let position = anchor.position(relativeTo: room)
+        // A private or unresolved anchor may report identity. Never snap to the floor.
+        guard simd_length_squared(position) > 0.0001 else { return nil }
+        let offset = position - SIMD3(point.x, point.y, point.z)
+        return simd_length(offset) < 0.5 ? offset : nil
+    }
+}
+
 /// Draw the ARKit sample in room coordinates, independent of the menu's
 /// transform. No colliders, input targets, pose history, or disk writes.
 @MainActor
 final class HandGuides {
     let root = Entity()
-    let references = Entity()
     private let measured: Strokes
     private let estimated: Strokes
     private let reference: Strokes
     private let pinch: Strokes
 
     init() {
-        #if !targetEnvironment(simulator)
-        // Native anchors provide an independent check on our joint transforms.
-        // Keep them outside the corrected branch and free of input targets.
-        for side in [AnchoringComponent.Target.Chirality.left, .right] {
-            for location in [AnchoringComponent.Target.HandLocation.wrist, .indexFingerTip] {
-                let anchor = AnchorEntity(.hand(side, location: location), trackingMode: .continuous)
-                let marker = ModelEntity(mesh: .generateSphere(radius: location == .wrist ? 0.009 : 0.007),
-                    materials: [UnlitMaterial(color: .green, applyPostProcessToneMap: false)])
-                anchor.addChild(marker)
-                references.addChild(anchor)
-            }
-        }
-        #endif
         measured = Strokes(root, color: .cyan, capacity: 120)
         estimated = Strokes(root, color: .systemOrange, capacity: 120)
         reference = Strokes(root, color: .white, capacity: 8)
@@ -50,9 +93,10 @@ final class HandGuides {
         pinch.clear()
     }
 
-    func draw(_ anchor: HandAnchor?, orb: SIMD3<Float>?) {
-        guard let anchor, anchor.isTracked, let skeleton = anchor.handSkeleton else { return }
-        let transform = anchor.originFromAnchorTransform
+    func draw(_ sample: TrackedHand?, orb: SIMD3<Float>?) {
+        guard let sample else { return }
+        let skeleton = sample.skeleton
+        let transform = sample.transform
         let wrist = transform.columns.3
         reference.dot([wrist.x, wrist.y, wrist.z], radius: 0.006)
         for chain in Self.chains {

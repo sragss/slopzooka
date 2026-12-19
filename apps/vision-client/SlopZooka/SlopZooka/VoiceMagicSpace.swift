@@ -38,7 +38,7 @@ final class VoiceMagicSpace {
     #if TERMINAL_LAB
     var showHandGuides = ProcessInfo.processInfo.arguments.contains("--hand-guides")
     #else
-    var showHandGuides = false
+    var showHandGuides = CompanionHealthResponse.isDev
     #endif
     @ObservationIgnored var guideOrb: SIMD3<Float>?
     var presented = false
@@ -49,6 +49,16 @@ final class VoiceMagicSpace {
     let pinch = VoicePinch()
     private var provider: HandTrackingProvider?
     @ObservationIgnored private var world: WorldTrackingProvider?
+    @ObservationIgnored private var nativeHands = false
+    @ObservationIgnored private var leftSample: TrackedHand?
+    @ObservationIgnored private var rightSample: TrackedHand?
+
+    func sampleHands(left: HandReference, right: HandReference, in room: Entity) {
+        let hands = provider?.state == .running ? provider?.handAnchors(at: CACurrentMediaTime()) : nil
+        leftSample = left.sample(hands?.leftHand, in: room, guides: showHandGuides, authorized: nativeHands)
+        rightSample = right.sample(hands?.rightHand, in: room, guides: showHandGuides, authorized: nativeHands)
+    }
+
     var trackingReady: Bool { provider != nil || trackingNotice != nil }
 
     func track() async {
@@ -66,10 +76,17 @@ final class VoiceMagicSpace {
         }
         let session = ARKitSession()
         let hands = HandTrackingProvider()
+        let spatial = SpatialTrackingSession()
         let tracking = WorldTrackingProvider()
         defer {
             session.stop()
-            if provider === hands { provider = nil }
+            if provider === hands {
+                provider = nil
+                nativeHands = false
+                leftSample = nil
+                rightSample = nil
+            }
+            Task { await spatial.stop() }
             if world === tracking { world = nil }
         }
         do {
@@ -79,6 +96,11 @@ final class VoiceMagicSpace {
                 try await session.run([hands])
             }
             try Task.checkCancellation()
+            // Request readable hand anchors only after the existing ARKit grant.
+            let unavailable = await spatial.run(.init(tracking: [.hand]))
+            try Task.checkCancellation()
+            nativeHands = unavailable?.anchor.contains(.hand) != true
+            AppLog("wrist").info("tracking.session", ["nativeHands": String(nativeHands)])
             provider = hands
             if WorldTrackingProvider.isSupported { world = tracking }
             for await event in session.events {
@@ -99,14 +121,13 @@ final class VoiceMagicSpace {
     func wristSample(_ hand: Wrist, at time: TimeInterval, guides: HandGuides?) -> WristPose? {
         guard let provider, provider.state == .running,
               let device = world?.queryDeviceAnchor(atTimestamp: time), device.trackingState == .tracked else { return nil }
-        let hands = provider.handAnchors(at: time)
         if let guides {
-            guides.draw(hands.leftHand, orb: pinch.hand == .left ? guideOrb : nil)
-            guides.draw(hands.rightHand, orb: pinch.hand == .right ? guideOrb : nil)
+            guides.draw(leftSample, orb: pinch.hand == .left ? guideOrb : nil)
+            guides.draw(rightSample, orb: pinch.hand == .right ? guideOrb : nil)
         }
-        guard let anchor = hand == .left ? hands.leftHand : hands.rightHand,
-              anchor.isTracked, let skeleton = anchor.handSkeleton else { return nil }
-        let matrix = anchor.originFromAnchorTransform
+        guard let sample = hand == .left ? leftSample : rightSample else { return nil }
+        let matrix = sample.transform
+        let skeleton = sample.skeleton
         func point(_ name: HandSkeleton.JointName) -> SIMD3<Float> {
             (matrix * skeleton.joint(name).anchorFromJointTransform.columns.3).xyz
         }
@@ -143,20 +164,14 @@ final class VoiceMagicSpace {
         #endif
         #else
         guard let hand = pinch.hand, let provider, provider.state == .running else { return nil }
-        // Sample the owning hand now. Never extrapolate the entire hand an extra frame.
-        let latest = provider.latestAnchors
-        var sample = hand == .left ? latest.leftHand : latest.rightHand
-        if sample?.isTracked != true {
-            let current = provider.handAnchors(at: CACurrentMediaTime())
-            sample = hand == .left ? current.leftHand : current.rightHand
-        }
-        guard let anchor = sample, anchor.isTracked else { return nil }
+        guard let sample = hand == .left ? leftSample : rightSample else { return nil }
         func local(_ name: HandSkeleton.JointName) -> SIMD3<Float>? {
-            guard let joint = anchor.handSkeleton?.joint(name), joint.isTracked else { return nil }
+            let joint = sample.skeleton.joint(name)
+            guard joint.isTracked else { return nil }
             return joint.anchorFromJointTransform.columns.3.xyz
         }
         func worldPoint(_ position: SIMD3<Float>) -> SIMD3<Float> {
-            (anchor.originFromAnchorTransform * SIMD4(position, 1)).xyz
+            (sample.transform * SIMD4(position, 1)).xyz
         }
         func point(_ name: HandSkeleton.JointName) -> SIMD3<Float>? { local(name).map(worldPoint) }
         let indexTip = local(.indexFingerTip), thumbTip = local(.thumbTip)

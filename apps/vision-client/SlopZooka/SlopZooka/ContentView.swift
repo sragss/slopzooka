@@ -5,6 +5,7 @@ struct ContentView: View {
     @EnvironmentObject private var state: LauncherState
     @EnvironmentObject private var client: CompanionClient
     #if LAUNCHER_LAB
+    @State private var labImmersive = false
     @State private var section: LauncherSection
 
     init(labSection: LauncherSection) {
@@ -137,6 +138,11 @@ struct ContentView: View {
                     .labLauncherBounds("title")
                     #endif
                     Spacer()
+                    #if LAUNCHER_LAB
+                    ImmersiveShortcut(active: labImmersive, busy: false) { labImmersive.toggle() }
+                    #else
+                    ImmersiveWorkspaceControl(quick: true)
+                    #endif
                     Button {
                         activeSheet = .connection
                     } label: {
@@ -625,5 +631,30 @@ struct ContentView: View {
             #if LAUNCHER_LAB
             .labLauncherBounds("empty")
             #endif
+    }
+}
+
+
+struct ImmersiveShortcut: View {
+    let active: Bool
+    let busy: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let title = active ? "Exit Immersive" : "Immersive"
+        Button(action: action) {
+            ViewThatFits(in: .horizontal) {
+                Label(title, systemImage: "visionpro").fixedSize()
+                Image(systemName: "visionpro")
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(active ? Color.cyan : Color.primary)
+            .opacity(busy ? 0 : 1)
+            .overlay { if busy { ProgressView().controlSize(.small) } }
+        }
+        .buttonStyle(.bordered)
+        .disabled(busy)
+        .accessibilityLabel(active ? "Exit immersive mode" : "Enter immersive mode")
+        .help(active ? "Exit immersive mode" : "Enter immersive mode")
     }
 }
