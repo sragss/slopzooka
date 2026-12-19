@@ -579,6 +579,96 @@ function renderDelegation(
   actions.append(copy, status);
   node.replaceChildren(attribution, bubble, actions);
 }
+type AgentActivity = NonNullable<ThreadItem["agent"]>;
+const agentGlyphs: Record<AgentActivity["action"], string> = {
+  spawn: "AgentStart",
+  send: "AgentSend",
+  wait: "AgentWait",
+  close: "AgentClose",
+  resume: "AgentResume",
+  interrupt: "AgentStop",
+  list: "Agents",
+  complete: "AgentDone",
+};
+const agentStates = {
+  pendingInit: "Starting",
+  running: "Running",
+  interrupted: "Interrupted",
+  completed: "Completed",
+  errored: "Failed",
+  shutdown: "Closed",
+  notFound: "Unavailable",
+};
+
+function renderAgent(
+  node: HTMLElement,
+  item: ThreadItem,
+  agent: AgentActivity,
+): void {
+  const existing = node.querySelector("details");
+  node.className = "agent-activity";
+  const failed = agent.status === "failed";
+  const icon = activityIcon();
+  drawActivityIcon(
+    icon,
+    failed ? "AgentError" : (agentGlyphs[agent.action] ?? "Agents"),
+  );
+  const label = document.createElement("span");
+  label.textContent = item.text;
+  label.classList.toggle("text-shimmer", !!item.activeLabel);
+  const multiple = agent.targets.length > 1;
+  const header = multiple
+    ? (existing?.querySelector("summary") ?? document.createElement("summary"))
+    : document.createElement("div");
+  header.className = "agent-heading";
+  header.replaceChildren(icon, label);
+  node.dataset.state = agent.status;
+
+  const stateLabel = (state: AgentActivity["targets"][number]["status"]) => {
+    const badge = document.createElement("span");
+    badge.className = "agent-state";
+    if (state) {
+      badge.dataset.state = state;
+      badge.textContent = agentStates[state] ?? "";
+    }
+    return badge;
+  };
+  if (!multiple) {
+    const status = agent.targets[0]?.status;
+    if (
+      status &&
+      !failed &&
+      (agent.action === "wait" ||
+        agent.action === "list" ||
+        status === "errored" ||
+        status === "notFound")
+    )
+      header.append(stateLabel(status));
+    node.replaceChildren(header);
+    return;
+  }
+  const details = existing ?? document.createElement("details");
+  if (!existing)
+    details.open =
+      failed ||
+      agent.status === "inProgress" ||
+      agent.targets.some((t) => t.status === "errored");
+  const targets = document.createElement("ul");
+  targets.className = "agent-targets";
+  for (const [index, target] of agent.targets.entries()) {
+    const row = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = target.name || "Agent " + (index + 1);
+    row.append(name, stateLabel(target.status));
+    targets.append(row);
+  }
+  if (existing) existing.querySelector("ul")!.replaceWith(targets);
+  else {
+    details.append(header, targets);
+    node.replaceChildren(details);
+  }
+}
+
 function renderItem(view: TurnView, item: ThreadItem): HTMLElement {
   // Native snapshots need not preserve JSON key order. Compare only rendered fields.
   const value = JSON.stringify([
@@ -592,6 +682,12 @@ function renderItem(view: TurnView, item: ThreadItem): HTMLElement {
     item.icon?.kind,
     item.icon?.id,
     item.icon?.name,
+    item.agent && [
+      item.agent.action,
+      item.agent.status,
+      item.activeLabel,
+      item.agent.targets.map((t) => [t.name, t.status]),
+    ],
   ]);
   const previous = view.items.get(item.id);
   if (previous?.value === value) return previous.node;
@@ -600,7 +696,9 @@ function renderItem(view: TurnView, item: ThreadItem): HTMLElement {
   const richText =
     !item.imageName && (item.kind === "answer" || item.kind === "commentary");
   if (!richText) clearPreviews(node);
-  if (item.kind === "prompt" && item.delegation) {
+  if (item.agent) {
+    renderAgent(node, item, item.agent);
+  } else if (item.kind === "prompt" && item.delegation) {
     renderDelegation(node, item.text, item.delegation.sentAt);
   } else if (item.imageName) {
     node.replaceChildren(
@@ -847,6 +945,14 @@ function renderTurn(
       if (item.text) summary = item;
       continue;
     }
+    // Agent actions have their own disclosure and must stay visible even when
+    // neighboring tool steps collapse into an elapsed-time summary.
+    if (item.agent) {
+      flush();
+      flushSummary();
+      children.push(renderItem(view, item));
+      continue;
+    }
     if (summary && item.kind === "activity") {
       summaryItems.push(item);
       continue;
@@ -892,7 +998,10 @@ function renderTurn(
   // text never fades again and layout/scroll anchoring remain synchronous.
   if (reveal) {
     for (const child of children) {
-      if (!child.parentNode && child.matches(".commentary, .answer, details"))
+      if (
+        !child.parentNode &&
+        child.matches(".commentary, .answer, details, .agent-activity")
+      )
         child.animate([{ opacity: 0.35 }, { opacity: 1 }], {
           duration: 160,
           easing: "ease-out",

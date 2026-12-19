@@ -25,6 +25,11 @@ import type { CodexThreads } from "./codex-threads.js";
 import { githubRepository } from "./git-worktrees.js";
 import { SESSION_SERVICE_MAX_RESPONSE_BYTES } from "./session-service-protocol.js";
 import { ServiceError } from "./errors.js";
+import {
+  agentActivity,
+  distinctAgentItems,
+  rememberAgent,
+} from "./thread-agents.js";
 import { asyncQuestions, questionReply } from "./thread-questions.js";
 
 export const threadTextLimit = 24_000;
@@ -184,6 +189,7 @@ export function codexItem(
   completed = false,
   completedAt?: unknown,
   startedAt?: unknown,
+  agentNames = new Map<string, string>(),
 ): ThreadItem | undefined {
   const id = string(row.id);
   if (!id) return;
@@ -206,6 +212,12 @@ export function codexItem(
       : {}),
   });
   switch (row.type) {
+    case "collabAgentToolCall":
+    case "subAgentActivity": {
+      const activity = agentActivity(row, agentNames, completed);
+      if (!activity) return;
+      return { ...block("activity", activity.text), ...activity };
+    }
     case "functionCallOutput": {
       if (
         row.namespace !== "codex_app" ||
@@ -397,9 +409,14 @@ export function codexItem(
   }
 }
 
-export function codexTurn(row: RpcObject): ThreadTurn | undefined {
+export function codexTurn(
+  row: RpcObject,
+  agentNames = new Map<string, string>(),
+): ThreadTurn | undefined {
   const id = string(row.id);
   if (!id) return;
+  const items = entries(row.items);
+  for (const item of items) rememberAgent(agentNames, item);
   return {
     id,
     state:
@@ -414,7 +431,16 @@ export function codexTurn(row: RpcObject): ThreadTurn | undefined {
     ...(typeof row.durationMs === "number" && Number.isFinite(row.durationMs)
       ? { durationMs: row.durationMs }
       : {}),
-    items: entries(row.items).flatMap((item) => codexItem(object(item)) ?? []),
+    items: items.flatMap(
+      (item) =>
+        codexItem(
+          item,
+          item.type === "collabAgentToolCall" && row.status !== "inProgress",
+          undefined,
+          undefined,
+          agentNames,
+        ) ?? [],
+    ),
     ...(row.itemsView === "summary" ? { partial: true } : {}),
   };
 }
@@ -422,6 +448,7 @@ export function codexTurn(row: RpcObject): ThreadTurn | undefined {
 export async function readCodexTurns(
   codex: CodexThreads,
   threadId: string,
+  agentNames = new Map<string, string>(),
 ): Promise<{ turns: ThreadTurn[]; hasOlderTurns: boolean }> {
   const read = (itemsView: "full" | "summary") =>
     codex.withReader(async (rpc) => {
@@ -435,7 +462,10 @@ export async function readCodexTurns(
         .reverse()
         .flatMap(
           (row) =>
-            codexTurn({ ...row, itemsView: row.itemsView ?? itemsView }) ?? [],
+            codexTurn(
+              { ...row, itemsView: row.itemsView ?? itemsView },
+              agentNames,
+            ) ?? [],
         );
       return { turns, hasOlderTurns: !!string(result.nextCursor) };
     });
@@ -463,13 +493,17 @@ export async function readCodexHistoryPage(
   };
   const result = await read(20).catch(smaller(5)).catch(smaller(1));
   const turns = new Map<string, ThreadTurn>();
-  for (const entry of entries(result.data).reverse()) {
+  const page = entries(result.data).reverse();
+  const agentNames = new Map<string, string>();
+  for (const entry of page) rememberAgent(agentNames, object(entry.item));
+  for (const entry of page) {
     const id = string(entry.turnId);
     const item = codexItem(
       object(entry.item),
       true,
       entry.completedAtMs,
       entry.startedAtMs,
+      agentNames,
     );
     if (!id || !item) continue;
     const turn = turns.get(id) ?? { id, state: "completed", items: [] };
@@ -477,6 +511,8 @@ export async function readCodexHistoryPage(
     turns.set(id, turn);
   }
   const nextCursor = string(result.nextCursor);
+  for (const turn of turns.values())
+    turn.items = distinctAgentItems(turn.items);
   return { turns: [...turns.values()], ...(nextCursor ? { nextCursor } : {}) };
 }
 
@@ -544,7 +580,7 @@ export function boundedTurns(
     const items = turn.items.filter((item) => included.has(item));
     return {
       ...turn,
-      items,
+      items: distinctAgentItems(items),
       ...(items.length < turn.items.length ? { partial: true } : {}),
     };
   });

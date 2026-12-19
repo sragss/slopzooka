@@ -83,6 +83,7 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
                 }
                 try await check("entries.length === 0")
                 insertLiveBlocks = true
+                includeAgents = true
                 try await check("""
                 (() => {
                   const input = document.querySelector('#input');
@@ -104,6 +105,15 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
                 try await check("document.querySelector('.question-title')?.textContent === 'How should older messages load?' && document.querySelector('.question-send').disabled")
                 try await check("entries.length === (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 2)")
                 _ = try await view.evaluateJavaScript("entries.length = 0")
+                try await check("""
+                document.querySelectorAll('.turn > .agent-activity .activity-icon svg').length === 2 &&
+                document.querySelector('.agent-heading .text-shimmer')?.textContent === 'Waiting for 3 agents' &&
+                document.querySelector('.agent-activity details')?.open &&
+                document.querySelector('.agent-activity summary').getBoundingClientRect().height >= 44 &&
+                Array.from(document.querySelectorAll('.agent-targets li'), row => row.textContent).join('|') ===
+                  'CatalogCompleted|VoiceRunning|Agent 3Failed'
+                """)
+                _ = try await view.evaluateJavaScript("window.agentSummary = document.querySelector('.agent-activity summary'); window.agentSummary.click(); 0")
                 try await submitQuestion(view, loadOlder: true)
                 try await retryQuestion(view)
                 try await check("document.querySelector('#turns .turn:first-child').textContent.includes('An older prompt') && document.querySelector('#turns .turn:last-child').textContent.includes('release notes')")
@@ -154,6 +164,13 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
                 failFirstImageRead = true
                 updated = true
                 try await check("!!document.querySelector('.answer h2') && document.querySelector('details').open && document.querySelector('summary').textContent === 'Worked for 24s' && !document.querySelector('.text-shimmer') && !document.querySelector('.answer script') && document.querySelectorAll('.answer .inline-preview').length === 1")
+                try await check("""
+                document.querySelector('.turn > .agent-activity summary')?.textContent === 'Finished waiting for 3 agents' &&
+                document.querySelector('.agent-activity summary') === window.agentSummary &&
+                !document.querySelector('.agent-activity details').open &&
+                document.querySelectorAll('.agent-state[data-state=completed]').length === 2 &&
+                !document.querySelector('.agent-activity .text-shimmer')
+                """)
                 _ = try await view.evaluateJavaScript("document.querySelector('.answer .inline-preview').scrollIntoView({block:'center'}); 0")
                 try await check("document.querySelector('.inline-preview[aria-busy=true]')?.textContent === ''")
                 try await check("document.querySelectorAll('.answer img').length === 1 && document.querySelector('.answer img')?.alt === 'Threads before and after' && document.querySelector('.answer img').naturalWidth > 0")

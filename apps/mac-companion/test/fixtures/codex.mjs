@@ -322,6 +322,10 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         notify("turn/plan/updated", plan);
         notify("turn/plan/updated", plan);
         notify("item/started", {threadId, turnId, item: command});
+        const agentThreadId = "agent-private-id";
+        notify("item/completed", {threadId, turnId, item: {type: "subAgentActivity", id: "agent-start", agentPath: "/root/release_check", agentThreadId, kind: "started"}});
+        const wait = {type: "collabAgentToolCall", id: "agent-wait", tool: "wait", status: "inProgress", senderThreadId: threadId, receiverThreadIds: [agentThreadId], agentsStates: {[agentThreadId]: {status: "running"}}, prompt: "agent-private-task"};
+        notify("item/started", {threadId, turnId, item: wait});
         notify("item/completed", {threadId, turnId, item: {type: "mcpToolCall", id: "summary-test", server: "codex_app", tool: "update_running_summary", status: "completed", arguments: {labels: ["## Send eight approved emails", "## Update the tracker"], privateField: "private-summary-argument"}}});
         notify("item/started", {threadId, turnId, item: {type: "mcpToolCall", id: "connector-test", tool: "gmail.search", status: "inProgress", appContext: {connectorId: "connector_fixture", appName: "Gmail"}}});
         notify("item/started", {threadId, turnId, item: {type: "mcpToolCall", id: "mcp-test", server: "fixture_mcp", tool: "inspect_record", status: "inProgress"}});
@@ -356,6 +360,7 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
           notify("item/agentMessage/delta", {threadId, turnId, itemId: "browser-live", delta: ' the browser preview"}'});
           notify("item/completed", {threadId, turnId, item: {type: "agentMessage", id: "progress", phase: "commentary", text: "Checking files"}});
           notify("item/completed", {threadId, turnId, item: {...command, status: "completed"}});
+          notify("item/completed", {threadId, turnId, item: {...wait, status: "completed", agentsStates: {[agentThreadId]: {status: "completed", message: "agent-private-result"}}}});
           approval = {threadId, turnId};
           console.log(JSON.stringify({id: "approval-fixture", method: "item/commandExecution/requestApproval", params: {threadId, turnId, command: "pwd"}}));
         }, 20);

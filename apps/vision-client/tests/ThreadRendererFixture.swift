@@ -10,6 +10,7 @@ class ThreadRendererFixture: NSObject, WKScriptMessageHandlerWithReply {
     var awaitingInitialSnapshot = true
     var hasOlderTurns = false
     var insertLiveBlocks = false
+    var includeAgents = false
     var updated = false
     var unavailable = false
     var saved = false
@@ -169,6 +170,21 @@ class ThreadRendererFixture: NSObject, WKScriptMessageHandlerWithReply {
             active.insert(contentsOf: [
                 ["id": "live-text", "kind": "commentary", "text": "Checking the diff."],
                 ["id": "live-tool", "kind": "activity", "label": "Command", "text": "git status", "activeLabel": "Checking status"]
+            ], at: active.firstIndex { $0["id"] as? String == "summary-mail" }!)
+        }
+        if includeAgents {
+            let heading = updated ? "Finished waiting for 3 agents" : "Waiting for 3 agents"
+            var wait: [String: Any] = [
+                "id": "wait", "kind": "activity", "label": "Agents", "text": heading,
+                "agent": ["action": "wait", "status": updated ? "completed" : "inProgress",
+                          "targets": [["name": "Catalog", "status": "completed"],
+                                      ["name": "Voice", "status": updated ? "completed" : "running"],
+                                      ["status": "errored"]]] as [String: Any]]
+            if !updated { wait["activeLabel"] = heading }
+            active.insert(contentsOf: [
+                ["id": "spawn", "kind": "activity", "label": "Agents", "text": "Started Catalog",
+                 "agent": ["action": "spawn", "status": "completed", "targets": [["name": "Catalog"]]] as [String: Any]],
+                wait
             ], at: active.firstIndex { $0["id"] as? String == "summary-mail" }!)
         }
         let items = active + (updated ? [

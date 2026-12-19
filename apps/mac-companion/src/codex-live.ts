@@ -36,6 +36,7 @@ import {
   threadTextLimit,
   threadTitle,
 } from "./thread-projection.js";
+import { settleAgentCalls } from "./thread-agents.js";
 import { CodexThreads } from "./codex-threads.js";
 import { ServiceError } from "./errors.js";
 import {
@@ -73,6 +74,7 @@ type Run = {
   instanceID: string;
   revision: number;
   turns: ThreadTurn[];
+  agentNames: Map<string, string>;
   hasOlderTurns: boolean;
   pending: Map<number | string, PendingRequest>;
   answeredQuestions: Set<string>;
@@ -226,7 +228,10 @@ export class LiveCodex {
         const run = this.newRun(thread);
         if (method === "thread/fork") {
           try {
-            Object.assign(run, await readCodexTurns(this.history, thread.id));
+            Object.assign(
+              run,
+              await readCodexTurns(this.history, thread.id, run.agentNames),
+            );
           } catch {
             // The fork exists. Keep its writer tracked until unsubscribe
             // succeeds, even if the first release attempt also fails.
@@ -298,7 +303,11 @@ export class LiveCodex {
     if (run.writer === "attached") return;
     if (run.writer) return run.writer;
     // Refresh history before subscribing. A disconnect retires the entire attempt.
-    const attaching = readCodexTurns(this.history, run.thread.id)
+    const attaching = readCodexTurns(
+      this.history,
+      run.thread.id,
+      run.agentNames,
+    )
       .then(async (history) => {
         if (run.writer !== attaching)
           throw new ServiceError("Codex disconnected.", 503);
@@ -730,6 +739,7 @@ export class LiveCodex {
       instanceID: randomUUID(),
       revision: 0,
       turns: [],
+      agentNames: new Map(),
       hasOlderTurns: false,
       pending: new Map(),
       answeredQuestions: new Set(),
@@ -825,8 +835,11 @@ export class LiveCodex {
           run.turn = undefined;
           run.pending.clear();
           run.interrupt = undefined;
-          for (const turn of run.turns)
-            if (turn.state === "running") turn.state = "interrupted";
+          for (const turn of run.turns) {
+            if (turn.state !== "running") continue;
+            turn.state = "interrupted";
+            settleAgentCalls(turn);
+          }
           this.changed(run);
         }
       },
@@ -864,7 +877,7 @@ export class LiveCodex {
     switch (message.method) {
       case "turn/started":
       case "turn/completed": {
-        const turn = codexTurn(object(params.turn));
+        const turn = codexTurn(object(params.turn), run.agentNames);
         if (!turn) return;
         const existing = run.turns.find((entry) => entry.id === turn.id);
         // A late completion may update history, but cannot displace the active turn.
@@ -878,6 +891,7 @@ export class LiveCodex {
               ? Date.now() - existing.startedAt
               : undefined);
           for (const item of turn.items) this.upsert(existing, item);
+          settleAgentCalls(existing);
         } else {
           if (turn.state === "running") turn.startedAt ??= Date.now();
           run.turns.push(turn);
@@ -927,6 +941,7 @@ export class LiveCodex {
             message.method === "item/completed",
             params.completedAtMs,
             params.startedAtMs,
+            run.agentNames,
           );
           if (!item) return;
           if (item.kind === "prompt" && run.thread.title === "Codex thread")

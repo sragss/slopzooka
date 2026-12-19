@@ -1124,6 +1124,14 @@ test(
         },
       );
       assert.ok(!JSON.stringify(items).includes("private-summary-argument"));
+      const waiting = items.find((item) => item.id === "agent-wait");
+      assert.equal(waiting?.activeLabel, "Waiting for Release check");
+      assert.deepEqual(waiting?.agent, {
+        action: "wait",
+        status: "inProgress",
+        targets: [{ name: "Release check", status: "running" }],
+      });
+      assert.doesNotMatch(JSON.stringify(items), /agent-private-/);
       const connector = items.find((item) => item.id === "connector-test");
       assert.deepEqual(connector?.icon, {
         kind: "app",
@@ -1224,6 +1232,17 @@ test(
       const approval = await eventually(
         async () => (await snapshot(viewerB, "", headsetViewer))?.approvals[0],
       );
+      const agentItems = (await snapshot(viewerA))?.turns[0]?.items.filter(
+        (item) => item.id === "agent-wait",
+      );
+      assert.equal(agentItems?.length, 1);
+      assert.equal(agentItems?.[0]?.activeLabel, undefined);
+      assert.deepEqual(agentItems?.[0]?.agent, {
+        action: "wait",
+        status: "completed",
+        targets: [{ name: "Release check", status: "completed" }],
+      });
+      assert.doesNotMatch(JSON.stringify(agentItems), /agent-private-/);
       const browserActivity = (await snapshot(viewerA))?.turns[0]?.items.find(
         ({ id }) => id === "browser-live",
       );
