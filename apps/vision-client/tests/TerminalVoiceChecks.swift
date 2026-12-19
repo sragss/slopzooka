@@ -9,6 +9,8 @@ private final class FakeSpeechCapture: SpeechCapturing {
     var onAudioLevels: (() -> Void)?
     var onUpdate: (() -> Void)?
     var onFinished: (() -> Void)?
+    var vocabulary: [String] = []
+    func setVocabulary(_ terms: [String]) { vocabulary = terms }
     var starts = 0
     var completedStarts = 0
     var finishOnPause = true
@@ -53,6 +55,23 @@ private final class FakeSpeechCapture: SpeechCapturing {
 struct TerminalVoiceChecks {
     @MainActor
     static func main() async {
+        let scopedCapture = FakeSpeechCapture()
+        let scoped = TerminalVoiceController(capture: scopedCapture, isAvailable: { _, _ in true },
+            rename: { _, _, _ in }, deliver: { _ in })
+        scoped.beginHold("thread", mode: .thread, hints: ["GPT-6.3 Astra", "WindowGateway"])
+        await until { scopedCapture.state == .listening }
+        scoped.beginHold("other", mode: .thread, hints: ["Unrelated"])
+        precondition(scopedCapture.vocabulary == ["GPT-6.3 Astra", "WindowGateway"])
+        scopedCapture.finish("words")
+        await until { scopedCapture.starts == 2 }
+        precondition(scopedCapture.vocabulary == ["GPT-6.3 Astra", "WindowGateway"])
+        scoped.stop()
+        scoped.beginTerminalHold("terminal")
+        await until { scopedCapture.state == .listening }
+        precondition(scopedCapture.vocabulary.isEmpty)
+        scoped.stop()
+        print("PASS: dictation vocabulary survives rotation and stays within one thread")
+
         var meterTime: TimeInterval = 10
         let meter = VoiceAudioMeter(now: { meterTime })
         meter.update(Array(repeating: 1, count: 5))
@@ -498,6 +517,20 @@ struct TerminalVoiceChecks {
             "An empty final result keeps both the committed and current utterances")
         print("PASS: on-device utterance boundaries and empty results keep the draft across pauses")
 
+        var live = ProgressiveTranscript()
+        live.receive("Open get", final: false)
+        live.receive("Open GitHub.", final: true)
+        live.receive(" Then check it", final: false)
+        precondition(live.text == "Open GitHub. Then check it")
+        live.receive(" Then check CI.", final: true)
+        live.receive("", final: true)
+        precondition(live.text == "Open GitHub. Then check CI.")
+        let spelling = SpeechSpelling(hints: ["SwiftUI", "GPT-6.3 Astra", "SlopZooka", ".*"])
+        precondition(spelling.apply("Use swift UI, GPT 6.3 Astra and slop zooka.") == "Use SwiftUI, GPT-6.3 Astra and SlopZooka.")
+        let unchanged = "GPT 63 Astra, GPT 6.4 Astra, /swiftui/test, swiftui.swift, my-slopzooka, open AI"
+        precondition(spelling.apply(unchanged) == unchanged)
+        precondition(SpeechSpelling(hints: []).apply("swift UI") == "swift UI")
+        precondition(!SpeechRecognitionSegment.shouldRotate(elapsed: 180, progressive: true))
         precondition(!SpeechRecognitionSegment.shouldRotate(elapsed: 49.9))
         precondition(SpeechRecognitionSegment.shouldRotate(elapsed: 50))
         for index in 1...2 {

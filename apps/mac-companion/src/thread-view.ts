@@ -1,3 +1,4 @@
+import { dictationHints } from "./dictation-context.js";
 import MarkdownIt from "markdown-it";
 import {
   clearPreviews,
@@ -1247,13 +1248,80 @@ const details = threadDetails(
     return icon;
   },
 );
+// Cache hints in the owning window so recognition never waits for WebKit or Git.
+let vocabularyTimer: number | undefined;
+let lastVocabulary = "";
+function scheduleVocabulary() {
+  if (!native || vocabularyTimer !== undefined) return;
+  vocabularyTimer = window.setTimeout(() => {
+    vocabularyTimer = undefined;
+    const snapshot = viewer.current;
+    if (!snapshot || !viewer.active || snapshot.thread.provider !== "codex")
+      return;
+    const bounds = scroll.getBoundingClientRect();
+    const visible: string[] = [];
+    for (const element of Array.from(
+      scroll.querySelectorAll(
+        ".turn > .prompt, .turn > .answer, .turn > .commentary",
+      ),
+    ).reverse()) {
+      const rect = element.getBoundingClientRect();
+      if (rect.bottom <= bounds.top) break;
+      if (rect.top >= bounds.bottom || !rect.height) continue;
+      const blocks = element.querySelectorAll("p, li, h1, h2, h3, pre, td");
+      for (const paragraph of blocks.length ? Array.from(blocks) : [element]) {
+        const box = paragraph.getBoundingClientRect();
+        if (box.height && box.bottom > bounds.top && box.top < bounds.bottom)
+          visible.push((paragraph.textContent ?? "").slice(0, 1024));
+        if (visible.length >= 24) break;
+      }
+      if (visible.length >= 24) break;
+    }
+    const recent = snapshot.turns.slice(-4).flatMap((turn) =>
+      turn.items
+        .filter(
+          (item) =>
+            item.kind === "answer" ||
+            item.kind === "prompt" ||
+            item.kind === "commentary",
+        )
+        .slice(-4)
+        .map((item) => item.text.slice(-2048)),
+    );
+    const repo = viewer.detailsContext?.repository;
+    const terms = JSON.stringify(
+      dictationHints({
+        model: $("model-title").textContent || snapshot.thread.model,
+        title: snapshot.thread.title,
+        branch: repo?.branch,
+        repository: repo?.name ?? snapshot.thread.repository,
+        visible,
+        recent,
+      }),
+    );
+    if (terms === lastVocabulary) return;
+    lastVocabulary = terms;
+    void native.postMessage({ action: "dictation-hints", terms }).catch(() => {
+      if (lastVocabulary === terms) lastVocabulary = "";
+    });
+  }, 160);
+}
+if (native) {
+  scroll.addEventListener("scroll", scheduleVocabulary, { passive: true });
+  window.addEventListener("resize", scheduleVocabulary);
+  new MutationObserver(scheduleVocabulary).observe($("model-title"), {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+}
 function syncDetails(): void {
   if (!detailPanel.hidden && viewer.current)
     details.render(viewer.current, viewer.detailsContext);
 }
 function refreshDetails(): void {
   const viewing = viewer;
-  if (!viewing.target || detailPanel.hidden) return;
+  if (!viewing.target || (detailPanel.hidden && !native)) return;
   const generation = ++viewing.detailsGeneration;
   void viewing
     .request<ThreadContext>("context", {})
@@ -1261,6 +1329,7 @@ function refreshDetails(): void {
     .then((context) => {
       if (!viewing.active || generation !== viewing.detailsGeneration) return;
       viewing.detailsContext = context;
+      scheduleVocabulary();
       syncDetails();
     });
 }
@@ -1336,7 +1405,9 @@ function render(snapshot: ThreadSnapshot, reconnecting: boolean): void {
   if (atEnd) follow();
   $("jump").hidden = nearEnd();
   syncDetails();
-  if (finished) refreshDetails();
+  scheduleVocabulary();
+  if (finished || (native && (!current || (!current.busy && snapshot.busy))))
+    refreshDetails();
   if (catalog) {
     const i = catalog.threads.findIndex((row) => same(row, snapshot.thread));
     if (i >= 0) {

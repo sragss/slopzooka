@@ -208,6 +208,13 @@ final class NativeDiagnostics: ObservableObject {
         return data
     }
 
+    #if DICTATION_LAB
+    func enableDictationLogging() {
+        source = "dictation-lab"
+        localFile = NativeLogFile(directory: URL.cachesDirectory.appendingPathComponent("timings"))
+    }
+    #endif
+
     // The menu app explicitly enables disk output; state tests never touch live logs.
     func enableMacLogging() {
         #if os(macOS)

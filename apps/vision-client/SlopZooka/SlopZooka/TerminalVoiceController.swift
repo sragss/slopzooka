@@ -15,10 +15,15 @@ protocol SpeechCapturing: AnyObject {
     var onUpdate: (() -> Void)? { get set }
     var onAudioLevels: (() -> Void)? { get set }
     var onFinished: (() -> Void)? { get set }
+    func setVocabulary(_ terms: [String])
     func startListening(finishOnPause: Bool) async
     func finishListening()
     func stopListening()
     func clearTranscript()
+}
+
+extension SpeechCapturing {
+    func setVocabulary(_ terms: [String]) {}
 }
 
 struct TerminalVoiceCommand: Equatable {
@@ -234,7 +239,7 @@ final class TerminalVoiceController: ObservableObject {
         }
     }
 
-    func beginHold(_ id: String, mode requestedMode: Mode) {
+    func beginHold(_ id: String, mode requestedMode: Mode, hints: [String] = []) {
         guard requestedMode.isHoldToTalk, heldTargetID == nil, !isSubmitting,
             pendingCommand == nil, availability(id, requestedMode) else { return }
         if mode == requestedMode && targetID == id {
@@ -250,11 +255,12 @@ final class TerminalVoiceController: ObservableObject {
                 return
             }
             cancelCountdown()
+            capture.setVocabulary(hints)
             heldTargetID = id
             resume()
         } else {
             guard captureState != .finishing, sendDeadline == nil else { return }
-            activate(id, mode: requestedMode)
+            activate(id, mode: requestedMode, hints: hints)
             if mode == requestedMode && targetID == id { heldTargetID = id }
         }
     }
@@ -306,11 +312,12 @@ final class TerminalVoiceController: ObservableObject {
     /// Local composition uses the same microphone without a terminal destination.
     /// Opening another composer pauses existing input and preserves unsent text.
     @discardableResult
-    func activateDraft(_ id: String, text: String = "", onReview: @escaping (String) -> Void) -> Bool {
+    func activateDraft(_ id: String, text: String = "", hints: [String] = [], onReview: @escaping (String) -> Void) -> Bool {
         guard !isSubmitting else { return false }
         pause()
         guard !hasText && pendingCommand == nil else { return false }
         stop()
+        capture.setVocabulary(hints)
         mode = .draft
         targetID = id
         finishDraft = onReview
@@ -327,7 +334,7 @@ final class TerminalVoiceController: ObservableObject {
         stopCaptureKeepingDraft()
     }
 
-    private func activate(_ id: String, mode requestedMode: Mode, nameTarget: NameTarget = .window) {
+    private func activate(_ id: String, mode requestedMode: Mode, nameTarget: NameTarget = .window, hints: [String] = []) {
         log.info("capture.requested", ["sessionId": id, "hostId": hostID(id) ?? "", "mode": String(describing: requestedMode)])
         guard !isSubmitting, availability(id, requestedMode) else { return }
         if mode == requestedMode && targetID == id && renameTarget == nameTarget { stop(); return }
@@ -340,6 +347,7 @@ final class TerminalVoiceController: ObservableObject {
             return
         }
         stop()
+        capture.setVocabulary(hints)
         mode = requestedMode
         renameTarget = nameTarget
         targetID = id
@@ -399,6 +407,7 @@ final class TerminalVoiceController: ObservableObject {
         captureTask?.cancel()
         captureTask = nil
         capture.stopListening()
+        capture.setVocabulary([])
         mode = nil
         finishDraft = nil
         targetID = nil
