@@ -41,6 +41,38 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
         super.userContentController(controller, didReceive: message, replyHandler: replyHandler)
     }
 
+    // Cross the transport boundary twice without remounting the animated row.
+    private func checkSavedParity(_ view: WKWebView) async throws {
+        _ = try await view.evaluateJavaScript("""
+        window.row = document.querySelector('summary[data-kind=Summary] .text-shimmer');
+        window.motion = row.getAnimations()[0];
+        document.querySelector('#history').scrollTop = 12;
+        0
+        """)
+        saved = true
+        try await checkControls(status: "saved", details: "false")
+        try await check("document.querySelector('#composer-fields').inert && document.querySelector('#send').disabled && document.querySelector('#send').dataset.mode === 'send'")
+        savedProgress = true
+        try await check("document.querySelector('#turns').textContent.includes('External progress')")
+        let stable = """
+        entries.length === (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1) &&
+        document.querySelector('.agent-activity summary') === window.agentSummary &&
+        !window.agentSummary.closest('details').open &&
+        document.querySelectorAll('summary[data-kind=Summary] .text-shimmer').length === 1 &&
+        document.querySelector('summary[data-kind=Summary] .text-shimmer') === row &&
+        row.getAnimations()[0] === motion && row.closest('details').open &&
+        document.querySelector('#history').scrollTop === 12 &&
+        document.querySelector('#turns .turn:first-child').textContent.includes('An older prompt')
+        """
+        try await check(stable)
+        saved = false
+        try await checkControls(status: "live", details: "false")
+        try await check(stable)
+        savedProgress = false
+        _ = try await view.evaluateJavaScript("entries.length = 0; document.querySelector('#jump').click(); 0")
+        precondition(!seen.contains { ["attach", "interrupt", "send"].contains($0.0) })
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Stress a wider reservation than the shipping profile in the visual lab.
         let (frame, view) = makeWindow(micClearance: 156)
@@ -139,6 +171,7 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
                     "The summary and expanded row share one app icon lookup")
                 try await checkControls(status: "live", details: "false")
                 try await check("(() => { const style = getComputedStyle(document.querySelector('.text-shimmer')); return matchMedia('(prefers-reduced-motion: reduce)').matches ? style.animationName === 'none' : style.animationName === 'tool-shimmer'; })()")
+                try await checkSavedParity(view)
                 try await waitForViewedThumbnails()
                 _ = try await view.evaluateJavaScript("document.querySelector('.viewed-images .viewed-thumbnail').click(); 0")
                 try await check("document.querySelector('dialog img')?.naturalWidth > 0")

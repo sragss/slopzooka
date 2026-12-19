@@ -45,6 +45,45 @@ async function setup() {
   };
 }
 
+test("only saved reads reuse a healthy process and an idle reader yields its slot", async () => {
+  const f = await setup();
+  const codex = new CodexThreads(
+    f.diagnostics.logger("codex-threads"),
+    f.environment,
+  );
+  try {
+    const read = () =>
+      codex.withHistoryReader(async (rpc) => {
+        await rpc.ready;
+        return rpc;
+      });
+    const first = await read();
+    assert.equal(await read(), first);
+    await assert.rejects(
+      codex.withHistoryReader(async () => {
+        throw new Error("lost reader");
+      }),
+      /lost reader/,
+    );
+    const second = await read();
+    assert.notEqual(second, first);
+    await Promise.all(
+      Array.from({ length: 4 }, () =>
+        codex.withReader(async (rpc) => {
+          assert.notEqual(rpc, second);
+          await rpc.ready;
+        }),
+      ),
+    );
+    assert.notEqual(await read(), second);
+    codex.stop();
+    await assert.rejects(read(), /unavailable/);
+  } finally {
+    codex.stop();
+    await f.clean();
+  }
+});
+
 test("Codex catalog requests exactly one recent page, shares concurrent reads, and projects metadata without logging titles", async () => {
   const f = await setup();
   const codex = new CodexThreads(

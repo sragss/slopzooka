@@ -21,6 +21,7 @@ export class CodexThreads {
   private listing?: Promise<CodexThread[]>;
   private readonly children = new Set<CodexConnection>();
   private stopped = false;
+  private idleHistory?: { connection: CodexConnection; timer: NodeJS.Timeout };
 
   constructor(
     private readonly logger: Logger,
@@ -181,25 +182,59 @@ export class CodexThreads {
     };
   }
 
-  async withReader<T>(
-    operation: (connection: CodexConnection) => Promise<T>,
-    experimental = false,
-  ): Promise<T> {
+  private openReader(experimental = false) {
+    // An idle reader must never crowd out a foreground request.
+    if (this.children.size >= 4) this.idleHistory?.connection.stop();
     if (this.stopped || this.children.size >= 4) throw this.unavailable();
     const connection = new CodexConnection(
       this.environment,
       experimental ? 3000 : this.timeoutMs,
       undefined,
-      undefined,
+      () => {
+        this.children.delete(connection);
+        if (this.idleHistory?.connection === connection) {
+          clearTimeout(this.idleHistory.timer);
+          this.idleHistory = undefined;
+        }
+      },
       [],
       experimental,
     );
     this.children.add(connection);
+    return connection;
+  }
+
+  // Only saved transcript reads may reuse this process. Never park a reader
+  // that could own a fork or writer. Give concurrent reads separate RPC limits.
+  async withHistoryReader<T>(
+    operation: (connection: CodexConnection) => Promise<T>,
+  ): Promise<T> {
+    const idle = this.idleHistory;
+    this.idleHistory = undefined;
+    if (idle) clearTimeout(idle.timer);
+    const connection = idle?.connection ?? this.openReader();
+    try {
+      const result = await operation(connection);
+      if (this.children.has(connection) && !this.idleHistory) {
+        const timer = setTimeout(() => connection.stop(), 15_000);
+        timer.unref();
+        this.idleHistory = { connection, timer };
+      }
+      return result;
+    } finally {
+      if (this.idleHistory?.connection !== connection) connection.stop();
+    }
+  }
+
+  async withReader<T>(
+    operation: (connection: CodexConnection) => Promise<T>,
+    experimental = false,
+  ): Promise<T> {
+    const connection = this.openReader(experimental);
     try {
       return await operation(connection);
     } finally {
       connection.stop();
-      this.children.delete(connection);
     }
   }
 

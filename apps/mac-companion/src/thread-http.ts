@@ -1,3 +1,4 @@
+import { historyStamp, SavedCodex } from "./saved-codex.js";
 import { threadContext } from "./thread-context.js";
 import {
   threadArtifact,
@@ -26,7 +27,12 @@ import {
 } from "../../../packages/protocol/src/threads.js";
 import { CodexThreads } from "./codex-threads.js";
 import { checkoutRepository } from "./git-worktrees.js";
-import { entries, object, string } from "./codex-connection.js";
+import {
+  type CodexConnection,
+  entries,
+  object,
+  string,
+} from "./codex-connection.js";
 import {
   boundedTurns,
   codexItem,
@@ -162,40 +168,42 @@ class ThreadHistory {
     };
   }
 
-  async codexSummary(id: string): Promise<ThreadSummary> {
-    return this.codex.withReader(async (rpc) => {
-      const result = await rpc.request("thread/read", {
-        threadId: id,
-        includeTurns: false,
-      });
-      const row = object(result.thread);
-      const summary = codexSummary(row);
-      if (summary?.id !== id) throw notFound();
-      return {
-        ...summary,
-        updatedAt:
-          typeof row.updatedAt === "number" && Number.isFinite(row.updatedAt)
-            ? row.updatedAt * 1000
-            : summary.updatedAt,
-        canResumeTerminal: await directoryExists(summary.cwd),
-      };
+  private async metadata(rpc: CodexConnection, id: string) {
+    const result = await rpc.request("thread/read", {
+      threadId: id,
+      includeTurns: false,
     });
+    const row = object(result.thread);
+    const summary = codexSummary(row);
+    if (summary?.id !== id) throw notFound();
+    const thread = {
+      ...summary,
+      updatedAt:
+        typeof row.updatedAt === "number" && Number.isFinite(row.updatedAt)
+          ? row.updatedAt * 1000
+          : summary.updatedAt,
+      canResumeTerminal: await directoryExists(summary.cwd),
+    };
+    return { thread, file: string(row.path) };
   }
-  async snapshot(
-    target: ThreadIdentity,
-    liveCapable: boolean,
-    instance: string,
-    requiresAttach: boolean,
-  ): Promise<ThreadSnapshot> {
-    if (target.provider === "codex") {
-      const thread = await this.codexSummary(target.id);
-      const { turns, hasOlderTurns } = await readCodexTurns(
-        this.codex,
-        target.id,
-      );
-      return {
+
+  async codexSummary(id: string): Promise<ThreadSummary> {
+    return this.codex.withReader(
+      async (rpc) => (await this.metadata(rpc, id)).thread,
+    );
+  }
+
+  async codexSnapshot(id: string, liveCapable = false, requiresAttach = false) {
+    return this.codex.withHistoryReader(async (rpc) => {
+      const { thread, file } = await this.metadata(rpc, id);
+      const stamp = await historyStamp(file);
+      const { turns, hasOlderTurns } = await readCodexTurns(this.codex, id, {
+        reader: rpc,
+        activeUntil: stamp?.activeUntil,
+      });
+      const snapshot: ThreadSnapshot = {
         thread,
-        revision: `history:${instance}`,
+        revision: "",
         turns: boundedTurns(turns),
         hasOlderTurns,
         approvals: [],
@@ -205,7 +213,14 @@ class ThreadHistory {
           liveCapable && requiresAttach && thread.canResumeTerminal,
         busy: false,
       };
-    }
+      return { snapshot, stamp };
+    });
+  }
+
+  async claudeSnapshot(
+    target: ThreadIdentity,
+    instance: string,
+  ): Promise<ThreadSnapshot> {
     const thread = await this.claude(target.id);
     const sdk = await claudeSDK();
     const history = await sdk.getSessionMessages(target.id, {
@@ -327,6 +342,7 @@ export function installThreadRoutes(
   const supports = (feature: keyof typeof threadCapabilities) =>
     capabilities()?.includes(threadCapabilities[feature]) === true;
   const history = new ThreadHistory(codex);
+  const saved = new SavedCodex();
   async function liveSnapshot(
     threadID: string,
   ): Promise<ThreadSnapshot | undefined> {
@@ -474,18 +490,22 @@ export function installThreadRoutes(
       }
     }
     const requiresAttach = canSend && supports("writeAttach");
-    const revision = `${instance}:${canSend}:${requiresAttach}`;
-    if (after === `history:${revision}`) {
-      res.json({});
+    if (target.provider === "claude") {
+      res.json(
+        after === `history:${instance}`
+          ? {}
+          : publicUpdate({
+              snapshot: await history.claudeSnapshot(target, instance),
+            }),
+      );
       return;
     }
-    const snapshot = await history.snapshot(
-      target,
-      canSend,
-      revision,
-      requiresAttach,
+    const images = supports("images");
+    const key = `${target.id}:${canSend}:${requiresAttach}:${images}`;
+    const update = await saved.update(key, after, () =>
+      history.codexSnapshot(target.id, canSend, requiresAttach),
     );
-    res.json(publicUpdate({ snapshot }, supports("images")));
+    if (!res.destroyed) res.json(publicUpdate(update, images));
   });
 
   app.get("/api/threads/:provider/:id/history", async (req, res) => {
@@ -773,7 +793,7 @@ export function installThreadRoutes(
       const itemId = viewed[2];
       if (!validId(itemId)) throw notFound();
       const snapshot =
-        owned ?? (await history.snapshot(target, false, instance, false));
+        owned ?? (await history.codexSnapshot(target.id)).snapshot;
       const imageFor = (item: ThreadItem) =>
         item.id === itemId
           ? item.imagePath
@@ -818,7 +838,7 @@ export function installThreadRoutes(
     const snapshot =
       owned ??
       (workspacePreview || workspaceImage
-        ? await history.snapshot(target, false, instance, false)
+        ? (await history.codexSnapshot(target.id)).snapshot
         : undefined);
     const thread = snapshot?.thread ?? (await history.codexSummary(target.id));
     if (workspaceImage && snapshot) {

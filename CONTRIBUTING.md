@@ -513,6 +513,23 @@ For interactive artifacts, choose **Run preview** and exercise the affected cont
 Verify changes to the Swift bridge,
 native window controls, or the native artifact URL scheme in the native client.
 
+### Stress saved thread following
+
+Run `pnpm test` for the history reader and HTTP races and `pnpm test:vision-state`
+for the real WebKit handoff. The renderer check keeps a reference to a running
+animation across live, read-only and live snapshots. Recreating a matching row
+still fails the identity check.
+
+For a manual comparison, open the same long Desktop chat in two Dev viewers.
+In Desktop, start a turn with commentary, several commands and a final table.
+Stay at the bottom in one viewer. In the other, load older messages, expand
+activity and scroll back. Disconnect and reopen one viewer during the turn.
+Compare both with a fresh load after completion. Check item order, a single
+final answer, collapsed activity, retained scroll position in the uninterrupted
+viewer and no enabled Stop button. Expect batches between Codex saves. Repeat
+with an interrupted turn and a quiet command longer than 30 seconds to check
+the activity timeout. Keep Desktop as the only writer throughout.
+
 ## Make changes
 
 Use the [architecture map](docs/architecture.md) to find the owner of the behavior you are changing. Keep lifecycle logic in that owner. In particular, preserve the [window invariants](AGENTS.md#window-architecture) and keep the TypeScript and Swift schemas compatible.

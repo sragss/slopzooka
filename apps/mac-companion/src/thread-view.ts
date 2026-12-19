@@ -17,6 +17,7 @@ import { threadComposerControls } from "./thread-composer-controls.js";
 import { bindThreadDictation } from "./thread-dictation.js";
 import { threadQuestionCard } from "./thread-question-card.js";
 import {
+  runningTurn,
   prependThreadHistory,
   visibleThreadTimeline,
 } from "./thread-timeline.js";
@@ -165,7 +166,7 @@ class ThreadViewer {
   detailsContext?: ThreadContext;
   detailsGeneration = 0;
   readonly id?: string;
-  sentAt?: number;
+  actionVersion = 0;
   refresh?: () => void;
   questionReply?: { questionId: string; answers: string; requestId: string };
 
@@ -207,7 +208,7 @@ class ThreadViewer {
 
   refreshAfterAction() {
     if (!this.active) return;
-    this.sentAt = performance.now();
+    this.actionVersion++;
     this.refresh?.();
   }
 
@@ -1072,8 +1073,7 @@ function approvalNodes(snapshot: ThreadSnapshot, viewing: ThreadViewer): void {
 }
 
 function activeTurn(): ThreadTurn | undefined {
-  const turn = viewer.current?.turns.at(-1);
-  return viewer.current?.busy && turn?.state === "running" ? turn : undefined;
+  return viewer.current?.busy ? runningTurn(viewer.current.turns) : undefined;
 }
 
 const branchRequests = new Map<string, string>();
@@ -1361,7 +1361,7 @@ document.addEventListener("keydown", (event) => {
 function render(snapshot: ThreadSnapshot, reconnecting: boolean): void {
   const { current, historyTurns } = viewer;
   const atEnd = !current || nearEnd();
-  const finished = current?.busy && !snapshot.busy;
+  const finished = runningTurn(current?.turns) && !runningTurn(snapshot.turns);
   const firstRecent =
     current?.turns.findIndex((turn) => turn.id === snapshot.turns[0]?.id) ?? -1;
   if (current && firstRecent > 0) {
@@ -1431,7 +1431,7 @@ function render(snapshot: ThreadSnapshot, reconnecting: boolean): void {
 function renderTimeline(reveal = false): void {
   const { historyTurns, current, historyCursor, loadingHistory } = viewer;
   const timeline = visibleThreadTimeline(historyTurns, current?.turns ?? []);
-  const liveID = activeTurn()?.id;
+  const liveID = runningTurn(current?.turns)?.id;
   order(
     turnList,
     timeline.map((turn) =>
@@ -1531,11 +1531,14 @@ async function watch(viewing: ThreadViewer): Promise<void> {
   let failures = 0;
   while (!signal.aborted) {
     const start = performance.now();
+    const version = viewing.actionVersion;
     try {
       const update = await viewing.request<ThreadUpdate>("snapshot", {
         after: revision,
       });
       if (signal.aborted) return;
+      // An attach or send can succeed while an older history read is in flight.
+      if (version !== viewing.actionVersion) continue;
       viewing.connected = true;
       turnList.removeAttribute("data-stale");
       if (update.snapshot) {
@@ -1558,13 +1561,12 @@ async function watch(viewing: ThreadViewer): Promise<void> {
       if (failures && !detailPanel.hidden) refreshDetails();
       failures = 0;
       const interval = revision.startsWith("history:")
-        ? 4000
+        ? 1500
         : update.snapshot?.busy
           ? 140
           : update.snapshot
             ? 250
             : 1400;
-      if ((viewing.sentAt ?? -1) >= start) continue;
       await new Promise<void>((resolve) => {
         const timer = setTimeout(
           wake,
@@ -1581,6 +1583,7 @@ async function watch(viewing: ThreadViewer): Promise<void> {
       });
     } catch (error) {
       if (signal.aborted) return;
+      if (version !== viewing.actionVersion) continue;
       if (failures === 0 && !viewing.current)
         $("message").textContent = message(error);
       viewing.connected = false;

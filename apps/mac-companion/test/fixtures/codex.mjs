@@ -161,7 +161,8 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
         );
         return;
       }
-      result = { thread };
+      result = { thread: mode === "live" && thread.id === threads[28].id
+        ? { ...thread, path: path.join(home, "external-turn") } : thread };
     }
     if (mode === "live") {
       const lockedThread = message.params?.threadId === threads[28].id;
@@ -243,7 +244,10 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
             text: '::browser-complete{title="Checked the saved page"}',
           }] : [])],
         };
-        result = { data: lockedThread || pinnedThread ? [savedTurn] : [], nextCursor: pinnedThread ? "older-turn" : null };
+        const external = path.join(home, "external-turn");
+        const turn = lockedThread && fs.existsSync(external)
+          ? JSON.parse(fs.readFileSync(external, "utf8")) : savedTurn;
+        result = { data: lockedThread || pinnedThread ? [turn] : [], nextCursor: pinnedThread ? "older-turn" : null };
       }
       if (message.method === "thread/resume") {
         if (lockedThread && !releasedWriter()) {

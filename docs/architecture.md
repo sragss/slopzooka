@@ -281,6 +281,16 @@ its poll, and the runtime has an independent lifetime. The same paired HTTP
 routing works over Local Network and Direct. Updates and controls do not go
 through the terminal stream or a second LAN listener.
 
+The same poll falls back to `saved-codex.ts` when no local writer is attached.
+It checks file metadata from the path supplied by Codex before requesting turns,
+coalesces concurrent reads, and returns a new revision only for a changed snapshot.
+An absent path falls back to a timed refresh. The Mac keeps one idle read-only
+process for up to 15 seconds. Nothing tails or parses the transcript.
+A separate App Server can report an unfinished turn as interrupted. Recent writes
+with no answer or duration allow up to 30 seconds of inferred activity after the
+last write. Long pauses may temporarily look interrupted. This affects only
+presentation. Both sources use the same timeline, keyed rows and animation rules.
+
 The dashboard serves the Threads renderer and the headset bundles those same
 generated assets. `ThreadWindowView.swift` binds the document to its
 gateway-resolved thread and bridges a small set of typed requests to

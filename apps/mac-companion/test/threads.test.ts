@@ -626,6 +626,75 @@ test(
       );
       assert.ok(locked);
       const lockedRoute = `/api/threads/codex/${locked.id}`;
+      const external = path.join(home, "external-turn");
+      const writeExternal = async (text: string, status = "interrupted") =>
+        fs.writeFile(
+          external,
+          JSON.stringify({
+            id: "external",
+            status,
+            startedAt: 1234,
+            items: [
+              { id: "step", type: "agentMessage", phase: "commentary", text },
+              {
+                id: "agent",
+                type: "subAgentActivity",
+                kind: "started",
+                agentThreadId: "child",
+                agentPath: "/root/review",
+              },
+              {
+                id: "wait",
+                type: "collabAgentToolCall",
+                tool: "wait",
+                receiverThreadIds: ["child"],
+                status: "inProgress",
+              },
+            ],
+          }),
+        );
+      const follow = async (after = ""): Promise<ThreadUpdate> =>
+        (
+          await first.request(
+            lockedRoute + "?after=" + encodeURIComponent(after),
+          )
+        ).json();
+      await writeExternal("Step one");
+      const savedInitial = (await follow()).snapshot!;
+      assert.equal(savedInitial.turns.at(-1)?.state, "running");
+      assert.equal(
+        savedInitial.turns.at(-1)?.items.at(-1)?.activeLabel,
+        "Waiting for Review",
+      );
+      assert.equal(savedInitial.busy, false);
+      assert.equal(savedInitial.canSend, false);
+      assert.ok(savedInitial.revision.length <= 100);
+      assert.ok(!JSON.stringify(savedInitial).includes(external));
+      const callsFile = path.join(home, "calls.jsonl");
+      const before = await fs.readFile(callsFile, "utf8");
+      for (let i = 0; i < 10; i++)
+        assert.deepEqual(await follow(savedInitial.revision), {});
+      assert.equal(await fs.readFile(callsFile, "utf8"), before);
+      await writeExternal("Step two");
+      const viewers = await Promise.all(
+        Array.from({ length: 12 }, () => follow(savedInitial.revision)),
+      );
+      const next = viewers[0]!.snapshot!;
+      for (const update of viewers) assert.deepEqual(update.snapshot, next);
+      assert.equal(next.turns[0]?.items[0]?.text, "Step two");
+      await writeExternal("Step two", "completed");
+      const final = (await follow(next.revision)).snapshot!;
+      assert.equal(final.turns[0]?.state, "completed");
+      assert.equal(
+        final.turns.at(-1)?.items.at(-1)?.agent?.status,
+        "interrupted",
+      );
+      assert.equal(final.canSend, false);
+      assert.doesNotMatch(
+        (await fs.readFile(callsFile, "utf8")).slice(before.length),
+        /thread\/resume|turn\/start|thread\/unsubscribe/,
+      );
+      await fs.unlink(external);
       const lockedReply = await first.request(lockedRoute + "/attach", {});
       assert.equal(lockedReply.status, 409);
       assert.match(

@@ -120,7 +120,12 @@ watch alongside the headset. Activity can be expanded and running turns survive
 closing or reconnecting a viewer. Threads use your selected Local Network or
 Direct connection.
 
-Open a saved Codex thread to browse its transcript. Use **Enable Writing** to
+Leave a saved Codex thread open to follow it while Desktop or a terminal
+writes. New activity appears in batches as Codex saves it. Scroll up to read
+at your own pace or jump to the bottom to follow along. **Saved history**
+stays read-only even when a progress indicator is moving.
+
+Use **Enable Writing** to
 continue the original when its writer is available. If Codex Desktop or a
 terminal holds it, use **Branch Chat** above the composer to continue the saved
 history in a new live thread. To isolate the files too, choose **Branch in

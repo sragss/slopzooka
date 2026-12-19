@@ -15,6 +15,7 @@ import {
   validThreadImageId,
 } from "../../../packages/protocol/src/threads.js";
 import {
+  type CodexConnection,
   CodexResponseTooLarge,
   entries,
   object,
@@ -412,19 +413,31 @@ export function codexItem(
 export function codexTurn(
   row: RpcObject,
   agentNames = new Map<string, string>(),
+  recentActivity = false,
 ): ThreadTurn | undefined {
   const id = string(row.id);
   if (!id) return;
   const items = entries(row.items);
   for (const item of items) rememberAgent(agentNames, item);
+  // A separate App Server reconstructs unfinished turns as interrupted.
+  // Decide before projecting items so agent waits and their turn agree.
+  const running =
+    row.status === "inProgress" ||
+    (recentActivity &&
+      row.status === "interrupted" &&
+      typeof row.startedAt === "number" &&
+      row.durationMs == null &&
+      row.completedAt == null &&
+      !items.some(
+        (item) => item.type === "agentMessage" && item.phase !== "commentary",
+      ));
   return {
     id,
-    state:
-      row.status === "inProgress"
-        ? "running"
-        : row.status === "interrupted" || row.status === "failed"
-          ? row.status
-          : "completed",
+    state: running
+      ? "running"
+      : row.status === "interrupted" || row.status === "failed"
+        ? row.status
+        : "completed",
     ...(typeof row.startedAt === "number" && Number.isFinite(row.startedAt)
       ? { startedAt: row.startedAt * 1000 }
       : {}),
@@ -435,7 +448,7 @@ export function codexTurn(
       (item) =>
         codexItem(
           item,
-          item.type === "collabAgentToolCall" && row.status !== "inProgress",
+          item.type === "collabAgentToolCall" && !running,
           undefined,
           undefined,
           agentNames,
@@ -448,10 +461,18 @@ export function codexTurn(
 export async function readCodexTurns(
   codex: CodexThreads,
   threadId: string,
-  agentNames = new Map<string, string>(),
+  {
+    agentNames = new Map<string, string>(),
+    reader,
+    activeUntil = 0,
+  }: {
+    agentNames?: Map<string, string>;
+    reader?: CodexConnection;
+    activeUntil?: number;
+  } = {},
 ): Promise<{ turns: ThreadTurn[]; hasOlderTurns: boolean }> {
-  const read = (itemsView: "full" | "summary") =>
-    codex.withReader(async (rpc) => {
+  const read =
+    (itemsView: "full" | "summary") => async (rpc: CodexConnection) => {
       const result = await rpc.request("thread/turns/list", {
         threadId,
         limit: codexRecentHistoryLimit,
@@ -461,15 +482,19 @@ export async function readCodexTurns(
       const turns = entries(result.data)
         .reverse()
         .flatMap(
-          (row) =>
+          (row, index, rows) =>
             codexTurn(
               { ...row, itemsView: row.itemsView ?? itemsView },
               agentNames,
+              index === rows.length - 1 && activeUntil > Date.now(),
             ) ?? [],
         );
       return { turns, hasOlderTurns: !!string(result.nextCursor) };
-    });
-  return read("full").catch(() => read("summary"));
+    };
+  const full = read("full");
+  return (reader ? full(reader) : codex.withReader(full)).catch(() =>
+    codex.withReader(read("summary")),
+  );
 }
 
 export async function readCodexHistoryPage(

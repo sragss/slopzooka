@@ -1,3 +1,4 @@
+import { runningTurn } from "./thread-timeline.js";
 import type {
   ThreadContext,
   ThreadImage,
@@ -136,7 +137,7 @@ export function threadDetails(
       }
     }
 
-    const live = snapshot.busy ? snapshot.turns.at(-1) : undefined;
+    const live = runningTurn(snapshot.turns);
     const activity: Row[] = [];
     for (const turn of snapshot.turns) {
       for (const item of turn.items) {
