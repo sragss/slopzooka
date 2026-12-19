@@ -144,7 +144,9 @@ final class VoiceFlow {
                 encoder.setBytes(&pulse, length: MemoryLayout<SIMD4<Float>>.stride, index: 5)
                 encoder.setBytes(&lag, length: MemoryLayout<SIMD4<Float>>.stride, index: 6)
             }
-            var rotation = basis.transpose * frame.plasmaRotation
+            var rotation = volume == nil
+                ? basis.transpose * frame.handRotation * basis
+                : basis.transpose * frame.plasmaRotation
             encoder.setBytes(&rotation, length: MemoryLayout<simd_float3x3>.stride, index: 3)
             encoder.setBytes(&clock, length: MemoryLayout<SIMD4<Float>>.stride, index: 2)
         }

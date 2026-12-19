@@ -27,6 +27,7 @@ struct VoiceEffectFrame {
     var windowNormal: SIMD3<Float> = [0, 0, 1]
     var plasmaBasis = matrix_identity_float3x3
     var plasmaDistance: Float?
+    var handRotation = matrix_identity_float3x3
     var plasmaRotation = matrix_identity_float3x3
     static func eclipseSpin(_ time: Float) -> simd_float3x3 {
         let axis = simd_normalize(SIMD3<Float>(-0.36, 0.85, 0.31))
@@ -1012,6 +1013,49 @@ struct VoiceStrings {
     }
 }
 
+/// Measure twist from the grip at pickup. The two pads coincide in a
+/// pinch, so use the middle joints to define the plane of the fingers.
+struct VoiceGripTurn {
+    private var reference: simd_quatf?
+    private var fingerStart: simd_quatf?
+    private var local = simd_quatf(real: 1, imag: .zero)
+    private var previous: TimeInterval?
+    private(set) var rotation = simd_quatf(real: 1, imag: .zero)
+
+    static func fingers(index: SIMD3<Float>, thumb: SIMD3<Float>) -> simd_quatf? {
+        let forward = (index + thumb) * 0.5
+        let normal = simd_cross(index - thumb, forward)
+        guard simd_length(forward) > 0.025, simd_length(normal) > 0.0006 else { return nil }
+        let y = simd_normalize(forward)
+        let z = simd_normalize(normal)
+        return simd_quatf(float3x3(columns: (simd_cross(y, z), y, z)))
+    }
+
+    mutating func update(hand: simd_quatf?, fingers: simd_quatf?, held: Bool, time: TimeInterval) {
+        guard held else { reference = nil; previous = nil; return }
+        guard let hand else { return }
+        let dt = Float(min(0.05, max(0, time - (previous ?? time))))
+        previous = time
+        if reference == nil {
+            local = simd_quatf(real: 1, imag: .zero)
+            fingerStart = fingers
+            reference = hand.inverse * rotation
+        } else if let fingers {
+            // A late first finger sample establishes neutral without a snap.
+            if let fingerStart {
+                let delta = fingers * fingerStart.inverse
+                if abs(simd_dot(local.vector, delta.vector)) > 0.55 {
+                    local = simd_slerp(local, delta, 1 - exp(-dt * 24))
+                }
+            } else {
+                fingerStart = fingers
+            }
+        }
+        guard let reference else { return }
+        rotation = simd_normalize(simd_slerp(rotation, hand * local * reference, 1 - exp(-dt * 42)))
+    }
+}
+
 enum Wrist: String, CaseIterable { case left, right }
 enum WristPlacement: String, CaseIterable { case inner = "Inner", outer = "Outer", floating = "Float" }
 
@@ -1073,12 +1117,26 @@ struct WristFollow {
     private var lastSeen: TimeInterval = 0
     private var lastTime: TimeInterval = 0
     private var following = false
+    private var steadyWrist: SIMD3<Float>?
 
     /// Smooth only the mounting offset and facing. Never filter a world
     /// translation across a window presentation or a change of tracking origin.
     mutating func mounted(_ sample: WristPose, hand: Wrist, placement: WristPlacement,
                           parentFromRoom: float4x4, parentFromHand: float4x4,
                           time: TimeInterval) -> float4x4? {
+        // Reject tiny joint vibrations, especially when a second hand
+        // occludes the wrist. Never carry a room-origin jump into the anchor.
+        let dt = Float(max(0, time - lastTime))
+        let gap = simd_distance(steadyWrist ?? sample.wrist, sample.wrist)
+        let wrist: SIMD3<Float>
+        if let steadyWrist, dt < 0.1, gap < 0.020 {
+            let speed = 12 + 88 * simd_smoothstep(0.002, 0.015, gap)
+            let residual = (steadyWrist - sample.wrist) * exp(-dt * speed)
+            wrist = sample.wrist + residual * min(1, 0.005 / max(gap, 0.00001))
+        } else {
+            wrist = sample.wrist
+        }
+        steadyWrist = wrist
         var offset = sample.mount(hand: hand, placement: placement, visible: pose != nil)
         if var next = offset {
             next.columns.3 -= SIMD4(sample.wrist, 0)
@@ -1089,23 +1147,29 @@ struct WristFollow {
         var basis = parentFromRoom
         // Only the same local wrist point used by the skeleton supplies position.
         basis.columns.3 = parentFromHand.columns.3
-        return basis * pose
+        var result = basis * pose
+        result.columns.3 += basis * SIMD4(wrist - sample.wrist, 0)
+        return result
     }
 
     mutating func update(_ sample: simd_float4x4?, time: TimeInterval) {
         defer { lastTime = time }
         guard let sample else {
-            if time - lastSeen > 0.16 { pose = nil; following = false }
+            if time - lastSeen > 0.16 { pose = nil; steadyWrist = nil; following = false }
             return
         }
         lastSeen = time
         guard let prior = pose, time - lastTime < 0.2 else { pose = sample; return }
         let delta = simd_distance(prior.columns.3, sample.columns.3)
         if delta > 0.18 { pose = sample; following = false; return }
-        if delta > 0.026 { following = true }
-        if delta < 0.004 { following = false }
-        let t = 1 - exp(-Float(max(0, time - lastTime)) * 23)
-        var result = simd_float4x4(simd_slerp(simd_quatf(prior), simd_quatf(sample), t))
+        if delta > 0.011 { following = true }
+        if delta < 0.002 { following = false }
+        let dt = Float(max(0, time - lastTime))
+        let t = 1 - exp(-dt * (16 + 8 * simd_smoothstep(0.003, 0.030, delta)))
+        let a = simd_quatf(prior), b = simd_quatf(sample)
+        let angle = 2 * acos(min(1, abs(simd_dot(a.vector, b.vector))))
+        let turn = 1 - exp(-dt * (10 + 24 * simd_smoothstep(0.03, 0.25, angle)))
+        var result = simd_float4x4(simd_slerp(a, b, turn))
         result.columns.3 = following ? prior.columns.3 + (sample.columns.3 - prior.columns.3) * t : prior.columns.3
         pose = result
     }

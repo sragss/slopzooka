@@ -87,7 +87,7 @@ struct VoiceShowcase: View {
                 if canHold {
                     Color.clear
                         .contentShape(AppCorners.surface)
-                        .modifier(VoicePinchHold(id: LabModel.terminalID, mode: .terminal, voice: voice))
+                        .modifier(VoicePinchHold(id: LabModel.terminalID, mode: .terminal, hints: [], voice: voice))
                         .accessibilityLabel("Pinch and hold to practice with simulated speech")
                 }
                 VStack(spacing: compact ? 8 : 18) {

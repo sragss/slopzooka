@@ -154,6 +154,20 @@ final class VoiceMagicSpace {
         #endif
     }
 
+    func turnGrip(_ turn: inout VoiceGripTurn, held: Bool, time: TimeInterval) {
+        let sample = pinch.hand.flatMap { $0 == .left ? leftSample : rightSample }
+        var fingers: simd_quatf?
+        if let skeleton = sample?.skeleton {
+            let index = skeleton.joint(.indexFingerIntermediateTip)
+            let thumb = skeleton.joint(.thumbIntermediateTip)
+            if index.isTracked && thumb.isTracked {
+                fingers = VoiceGripTurn.fingers(index: index.anchorFromJointTransform.columns.3.xyz,
+                                                thumb: thumb.anchorFromJointTransform.columns.3.xyz)
+            }
+        }
+        turn.update(hand: sample.map { simd_quatf($0.transform) }, fingers: fingers, held: held, time: time)
+    }
+
     func fingertips(relativeTo terminal: float4x4, eclipse: Bool) -> (position: SIMD3<Float>, grip: EclipseGrip?)? {
         #if TERMINAL_LAB
         if let point = simulatedPinch?(ProcessInfo.processInfo.systemUptime) {
@@ -420,6 +434,7 @@ final class VoiceEffectRenderer {
     let root = Entity()
     var enabled = false
     private var flight = VoiceFlight()
+    private var gripTurn = VoiceGripTurn()
     private var viewpoint = PlasmaViewpoint()
     private var plasmaClock = PlasmaClock()
     private var gather = SolarGather()
@@ -481,6 +496,7 @@ final class VoiceEffectRenderer {
         root.isEnabled = false
         for layer in layers { layer.reset() }
         flight = VoiceFlight()
+        gripTurn = VoiceGripTurn()
         viewpoint = PlasmaViewpoint()
         plasmaClock = PlasmaClock()
         gather = SolarGather()
@@ -511,6 +527,7 @@ final class VoiceEffectRenderer {
         }
         let time = ProcessInfo.processInfo.systemUptime
         let held = voice.heldTargetID == id
+        space.turnGrip(&gripTurn, held: held, time: time)
         let normal = simd_normalize(transform.columns.2.xyz)
         // The last 35 mm belong to the window's ripple. Leave room for the
         // thickness of the stream and the raised terminal controls.
@@ -566,6 +583,7 @@ final class VoiceEffectRenderer {
         var frame = VoiceEffectFrame(position: position, destination: destination,
             right: simd_normalize(transform.columns.0.xyz), time: time, energy: energy, progress: progress, held: held)
         frame.windowNormal = normal
+        frame.handRotation = float3x3(gripTurn.rotation)
         if let renderer = settings?.renderer, VoiceRenderer.volumes.contains(renderer) {
             frame.solarPull = flight.solarPull
             frame.solarCoast = flight.solarCoast
@@ -594,6 +612,7 @@ final class VoiceEffectRenderer {
             #endif
             plasmaClock.advance(&frame)
             if spin { frame.plasmaRotation = VoiceEffectFrame.eclipseSpin(frame.plasmaTime) }
+            frame.plasmaRotation = frame.handRotation * frame.plasmaRotation
             if forming { gather.advance(&frame) }
             if solar { inertia.advance(&frame) }
             frame.clearWindow()
@@ -632,6 +651,20 @@ extension VoiceComet: VoiceEffectRendering {}
 extension VoiceFireflies: VoiceEffectRendering {}
 extension VoiceResonance: VoiceEffectRendering {}
 
+/// Three tapering sparks give a perfectly round classic core a readable roll.
+@MainActor
+func addGripSparks(to core: Entity, radius: Float) {
+    let material = UnlitMaterial(color: .white, applyPostProcessToneMap: false)
+    let sphere = MeshResource.generateSphere(radius: radius * 0.13)
+    for i in 0..<3 {
+        let spark = ModelEntity(mesh: sphere, materials: [material])
+        let angle = 0.7 + Float(i) * 0.26
+        spark.position = SIMD3(cos(angle), sin(angle), 0.32 - Float(i) * 0.21) * radius * 1.45
+        spark.scale = .init(repeating: 1 - 0.24 * Float(i))
+        core.addChild(spark)
+    }
+}
+
 @MainActor
 private final class VoiceGlow: VoiceEffectRendering {
     let root = Entity()
@@ -641,6 +674,7 @@ private final class VoiceGlow: VoiceEffectRendering {
         let material = UnlitMaterial(color: .white, applyPostProcessToneMap: false)
         let core = ModelEntity(mesh: .generateSphere(radius: 0.008), materials: [material])
         root.addChild(core)
+        addGripSparks(to: root, radius: 0.014)
         for (radius, opacity) in [(0.014, 0.52), (0.021, 0.24), (0.03, 0.10)] {
             var glow = UnlitMaterial(color: .cyan)
             glow.blending = .transparent(opacity: .init(floatLiteral: Float(opacity)))
@@ -656,6 +690,7 @@ private final class VoiceGlow: VoiceEffectRendering {
 
     func update(_ frame: VoiceEffectFrame) {
         root.position = frame.position
+        root.orientation = simd_quatf(frame.handRotation)
         root.scale = SIMD3(repeating: 0.68 + 0.5 * frame.energy)
         if frame.progress > 0 && frame.progress < 1 {
             if !trail.components.has(ParticleEmitterComponent.self) {

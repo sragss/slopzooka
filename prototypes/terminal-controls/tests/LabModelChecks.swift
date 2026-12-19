@@ -103,7 +103,33 @@ struct LabModelChecks {
         precondition(simd_distance(centered.alignedRoomFromHand.columns.3, index.columns.3) < 0.00001)
     }
 
+    static func checkGripRotation() {
+        let identity = simd_quatf(real: 1, imag: .zero)
+        let start = simd_quatf(angle: 0.63, axis: [1, 0, 0])
+        let roll = simd_quatf(angle: 1.1, axis: [0, 0, 1])
+        let grip = VoiceGripTurn.fingers(index: [0.018, 0.09, 0], thumb: [-0.018, 0.09, 0])!
+        precondition(VoiceGripTurn.fingers(index: .zero, thumb: .zero) == nil)
+        for fps in [60, 90, 120] {
+            var turn = VoiceGripTurn()
+            turn.update(hand: start, fingers: grip, held: true, time: 0)
+            precondition(turn.rotation.angle < 0.001)
+            for i in 1...fps {
+                turn.update(hand: roll * start, fingers: nil, held: true, time: Double(i) / Double(fps))
+            }
+            precondition(abs(simd_dot(turn.rotation.vector, roll.vector)) > 0.9999)
+            let end = turn.rotation
+            turn.update(hand: nil, fingers: nil, held: false, time: 1.1)
+            turn.update(hand: identity, fingers: grip, held: true, time: 1.2)
+            precondition(abs(simd_dot(turn.rotation.vector, end.vector)) > 0.9999)
+            for i in 1...fps {
+                turn.update(hand: identity, fingers: roll * grip, held: true, time: 1.2 + Double(i) / Double(fps))
+            }
+            precondition(abs(simd_dot(turn.rotation.vector, (roll * end).vector)) > 0.9999)
+        }
+    }
+
     static func checkWrist() {
+        checkGripRotation()
         checkHandFrame()
         for hand in [Wrist.left, .right] {
             let sign: Float = hand == .left ? -1 : 1
@@ -120,6 +146,14 @@ struct LabModelChecks {
             var parentFromRoom = float4x4(simd_quatf(angle: 0.6, axis: [0, 0, 1]))
             let initial = mounted.mounted(pose, hand: hand, placement: .inner,
                                           parentFromRoom: parentFromRoom, parentFromHand: parentFromHand, time: 0)!
+            var vibration = mounted
+            var wobble = pose
+            wobble.wrist.x += 0.002
+            var noisyHand = parentFromHand
+            noisyHand.columns.3 += parentFromRoom * SIMD4<Float>(0.002, 0, 0, 0)
+            let damped = vibration.mounted(wobble, hand: hand, placement: .inner,
+                                           parentFromRoom: parentFromRoom, parentFromHand: noisyHand, time: 0.011)!
+            precondition(simd_distance(initial.columns.3, damped.columns.3) < 0.0006)
             let shift = SIMD3<Float>(0.0762 * sign, 0.02, 0.05)
             var shifted = pose
             shifted.viewer += shift

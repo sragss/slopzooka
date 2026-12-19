@@ -32,6 +32,7 @@ final class VoiceComet {
         root.addChild(ribbon)
         guard drawHead else { reset(); return }
         root.addChild(head)
+        addGripSparks(to: head, radius: 0.012)
         for (radius, material) in [(0.009, Self.light(.white)), (0.014, Self.light(pink, opacity: 0.52)),
                                    (0.023, Self.light(violet, opacity: 0.24))] {
             head.addChild(ModelEntity(mesh: .generateSphere(radius: Float(radius)), materials: [material]))
@@ -65,6 +66,7 @@ final class VoiceComet {
             for i in points.indices { points[i] = tip }
         }
         head.position = tip
+        head.orientation = simd_quatf(frame.handRotation)
         head.scale = SIMD3(repeating: 0.8 + frame.energy * 0.52)
         head.isEnabled = true
         guard let mesh else { return }

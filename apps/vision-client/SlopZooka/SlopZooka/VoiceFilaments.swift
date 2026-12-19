@@ -85,6 +85,7 @@ final class VoiceFilaments {
         }
         let stretch = min(1, distance / 0.105)
         let inverse = basis.transpose
+        let turn = inverse * frame.handRotation * basis
         mesh.replaceUnsafeMutableBytes(bufferIndex: 0) { bytes in
             let vertices = bytes.bindMemory(to: SIMD3<Float>.self)
             for strand in 0..<Self.strandCount {
@@ -116,6 +117,7 @@ final class VoiceFilaments {
                         let r = radius * (1.03 + 0.13 * sin(seed + phase))
                         curve[i] = [r * cos(angle), r * sin(angle) * 0.85, r * tilt * sin(angle + seed)]
                     }
+                    if !trailing { curve[i] = turn * curve[i] }
                 }
                 let width: Float = lane == 0 ? 0.011 : 0.006
                 writeStrand(strand, halfWidth: width * close * (trailing ? stretch : 1), to: vertices)

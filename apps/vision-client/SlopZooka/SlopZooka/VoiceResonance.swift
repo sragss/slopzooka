@@ -20,7 +20,10 @@ final class VoiceResonance {
         let sphere = MeshResource.generateSphere(radius: 1)
         pick = drawPick ? ModelEntity(mesh: sphere, materials: [light]) : nil
         receiver = ModelEntity(mesh: sphere, materials: [light])
-        if let pick { root.addChild(pick) }
+        if let pick {
+            root.addChild(pick)
+            addGripSparks(to: pick, radius: 1)
+        }
         root.addChild(bridge)
         bridge.addChild(receiver)
         strings = try? LowLevelInstanceData(instanceCount: 3 * (VoiceWaveHistory.count - 1))
@@ -53,6 +56,7 @@ final class VoiceResonance {
         let length = simd_distance(frame.destination, frame.position)
         let open = simd_smoothstep(0.025, 0.14, length)
         pick?.position = frame.position
+        pick?.orientation = simd_quatf(frame.handRotation)
         pick?.scale = .init(repeating: (0.009 + 0.005 * motion.wave.level) * (1 - frame.progress))
         bridge.isEnabled = open > 0
         guard bridge.isEnabled else { return }

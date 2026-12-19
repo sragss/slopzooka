@@ -229,8 +229,9 @@ kernel void slzVoiceFlow(device Flow::Vertex *mesh [[buffer(0)]],
         float width = spray ? 0.24f : 0.115f;
         p = base + width*(curl + 0.34f*folds);
         p.y = p.y*0.74f + 0.24f*p.x*cos(0.63f*time);
-        p = (offset + p*radius) * (1 - arrival);
-        float2 tangent = float2(-circle.y, circle.x) + 0.24f * curl.xy;
+        // Rotate the circulating material, leaving the historical path in place.
+        p = (offset + (rotation * p)*radius) * (1 - arrival);
+        float2 tangent = (rotation * float3(float2(-circle.y, circle.x) + 0.24f * curl.xy, 0)).xy;
         if (wake) tangent += (sampleWake(path, delay+0.04f).xy - history.xy) * 155;
         axis = tangent * rsqrt(max(dot(tangent,tangent), 0.0001f));
         float flare = pow(0.5f+0.5f*cos(random.z*28 + time*4), 6.0f);

@@ -64,7 +64,7 @@ final class VoiceFireflies {
                 let offset = SIMD3<Float>(cos(angle), 0.55 + 0.83 * sin(angle * 1.6),
                                           0.65 * sin(angle)) * radius
                 let chase = snap ? 1 : 1 - exp(-dt * (21 - 15 * rank))
-                let next = frame.position + offset
+                let next = frame.position + frame.handRotation * offset
                 position = index == 0 ? frame.position : fly.body.position + (next - fly.body.position) * chase
                 if index > 0 { size *= min(1, max(0, (age - 0.36 * rank) * 6)) }
             } else {

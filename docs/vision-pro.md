@@ -330,7 +330,7 @@ Terminal delivery gives a silent connection four seconds per attempt and retries
 
 Select **Immersive** beside the Mac connection in Launcher to enter from any tab. Select **Exit Immersive** in the same spot to leave. In a narrow window, look for the headset icon. Choose your wrist in **Settings → Immersive workspace**. Your room and SlopZooka windows stay visible. Other apps are hidden until you exit. Immersion starts off each launch.
 
-Allow hand tracking, then raise your selected wrist and turn your palm toward you. Look at **Launcher** or a recent terminal and pinch with either hand. You can also touch a button directly. With hand tracking enabled, the menu follows the same hand anchor as the skeleton while you press. The button you first pinched keeps the gesture until you release. Lower your arm or turn it away to hide the menu.
+Allow hand tracking, then raise your selected wrist and turn your palm toward you. Look at **Launcher** or a recent terminal and pinch with either hand. You can also touch a button directly. With hand tracking enabled, the menu follows the same hand anchor as the skeleton while you press. Small movements are damped to keep the buttons steady while you poke. The button you first pinched keeps the gesture until you release. Lower your arm or turn it away to hide the menu.
 
 Choose **Position** to change how the controls sit on your arm.
 
@@ -348,7 +348,7 @@ These are ARKit estimates. You can see them in a developer recording even when t
 
 ### Voice Magic
 
-Enable **Voice Magic** in the same section and allow hand tracking. Between holds, tap the tile showing your effect and particles on your wrist. Use the arrows to switch **Effect** and **Particles** independently. Tap the tile again to return to recent terminals. SlopZooka remembers both choices.
+Enable **Voice Magic** in the same section and allow hand tracking. While holding the mic, roll your wrist or twist your pinch to turn the orb. Its light keeps that angle through release. The waveform stays connected to the window. Between holds, tap the tile showing your effect and particles on your wrist. Use the arrows to switch **Effect** and **Particles** independently. Tap the tile again to return to recent terminals. SlopZooka remembers both choices.
 
 In **SlopZooka Dev**, the first Orb starts with **Plasma → Star → Solar → Eclipse → Opal**. A Dev update keeps your previous choices. Use a scratch terminal with a blank editor open for your first try. The mic sends real input with Return after two seconds. Tap **×** during the countdown to discard it.
 
