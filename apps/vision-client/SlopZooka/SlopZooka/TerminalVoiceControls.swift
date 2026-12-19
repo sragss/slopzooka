@@ -6,6 +6,7 @@ struct TerminalVoiceButton: View {
     let id: String
     let isAvailable: Bool
     var mode: TerminalVoiceController.Mode = .terminal
+    var hints: [String] = []
     @EnvironmentObject private var voice: TerminalVoiceController
     @State private var showingPendingDraft = false
 
@@ -29,11 +30,11 @@ struct TerminalVoiceButton: View {
                 }
             } else {
                 VoiceInputButton(voice: voice, id: id, label: "Hold to dictate") {}
-                    .modifier(VoicePinchHold(id: id, mode: mode, voice: voice))
+                    .modifier(VoicePinchHold(id: id, mode: mode, hints: hints, voice: voice))
                     .accessibilityHint("Hold to speak. Release to send in two seconds. Hold again to add more, or tap close to cancel.")
                     .accessibilityAction {
                         if voice.heldTargetID == id { voice.endHold(id) }
-                        else { voice.beginHold(id, mode: mode) }
+                        else { voice.beginHold(id, mode: mode, hints: hints) }
                     }
                     .opacity(canHold ? 1 : 0.45)
                     .disabled(!canHold || voice.isSubmitting || voice.needsRetry)
@@ -47,6 +48,7 @@ struct TerminalVoiceButton: View {
 private struct VoicePinchHold: ViewModifier {
     let id: String
     let mode: TerminalVoiceController.Mode
+    let hints: [String]
     let voice: TerminalVoiceController
     @State private var owner: SpatialEventCollection.Event.ID?
     @GestureState private var tracking = false
@@ -58,7 +60,7 @@ private struct VoicePinchHold: ViewModifier {
                 .onChanged { events in
                     if owner == nil, let first = events.first(where: { $0.phase == .active }) {
                         owner = first.id
-                        voice.beginHold(id, mode: mode)
+                        voice.beginHold(id, mode: mode, hints: hints)
                     }
                     finish(events)
                 }
@@ -209,6 +211,7 @@ struct TerminalVoiceOverlay: ViewModifier {
     let isAvailable: Bool
     let canRename: Bool
     var mode: TerminalVoiceController.Mode = .terminal
+    var hints: [String] = []
     @EnvironmentObject private var voice: TerminalVoiceController
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -253,7 +256,7 @@ struct TerminalVoiceOverlay: ViewModifier {
                         VoiceDraftCancelButton(isVisible: canCancel) {
                             if canCancel { voice.cancelWindowDraft(id, mode: mode) }
                         }
-                        TerminalVoiceButton(id: id, isAvailable: isAvailable, mode: mode)
+                        TerminalVoiceButton(id: id, isAvailable: isAvailable, mode: mode, hints: hints)
                             #if TERMINAL_LAB && targetEnvironment(simulator)
                             .environment(\.labVoiceTarget, "mic")
                             #endif

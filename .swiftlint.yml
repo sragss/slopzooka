@@ -8,6 +8,7 @@ included:
   - apps/mac-menu/Sources
   - apps/vision-client/SlopZooka/SlopZooka
   - apps/voice-ux-demo/VoicePlayground
+  - apps/dictation-lab/Sources
   - prototypes/terminal-controls/TerminalLab
   - prototypes/terminal-controls/LauncherLab
 

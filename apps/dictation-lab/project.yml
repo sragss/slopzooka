@@ -1,0 +1,36 @@
+name: DictationLab
+options:
+  deploymentTarget:
+    visionOS: "26.2"
+targets:
+  DictationLab:
+    type: application
+    platform: visionOS
+    sources:
+      - Sources
+      - ../shared/AppCorners.swift
+      - ../shared/Diagnostics.swift
+      - ../shared/NativeLogFile.swift
+      - ../voice-ux-demo/VoicePlayground/Assets.xcassets
+      - path: .build/model.bin
+        buildPhase: resources
+      - path: .build/parakeet.bin
+        buildPhase: resources
+    dependencies:
+      - framework: .build/build-apple/whisper.xcframework
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.samragsdale.SlopZooka.DictationLab
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Dictation Lab
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Record one take for three offline transcriptions.
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Compare Apple on-device dictation with two local models.
+        INFOPLIST_FILE: Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: "6.0"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) DICTATION_LAB
+        TARGETED_DEVICE_FAMILY: 7
+        CODE_SIGN_STYLE: Automatic
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: "1.0"

@@ -216,6 +216,12 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
                 0
                 """)
                 try await check("document.querySelector('#model-title').textContent === 'Fixture Model' && document.querySelector('#effort-title').textContent === 'High'")
+                for _ in 0..<100 where !dictationHints.contains("Fixture Model") {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                precondition(["Fixture Model", "fixture", "main", "release"].allSatisfy { term in
+                    dictationHints.contains { $0.lowercased() == term.lowercased() }
+                }, "The native microphone needs the selected model, repository, branch and thread title terms")
                 try await check("document.querySelector('#dictate').hidden && document.body.hasAttribute('data-native-voice')")
                 let centered = """
                 (() => {

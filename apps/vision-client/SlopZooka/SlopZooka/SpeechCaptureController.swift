@@ -11,6 +11,8 @@ final class SpeechCaptureController: SpeechCapturing {
     var onAudioLevels: (() -> Void)?
     var onUpdate: (() -> Void)?
     private var finishOnPause = true
+    private var hints: [String] = []
+    func setVocabulary(_ terms: [String]) { hints = terms }
 
     private let worker = SpeechCaptureWorker { AudioSpeechSession(attempt: $0, emit: $1) }
     private let log = AppLog("speech-capture")
@@ -44,7 +46,7 @@ final class SpeechCaptureController: SpeechCapturing {
             guard captureID == id else { return }
             endpoint = SpeechEndpoint()
             segment = SpeechRecognitionSegment()
-            let attempt = SpeechCaptureAttempt()
+            let attempt = SpeechCaptureAttempt(hints: hints)
             self.attempt = attempt
             try await log.operation("capture.start") {
                 try await worker.start(attempt: attempt) { [weak self] event in
@@ -246,6 +248,7 @@ nonisolated private final class AudioSpeechSession: NSObject, SpeechCaptureSessi
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+        if request.requiresOnDeviceRecognition { request.contextualStrings = attempt.hints }
         let audio = AVAudioSession.sharedInstance()
         try audio.setCategory(.playAndRecord, mode: .measurement, options: [.duckOthers])
         let preferredBufferAccepted = (try? audio.setPreferredIOBufferDuration(0.01)) != nil

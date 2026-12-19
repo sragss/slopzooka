@@ -15,6 +15,7 @@ class ThreadRendererFixture: NSObject, WKScriptMessageHandlerWithReply {
     var unavailable = false
     var saved = false
     var provider = "codex"
+    var dictationHints: [String] = []
     var sentOptions: [String: String]?
     var questions: [[String: Any]] = [
         ["id": "choice", "title": "How should older messages load?",
@@ -51,6 +52,11 @@ class ThreadRendererFixture: NSObject, WKScriptMessageHandlerWithReply {
         seen.append((action, body["text"] ?? body["turnId"] ?? body["after"] ?? body["id"] ?? body["name"] ?? ""))
         if action == "composer-draft" {
             replyHandler("null", nil)
+            return
+        }
+        if action == "dictation-hints", let terms = body["terms"] {
+            dictationHints = (try? JSONDecoder().decode([String].self, from: Data(terms.utf8))) ?? []
+            replyHandler("{}", nil)
             return
         }
         if action == "models" {

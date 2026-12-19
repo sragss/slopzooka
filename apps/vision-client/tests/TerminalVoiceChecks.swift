@@ -9,6 +9,8 @@ private final class FakeSpeechCapture: SpeechCapturing {
     var onAudioLevels: (() -> Void)?
     var onUpdate: (() -> Void)?
     var onFinished: (() -> Void)?
+    var vocabulary: [String] = []
+    func setVocabulary(_ terms: [String]) { vocabulary = terms }
     var starts = 0
     var completedStarts = 0
     var finishOnPause = true
@@ -53,6 +55,23 @@ private final class FakeSpeechCapture: SpeechCapturing {
 struct TerminalVoiceChecks {
     @MainActor
     static func main() async {
+        let scopedCapture = FakeSpeechCapture()
+        let scoped = TerminalVoiceController(capture: scopedCapture, isAvailable: { _, _ in true },
+            rename: { _, _, _ in }, deliver: { _ in })
+        scoped.beginHold("thread", mode: .thread, hints: ["GPT-6.3 Astra", "WindowGateway"])
+        await until { scopedCapture.state == .listening }
+        scoped.beginHold("other", mode: .thread, hints: ["Unrelated"])
+        precondition(scopedCapture.vocabulary == ["GPT-6.3 Astra", "WindowGateway"])
+        scopedCapture.finish("words")
+        await until { scopedCapture.starts == 2 }
+        precondition(scopedCapture.vocabulary == ["GPT-6.3 Astra", "WindowGateway"])
+        scoped.stop()
+        scoped.beginTerminalHold("terminal")
+        await until { scopedCapture.state == .listening }
+        precondition(scopedCapture.vocabulary.isEmpty)
+        scoped.stop()
+        print("PASS: dictation vocabulary survives rotation and stays within one thread")
+
         var meterTime: TimeInterval = 10
         let meter = VoiceAudioMeter(now: { meterTime })
         meter.update(Array(repeating: 1, count: 5))

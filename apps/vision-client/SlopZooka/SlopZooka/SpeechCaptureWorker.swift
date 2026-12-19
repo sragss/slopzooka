@@ -10,6 +10,8 @@ nonisolated protocol SpeechCaptureSession: AnyObject {
 
 /// Cancellation is visible even while the worker is blocked in audio startup.
 nonisolated final class SpeechCaptureAttempt: @unchecked Sendable {
+    let hints: [String]
+    init(hints: [String] = []) { self.hints = hints }
     private let lock = NSLock()
     private var cancelled = false
 

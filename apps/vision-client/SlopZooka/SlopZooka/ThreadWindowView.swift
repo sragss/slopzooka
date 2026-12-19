@@ -46,14 +46,14 @@ struct ThreadWindowView: View {
                 }
             Group {
                 if target.provider == .codex {
-                    transcript.modifier(TerminalVoiceOverlay(id: id, isAvailable: windows.canDictateThread(id), canRename: false, mode: .thread))
+                    transcript.modifier(TerminalVoiceOverlay(id: id, isAvailable: windows.canDictateThread(id), canRename: false, mode: .thread, hints: controls.hints))
                 } else {
                     transcript
                 }
             }
                 .ignoresSafeArea()
                 .sheet(item: $controls.dictation) { draft in
-                    ThreadDictationSheet(draft: draft, finish: controls.finishDictation)
+                    ThreadDictationSheet(draft: draft, hints: controls.hints, finish: controls.finishDictation)
                 }
                 .ornament(attachmentAnchor: .scene(.topTrailing), contentAlignment: .bottomTrailing) {
                     threadControls(target)
@@ -163,6 +163,7 @@ private final class ThreadWindowControls {
         var questionID: String? = nil
     }
 
+    var hints: [String] = []
     var dictation: Dictation?
     var status: Status = .connecting
     var hasPendingApproval = false
@@ -186,6 +187,7 @@ private final class ThreadWindowControls {
     }
 
     func reset() {
+        hints = []
         status = .connecting
         detailsOpen = false
         canShowDetails = false
@@ -194,6 +196,7 @@ private final class ThreadWindowControls {
 
 private struct ThreadDictationSheet: View {
     let draft: ThreadWindowControls.Dictation
+    let hints: [String]
     let finish: (String) -> Void
     @EnvironmentObject private var voice: TerminalVoiceController
     @Environment(\.dismiss) private var dismiss
@@ -224,7 +227,7 @@ private struct ThreadDictationSheet: View {
         }
         .padding(24)
         .frame(width: 420)
-        .task { unavailable = !voice.activateDraft(draft.id, text: draft.text, onReview: finish) }
+        .task { unavailable = !voice.activateDraft(draft.id, text: draft.text, hints: hints, onReview: finish) }
         .onDisappear { if voice.targetID == draft.id { voice.stop() } }
     }
 }
@@ -376,6 +379,17 @@ private struct ThreadWebViewer: UIViewRepresentable {
             if action == "composer-draft" {
                 guard let composerDraft else { replyHandler(nil, "Invalid composer target."); return }
                 composerDraft.receive(body, replyHandler: replyHandler)
+                return
+            }
+            if action == "dictation-hints" {
+                guard let encoded = body["terms"], encoded.utf8.count <= 12_000,
+                      let terms = try? JSONDecoder().decode([String].self, from: Data(encoded.utf8)),
+                      terms.count <= 40, terms.allSatisfy({ !$0.isEmpty && $0.count <= 56 }) else {
+                    replyHandler(nil, "Invalid dictation hints.")
+                    return
+                }
+                controls.hints = terms
+                replyHandler("{}", nil)
                 return
             }
             if action == "window-controls" {
