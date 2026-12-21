@@ -56,7 +56,7 @@ function worktreeGroups(workspaces, query) {
 }
 
 // ../../packages/protocol/src/index.ts
-var validProfile = (value) => value === null || value === "codex" || value === "claude" || value === "opencode";
+var validProfile = (value) => value === null || value === "codex" || value === "claude" || value === "opencode" || value === "antigravity";
 
 // src/worktree-launch.ts
 function workspaceRoute(workspaceId, action2) {
@@ -290,7 +290,7 @@ var browserLog = eventLogger(
     bytes += length;
   },
   {
-    buildId: true ? "b667ec557523d79ea7b1f2433bb4543f2e2513af2b50e4073a5c055c14d5436f" : "unknown"
+    buildId: true ? "58d0185c88bb9623bb90232b29642e049a428af168ac01568dc0cd2af4b54a6d" : "unknown"
   }
 );
 var log = browserLog("diagnostics");
@@ -403,6 +403,11 @@ var collapsedRepos = /* @__PURE__ */ new Set();
 var tools = [
   { value: "", title: "Terminal", open: "Open Terminal" },
   { value: "claude", title: "Claude Code", open: "Open in Claude Code" },
+  {
+    value: "antigravity",
+    title: "Antigravity CLI",
+    open: "Open Antigravity CLI"
+  },
   { value: "opencode", title: "OpenCode", open: "Open in OpenCode" },
   { value: "codex", title: "Codex CLI", open: "Open Codex CLI" },
   { value: "thread", title: "Codex Chat", open: "New Codex Chat" }

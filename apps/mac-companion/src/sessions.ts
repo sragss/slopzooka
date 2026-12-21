@@ -23,6 +23,7 @@ import {
 } from "./codex-worktrees.js";
 import { AGENT_EXEC } from "./codex-connection.js";
 import {
+  ANTIGRAVITY_COMMAND,
   codexPreviewOverrides,
   validCodexThreadId,
   type SessionLaunch,
@@ -153,6 +154,8 @@ export class SessionManager {
     const commands = {
       codex: environment.SLOPZOOKA_CODEX_COMMAND ?? "codex",
       claude: environment.SLOPZOOKA_CLAUDE_COMMAND ?? "claude",
+      antigravity:
+        environment.SLOPZOOKA_ANTIGRAVITY_COMMAND ?? ANTIGRAVITY_COMMAND,
       opencode: environment.SLOPZOOKA_OPENCODE_COMMAND ?? "opencode",
     };
     const resumeScope =

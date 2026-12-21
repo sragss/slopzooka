@@ -34,6 +34,11 @@ const collapsedRepos = new Set<string>();
 const tools = [
   { value: "", title: "Terminal", open: "Open Terminal" },
   { value: "claude", title: "Claude Code", open: "Open in Claude Code" },
+  {
+    value: "antigravity",
+    title: "Antigravity CLI",
+    open: "Open Antigravity CLI",
+  },
   { value: "opencode", title: "OpenCode", open: "Open in OpenCode" },
   { value: "codex", title: "Codex CLI", open: "Open Codex CLI" },
   { value: "thread", title: "Codex Chat", open: "New Codex Chat" },

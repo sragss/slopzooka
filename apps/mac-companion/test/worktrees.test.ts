@@ -241,7 +241,13 @@ test("Git, native Codex and legacy records share one read-only catalog without a
     tree.workspaceId,
   );
   assert.equal(await service.projectForDirectory(nested), "proj");
-  for (const profile of ["claude", "opencode", "codex", null] as const) {
+  for (const profile of [
+    "claude",
+    "opencode",
+    "antigravity",
+    "codex",
+    null,
+  ] as const) {
     assert.equal(
       (await service.reopenWorkspace(tree.workspaceId, profile)).worktreePath,
       native,

@@ -20,6 +20,8 @@ import {
   threadCapabilities,
   type ThreadTurnRequest,
   CODEX_RESUME_CAPABILITY,
+  ANTIGRAVITY_CAPABILITY,
+  ANTIGRAVITY_COMMAND,
   PREVIEW_ROUTE_CAPABILITY,
   CLAUDE_RESUME_CAPABILITY,
   type ServiceInfo,
@@ -183,9 +185,20 @@ export class SessionServiceClient {
         ? CLAUDE_RESUME_CAPABILITY
         : undefined;
     const capabilities =
-      resumeCapability || launch.previewMcp || launch.codexWorktree
+      resumeCapability ||
+      launch.previewMcp ||
+      launch.codexWorktree ||
+      launch.profile === "antigravity"
         ? (await this.info()).capabilities
         : undefined;
+    if (
+      launch.profile === "antigravity" &&
+      !capabilities?.includes(ANTIGRAVITY_CAPABILITY)
+    )
+      throw new ServiceError(
+        `Antigravity needs an updated session service. Until then, open Terminal and run ${ANTIGRAVITY_COMMAND}.`,
+        503,
+      );
     if (
       launch.codexWorktree &&
       !capabilities?.includes(threadCapabilities.worktree)
