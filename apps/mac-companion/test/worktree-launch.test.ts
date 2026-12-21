@@ -8,6 +8,8 @@ for (const [mode, tool] of [
   ["open", "codex"],
   ["open", "thread"],
   ["open", "opencode"],
+  ["open", "antigravity"],
+  ["shared", "antigravity"],
   ["shared", "claude"],
   ["shared", "thread"],
   ["native", "claude"],

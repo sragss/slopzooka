@@ -83,7 +83,7 @@ actions when available.
 - **Running** returns to an existing terminal or active Codex session.
 
 The **Open with** picker stays above the list while you scroll. Choose
-**Terminal**, **Claude Code**, **OpenCode**, **Codex CLI** or **Codex Chat**.
+**Terminal**, **Claude Code**, **Antigravity CLI**, **OpenCode**, **Codex CLI** or **Codex Chat**.
 **New Codex Chat** starts a fresh conversation in that worktree. Tap the
 speech bubble beside a worktree to open its saved Codex chat when available.
 

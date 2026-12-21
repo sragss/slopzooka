@@ -89,6 +89,7 @@ struct LauncherStateChecks {
         for rejected in ["http://other:7777/terminal", "https://mac:7777/terminal", "http://mac:7778/terminal", "http://mac:7777/dashboard", "http://user:pass@mac:7777/terminal"] {
             precondition(!TerminalNavigation.allows(URL(string: rejected)!, document: terminal))
         }
+        precondition(LaunchTarget.antigravity.workspaceProfile == "antigravity")
         precondition(LaunchTarget.codexThread.openTitle == "New Codex Chat")
         precondition(LaunchTarget.allCases.filter { $0 != .codexThread }.allSatisfy {
             $0.openTitle.hasPrefix("Open") && $0.openTitle.contains($0.title)

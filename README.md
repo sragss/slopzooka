@@ -2,7 +2,7 @@
 
 **Coding agents. All over your room.**
 
-Run Codex, Claude Code, OpenCode, and regular shells in Apple Vision Pro, with live web previews right beside them. Your Mac does the work. You arrange the chaos.
+Run Codex, Claude Code, Antigravity CLI, OpenCode, and regular shells in Apple Vision Pro, with live web previews right beside them. Your Mac does the work. You arrange the chaos.
 
 Apparently one screen full of agents wasn't enough.
 

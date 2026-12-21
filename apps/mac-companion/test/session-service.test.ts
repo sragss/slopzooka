@@ -393,6 +393,16 @@ test(
     await assert.rejects(client.connectOrStart(), /explicit update/);
     version = SESSION_SERVICE_VERSION;
     assert.equal((await client.info()).sessions[0].id, "keep-me");
+    await assert.rejects(
+      client.create({
+        workspaceId: "work",
+        cwd: home,
+        profile: "antigravity",
+        id: "neon",
+        environment: {},
+      }),
+      /Antigravity needs an updated session service/,
+    );
     await assert.rejects(client.rename("keep-me", "Name"), /explicit update/);
     assert.equal(
       client.logPath,

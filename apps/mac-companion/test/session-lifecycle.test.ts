@@ -128,3 +128,52 @@ test("agent resolution uses interactive shell PATH rather than an older login-on
     await fs.rm(home, { recursive: true, force: true });
   }
 });
+
+test("Antigravity starts Neon once in the selected checkout without resuming", async () => {
+  const fs = await import("node:fs/promises");
+  const path = await import("node:path");
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "slz-agy-"));
+  const sessions = new SessionManager();
+  try {
+    await fs.writeFile(
+      path.join(home, ".zshrc"),
+      'export PATH="$ZDOTDIR:/usr/bin:/bin"\n',
+    );
+    await fs.writeFile(
+      path.join(home, "agy"),
+      `#!/bin/sh
+printf '%s\\n' "$@" >> launches
+`,
+      { mode: 0o755 },
+    );
+    const environment = {
+      HOME: home,
+      ZDOTDIR: home,
+      SHELL: "/bin/zsh",
+      PATH: "/usr/bin:/bin",
+    };
+    for (let i = 0; i < 2; i++) {
+      sessions.create(
+        "workspace",
+        home,
+        "antigravity",
+        "neon-launch",
+        environment,
+      );
+    }
+    assert.equal(sessions.summaries().length, 1);
+    const record = path.join(home, "launches");
+    const deadline = Date.now() + 10000;
+    while (!(await fs.stat(record).catch(() => undefined))?.size) {
+      assert.ok(Date.now() < deadline, "Antigravity did not start");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(
+      await fs.readFile(record, "utf8"),
+      "--no-server\n--model\ngemini-4-neon-xhigh\n",
+    );
+  } finally {
+    await sessions.stop();
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});

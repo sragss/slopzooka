@@ -79,12 +79,30 @@ Dev fixes its own home, port and discovery identity. [Roll it in place](../CONTR
   access separately from the credentials used to browse repos. Local repos work
   with Git alone.
 - **Coding agents.** Install and sign in to the CLI you want to use.
-  `SLOPZOOKA_CODEX_COMMAND`, `SLOPZOOKA_CLAUDE_COMMAND`, and
+  `SLOPZOOKA_CODEX_COMMAND`, `SLOPZOOKA_CLAUDE_COMMAND`,
+  `SLOPZOOKA_ANTIGRAVITY_COMMAND`, and
   `SLOPZOOKA_OPENCODE_COMMAND` override the executable or launch command.
   Agents use their normal authentication and permission settings.
 - **Ask and agent previews.** [Ask](coordinator.md#mac-configuration) has its
   own config file. The [preview MCP](#terminal-preview-mcp-development) uses
   the headset pairing for SlopZooka-launched Codex terminals.
+
+## Antigravity CLI
+
+[Install agy](https://antigravity.google/docs/getting-started/?tab=cli) on the Mac.
+Run `agy login` and check `agy models` in the same shell account SlopZooka uses.
+For [Gemini Platform API billing](https://antigravity.google/docs/gemini-api/),
+select **Pay As You Go** with the intended Cloud project and region. Verify credit
+eligibility and expiry first. Usage beyond coverage can incur charges. SlopZooka
+uses your CLI login and does not enforce a billing account or spending limit.
+
+Choose **Antigravity CLI** for Gemini Neon at Extra High reasoning effort.
+Each terminal runs `agy --no-server --model gemini-4-neon-xhigh` in the selected
+checkout with its own embedded server. Use a shared worktree for an isolated checkout. Reopen
+the running terminal to keep working. After exiting, use
+`agy conversations list --sort age` and `agy --conversation ID` in that
+checkout to resume a saved conversation. Antigravity manages this history
+outside SlopZooka’s Threads tab.
 
 ## Worktrees
 
@@ -101,7 +119,7 @@ default Codex worktree folder, and any extra roots you configured. Refresh
 to pick up changes made in other apps. Two clones can share a heading and
 branch. Check the path before opening one.
 
-Choose **Terminal**, **Claude Code**, **OpenCode**, **Codex CLI** or **Codex Chat**
+Choose **Terminal**, **Claude Code**, **Antigravity CLI**, **OpenCode**, **Codex CLI** or **Codex Chat**
 in **Open with**. This selection applies to all rows in the tab and stays
 visible as you scroll. The primary button opens the selected tool in that
 checkout with your current files, including uncommitted edits.

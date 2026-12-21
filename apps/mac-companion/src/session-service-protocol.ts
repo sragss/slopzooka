@@ -105,6 +105,9 @@ export function codexPreviewOverrides(
   ];
 }
 
+export const ANTIGRAVITY_COMMAND =
+  "agy --no-server --model gemini-4-neon-xhigh";
+export const ANTIGRAVITY_CAPABILITY = "antigravity-cli-v1";
 export const PREVIEW_ROUTE_CAPABILITY = "codex-preview-route-v1";
 export const CODEX_RESUME_CAPABILITY = "codex-resume-v1";
 export const CLAUDE_RESUME_CAPABILITY = "claude-resume-v1";

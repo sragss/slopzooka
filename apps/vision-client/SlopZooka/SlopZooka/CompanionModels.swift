@@ -238,6 +238,7 @@ enum LaunchTarget: String, CaseIterable, Identifiable, Hashable {
     case codexThread
     case codex
     case claude
+    case antigravity
     case opencode
     case terminal
 
@@ -251,6 +252,8 @@ enum LaunchTarget: String, CaseIterable, Identifiable, Hashable {
             return "Codex CLI"
         case .claude:
             return "Claude Code"
+        case .antigravity:
+            return "Antigravity CLI"
         case .opencode:
             return "OpenCode"
         case .terminal:
@@ -262,7 +265,7 @@ enum LaunchTarget: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .codexThread: "New Codex Chat"
         case .terminal: "Open Terminal"
-        case .codex: "Open Codex CLI"
+        case .codex, .antigravity: "Open \(title)"
         case .claude, .opencode: "Open in \(title)"
         }
     }

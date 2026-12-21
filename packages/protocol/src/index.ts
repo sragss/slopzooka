@@ -1,5 +1,5 @@
 export const PROTOCOL_VERSION = 1;
-export type TuiProfile = "codex" | "claude" | "opencode";
+export type TuiProfile = "codex" | "claude" | "opencode" | "antigravity";
 export type SessionSummary = {
   id: string;
   workspaceId: string;
@@ -72,7 +72,8 @@ export const validProfile = (value: unknown): value is TuiProfile | null =>
   value === null ||
   value === "codex" ||
   value === "claude" ||
-  value === "opencode";
+  value === "opencode" ||
+  value === "antigravity";
 export function isClientMessage(value: unknown): value is ClientMessage {
   if (!value || typeof value !== "object") return false;
   const m = value as Record<string, unknown>;
