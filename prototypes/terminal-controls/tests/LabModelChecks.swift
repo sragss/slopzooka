@@ -1197,7 +1197,7 @@ struct LabModelChecks {
         precondition(original.url != nil)
         lab.rename("Docs", target: .workspace)
         lab.rename("Review", target: .window)
-        precondition(lab.payload.headerTitle == "Review" && lab.payload.workspaceName == "Docs")
+        precondition(lab.payload.title == "Review" && lab.payload.workspaceName == "Docs")
         lab.selectSession(.invalid)
         precondition(lab.payload.url == nil)
         lab.reset()

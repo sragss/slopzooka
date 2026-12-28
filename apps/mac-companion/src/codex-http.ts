@@ -66,7 +66,11 @@ export async function resumeThreadTerminal(
   const workspaceId =
     workspace?.workspaceId ??
     `${provider}-${createHash("sha256").update(cwd).digest("hex").slice(0, 24)}`;
-  const resume = { threadId: thread.id, title: thread.title };
+  // Retained session services have a smaller limit on the launch fallback.
+  const resume = {
+    threadId: thread.id,
+    title: thread.title.slice(0, 160).replace(/[\uD800-\uDBFF]$/, ""),
+  };
   const session = await sessions.create({
     id: sessionId,
     workspaceId,
@@ -83,5 +87,7 @@ export async function resumeThreadTerminal(
     ),
   });
   const [described] = await workspaces.describeSessions([session]);
-  return described!;
+  return provider === "codex"
+    ? { ...described!, title: thread.title, name: thread.title }
+    : described!;
 }

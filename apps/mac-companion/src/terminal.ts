@@ -1,3 +1,4 @@
+import { setTabIcon } from "./tab-icon.js";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
@@ -126,6 +127,9 @@ const connection = sessionId
       },
       () => fit.fit(),
       (sequence, serviceInstanceId, audible) => {
+        // Attachment establishes a silent baseline. Only a new bell while
+        // this tab is hidden needs an indicator.
+        if (!nativeTerminal && audible && document.hidden) setTabIcon("alert");
         window.webkit?.messageHandlers?.terminalNotification?.postMessage({
           kind: "alert",
           sequence,
@@ -139,6 +143,41 @@ const connection = sessionId
 document.title = sessionId
   ? `Terminal • ${sessionId.slice(0, 8)}`
   : "Missing session";
+if (sessionId && !nativeTerminal) {
+  setTabIcon("terminal");
+  let reading = false;
+  let named = false;
+  const refreshTitle = async () => {
+    // Open All often creates this tab in the background. Resolve its name
+    // immediately, then leave hidden tabs alone once they have a title.
+    if ((document.hidden && named) || reading) return;
+    reading = true;
+    try {
+      const response = await fetch("/api/sessions");
+      if (!response.ok) return;
+      const { sessions } = (await response.json()) as {
+        sessions: { id: string; name?: string; title: string }[];
+      };
+      const session = sessions.find((s) => s.id === sessionId);
+      if (session) {
+        document.title = (session.name || session.title) + " · SlopZooka";
+        named = true;
+      }
+    } catch {
+      // Keep the last known tab title during reconnects.
+    } finally {
+      reading = false;
+    }
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      setTabIcon("terminal");
+      void refreshTitle();
+    }
+  });
+  setInterval(() => void refreshTitle(), 10000);
+  void refreshTitle();
+}
 if (!sessionId) messageLabel.textContent = "Missing terminal session";
 connection?.connect();
 takeControlButton.addEventListener("click", () => {

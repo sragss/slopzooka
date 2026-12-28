@@ -52,6 +52,7 @@ for (const exitCode of [0, 7]) {
       sessions.input(viewer, session.id, "printf 'SHELL_%s\\n' READY\r");
       await waitFor(() => output.includes("SHELL_READY"));
       assert.equal(sessions.summaries()[0]?.status, "running", output);
+      assert.deepEqual(await sessions.handoffTerminals(), []);
       sessions.input(viewer, session.id, "exit 0\r");
       await waitFor(() => sessions.summaries()[0]?.status === "exited");
       assert.equal(sessions.summaries()[0]?.exitCode, 0);

@@ -7,6 +7,7 @@ import http from "node:http";
 import { once } from "node:events";
 import express from "express";
 import { safeLogText } from "../../../packages/protocol/src/diagnostics.js";
+import { codexTitle } from "../src/codex-names.js";
 import { CodexThreads } from "../src/codex-threads.js";
 import { headsetCodexLaunch } from "../src/preview-launch.js";
 import { readPreviewConfig } from "../src/preview-control.js";
@@ -18,6 +19,14 @@ import { ServiceError } from "../src/errors.js";
 import { SESSION_SERVICE_VERSION } from "../src/session-service-protocol.js";
 
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+test("Codex names preserve spaces and long titles. Only unnamed prompts use a short preview", () => {
+  const name = "🧭".repeat(52) + "  Task notes";
+  assert.equal(codexTitle("  " + name + " ", "First message"), name);
+  assert.equal(codexTitle(null, "First message\nignored"), "First message");
+  assert.equal(codexTitle("", "🧭".repeat(81)), "🧭".repeat(80));
+  assert.equal(codexTitle(undefined, undefined), "Codex thread");
+});
+
 const fixture = path.resolve(import.meta.dirname, "fixtures/codex.mjs");
 async function setup() {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "slz-codex-"));
@@ -78,6 +87,41 @@ test("only saved reads reuse a healthy process and an idle reader yields its slo
     assert.notEqual(await read(), second);
     codex.stop();
     await assert.rejects(read(), /unavailable/);
+  } finally {
+    codex.stop();
+    await f.clean();
+  }
+});
+
+test("six simultaneous saved tabs share four readers and shutdown wakes queued reads", async () => {
+  const f = await setup();
+  const codex = new CodexThreads(
+    f.diagnostics.logger("codex-threads"),
+    f.environment,
+  );
+  try {
+    let active = 0;
+    let peak = 0;
+    const read = () =>
+      codex.withHistoryReader(async (rpc) => {
+        peak = Math.max(peak, ++active);
+        await rpc.ready;
+        active--;
+      });
+    await Promise.all(Array.from({ length: 6 }, read));
+    assert.equal(peak, 4);
+    const gate = Promise.withResolvers<void>();
+    const busy = Array.from({ length: 4 }, () =>
+      codex.withHistoryReader(async (rpc) => {
+        await rpc.ready;
+        await gate.promise;
+      }),
+    );
+    const queued = assert.rejects(read(), /unavailable/);
+    codex.stop();
+    gate.resolve();
+    await Promise.allSettled(busy);
+    await queued;
   } finally {
     codex.stop();
     await f.clean();

@@ -7,7 +7,7 @@ import { ServiceError } from "./errors.js";
 import { connectionMethod } from "./companion-transport.js";
 
 // This is desired UI, not process ownership or a list of connected viewers.
-// URLs, credentials, focus, and physical geometry never belong in this store.
+// URLs, credentials, current focus, and physical geometry never belong in a layout.
 export type WindowRecord = {
   id: string;
   kind: "terminal" | "preview" | "thread";
@@ -21,7 +21,13 @@ export type WindowLayout = {
   revision: number;
   windows: WindowRecord[];
 };
-type Store = { version: 1; clients: Record<string, WindowLayout> };
+type Store = {
+  version: 1;
+  clients: Record<string, WindowLayout>;
+  // Private ordering metadata for desired windows. Never participates in
+  // layout revisions, restoration, or the client's serialized schema.
+  touched?: Record<string, Record<string, number>>;
+};
 const empty = (): WindowLayout => ({ version: 1, revision: 0, windows: [] });
 const validRevision = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
@@ -132,6 +138,36 @@ export class WindowLayoutStore {
       async () => (await this.read()).clients[client] ?? empty(),
     );
   }
+  recentWindows() {
+    return this.serialized(async () => {
+      const store = await this.read();
+      return Object.entries(store.clients)
+        .flatMap(([client, layout]) =>
+          layout.windows.map((window) => {
+            const at = store.touched?.[client]?.[window.id];
+            return {
+              window,
+              at: typeof at === "number" && Number.isFinite(at) ? at : 0,
+            };
+          }),
+        )
+        .sort((a, b) => b.at - a.at);
+    });
+  }
+  touch(client: string, target: string, kind: "thread" | "terminal") {
+    return this.serialized(async () => {
+      if (!validClient(client)) return;
+      const store = await this.read();
+      const match = store.clients[client]?.windows.find(
+        (w) => w.kind === kind && w.targetID === target,
+      );
+      // Late focus, input or reconnect after close cannot recreate anything.
+      if (!match) return;
+      const touched = (store.touched ??= {});
+      touched[client] = { ...touched[client], [match.id]: Date.now() };
+      await this.write(store);
+    });
+  }
   put(
     client: string,
     revision: unknown,
@@ -202,6 +238,17 @@ export class WindowLayoutStore {
         windows: nextWindows,
       });
       store.clients[client] = next;
+      const touched = (store.touched ??= {});
+      const now = Date.now();
+      touched[client] = Object.fromEntries(
+        next.windows
+          .filter((w) => w.kind !== "preview")
+          .map((w) => {
+            const old = currentById.get(w.id);
+            const same = old?.kind === w.kind && old.targetID === w.targetID;
+            return [w.id, same ? (touched[client]?.[w.id] ?? 0) : now];
+          }),
+      );
       await this.write(store);
       return next;
     });
@@ -287,6 +334,18 @@ export function installWindowLayoutRoutes(
       );
     return id.toLowerCase();
   }
+  app.post("/api/window-layout/focus", async (req, res) => {
+    const { kind, targetID } = req.body ?? {};
+    if (
+      (kind !== "thread" && kind !== "terminal") ||
+      typeof targetID !== "string" ||
+      !targetID ||
+      targetID.length > 512
+    )
+      throw new ServiceError("Expected a window target.", 400);
+    await store.touch(clientIdFromRequest(req), targetID, kind);
+    res.json({ ok: true });
+  });
   app.get("/api/window-layout/availability", async (req, res) => {
     try {
       res.json(await checkPresentation(clientIdFromRequest(req)));

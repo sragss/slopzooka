@@ -1,3 +1,4 @@
+import { codexTitle, threadTitle } from "./codex-names.js";
 import { type DevRecovery, reconcile, NotSent } from "./dev-recovery.js";
 import { forkCodexWorktree } from "./codex-worktrees.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -34,7 +35,6 @@ import {
   summaryHeading,
   threadItemLimit,
   threadTextLimit,
-  threadTitle,
 } from "./thread-projection.js";
 import { settleAgentCalls } from "./thread-agents.js";
 import { CodexThreads } from "./codex-threads.js";
@@ -93,6 +93,7 @@ type Run = {
   viewerClosedAt?: number;
   releaseRetryAt?: number;
   releasing?: Promise<void>;
+  onDesktopClose?: () => void;
   ending?: Promise<void>;
   snapshot?: ThreadSnapshot;
   idle: ReturnType<typeof setTimeout> | undefined;
@@ -161,6 +162,76 @@ export class LiveCodex {
     return [...this.runs.values()]
       .filter((run) => !writersOnly || run.writer === "attached")
       .map((run) => ({ ...run.thread, live: !!run.turn }));
+  }
+
+  private movable(run: Run) {
+    return (
+      run.writer === "attached" &&
+      !run.turn &&
+      !run.pending.size &&
+      !run.releasing &&
+      !run.ending &&
+      !run.interrupt
+    );
+  }
+
+  // The menu only needs the reason to return, never a command or question.
+  // Observing it must not register a viewer or postpone an idle release.
+  handoffAttention() {
+    const result: Record<string, "approval" | "question"> = {};
+    for (const run of this.runs.values()) {
+      if (run.writer !== "attached") continue;
+      if (approvals(run).some((a) => !a.resolving))
+        result[run.thread.id] = "approval";
+      else if (
+        blocking(run).length ||
+        pendingAsyncQuestions(run.turns, run.answeredQuestions).length
+      )
+        result[run.thread.id] = "question";
+    }
+    return result;
+  }
+
+  desktopOffers(): Record<string, string> {
+    return Object.fromEntries(
+      [...this.runs.values()]
+        .filter((run) => this.movable(run))
+        .map((run) => [run.thread.id, this.revision(run)]),
+    );
+  }
+
+  // Unlike End Session this can never interrupt a turn. An offer belongs to
+  // one idle revision of one run, even across a service replacement.
+  async releaseForDesktop(id: string, revision: string): Promise<boolean> {
+    const run = this.runs.get(id);
+    if (!run || !this.movable(run) || this.revision(run) !== revision)
+      return false;
+    let closed = false;
+    const observed = new Promise<void>((resolve) => {
+      run.onDesktopClose = () => {
+        closed = true;
+        resolve();
+      };
+    });
+    clearTimeout(run.idle);
+    run.idle = undefined;
+    let timer: NodeJS.Timeout | undefined;
+    run.releasing = this.detach(run, async () => {
+      // An unsubscribe acknowledgement alone doesn't establish writer release.
+      await Promise.race([
+        observed,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 2000);
+        }),
+      ]);
+    }).finally(() => {
+      clearTimeout(timer);
+      run.onDesktopClose = undefined;
+      run.releasing = undefined;
+      if (this.runs.get(id) === run) this.armIdle(run);
+    });
+    await run.releasing;
+    return closed;
   }
 
   start(
@@ -267,6 +338,8 @@ export class LiveCodex {
   private async waitForWriterRelease(threadID: string): Promise<void> {
     let release = this.runs.get(threadID)?.releasing;
     while (release) {
+      if (this.runs.get(threadID)?.onDesktopClose)
+        throw new ServiceError("This chat is moving to Codex Desktop.", 409);
       await release;
       release = this.runs.get(threadID)?.releasing;
     }
@@ -612,6 +685,7 @@ export class LiveCodex {
     after: string,
     signal: AbortSignal,
     viewerID?: string | null,
+    wait = true,
   ): Promise<ThreadUpdate | null> {
     // A null ID is a viewer running an older client. Internal reads omit it.
     if (viewerID && !this.seeViewer(id, viewerID)) return null;
@@ -619,7 +693,7 @@ export class LiveCodex {
     if (!run) return null;
     if (viewerID !== undefined) run.lastAccess = Date.now();
     if (viewerID === null) run.legacyViewerAt = run.lastAccess;
-    if (after === this.revision(run) && run.waiters.size < 32)
+    if (wait && after === this.revision(run) && run.waiters.size < 32)
       await this.waitForChange(run, 3500, signal);
     if (this.viewableRun(id) !== run) return null;
     if (after === this.revision(run)) return {};
@@ -802,10 +876,14 @@ export class LiveCodex {
     }
   }
 
-  private async detach(run: Run): Promise<void> {
+  private async detach(
+    run: Run,
+    waitForClose?: () => Promise<void>,
+  ): Promise<void> {
     const threadId = run.thread.id;
     if (run.writer === "attached")
       await this.connection?.request("thread/unsubscribe", { threadId });
+    if (waitForClose) await waitForClose();
     this.runs.delete(threadId);
     for (const wake of run.waiters) wake();
   }
@@ -875,6 +953,9 @@ export class LiveCodex {
     }
     if (!run) return;
     switch (message.method) {
+      case "thread/closed":
+        run.onDesktopClose?.();
+        break;
       case "turn/started":
       case "turn/completed": {
         const turn = codexTurn(object(params.turn), run.agentNames);
@@ -973,10 +1054,7 @@ export class LiveCodex {
         break;
       }
       case "thread/name/updated": {
-        run.thread.title = threadTitle(
-          string(params.threadName),
-          run.thread.title,
-        );
+        run.thread.title = codexTitle(params.threadName, run.thread.title);
         break;
       }
       case "serverRequest/resolved":
@@ -1088,6 +1166,13 @@ export function installLiveCodexRoutes(app: Express, live: LiveCodex): void {
       });
     },
   );
+  app.post("/live-codex/:id/release-for-desktop", async (req, res) => {
+    if (!validThreadId(req.params.id) || typeof req.body?.revision !== "string")
+      throw new ServiceError("Invalid thread handoff.", 400);
+    res.json({
+      released: await live.releaseForDesktop(req.params.id, req.body.revision),
+    });
+  });
   app.post("/live-codex/:id/end", async (req, res) => {
     if (!validThreadId(req.params.id))
       throw new ServiceError("Invalid thread.", 400);
@@ -1108,6 +1193,7 @@ export function installLiveCodexRoutes(app: Express, live: LiveCodex): void {
       string(req.query.after),
       controller.signal,
       viewer === "" ? null : viewer,
+      req.query.wait !== "0",
     );
     if (!res.destroyed) res.json({ update });
   });

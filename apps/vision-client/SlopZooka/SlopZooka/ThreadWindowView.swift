@@ -6,6 +6,7 @@ struct ThreadWindowView: View {
     @EnvironmentObject private var windows: WindowGateway
     @EnvironmentObject private var client: CompanionClient
     @State private var controls = ThreadWindowControls()
+    @State private var sceneWidth: CGFloat = 900
     @State private var branching = false
     @State private var branchError: String?
 
@@ -46,7 +47,8 @@ struct ThreadWindowView: View {
                 }
             Group {
                 if target.provider == .codex {
-                    transcript.modifier(TerminalVoiceOverlay(id: id, isAvailable: windows.canDictateThread(id), canRename: false, mode: .thread, hints: controls.hints))
+                    transcript.modifier(TerminalVoiceOverlay(id: id, isAvailable: windows.canDictateThread(id),
+                        canRename: windows.canRename(id), mode: .thread, hints: controls.hints))
                 } else {
                     transcript
                 }
@@ -55,10 +57,16 @@ struct ThreadWindowView: View {
                 .sheet(item: $controls.dictation) { draft in
                     ThreadDictationSheet(draft: draft, hints: controls.hints, finish: controls.finishDictation)
                 }
-                .ornament(attachmentAnchor: .scene(.topTrailing), contentAlignment: .bottomTrailing) {
-                    threadControls(target)
-                        .padding(.bottom, 12)
-                        .padding(.trailing, 12)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sceneWidth = $0 }
+                .ornament(attachmentAnchor: .scene(.top), contentAlignment: .bottom) {
+                    ThreadWindowBar(id: id, title: windows.threadTitle(for: id) ?? target.provider.title,
+                        codexThreadID: target.provider == .codex ? target.threadID : nil, width: sceneWidth,
+                        canRename: windows.canRename(id), hints: controls.hints,
+                        status: controls.status.title, live: controls.status == .live, needsApproval: controls.needsApproval,
+                        detailsOpen: controls.detailsOpen, canShowDetails: controls.canShowDetails, toggleDetails: controls.toggleDetails,
+                        branching: branching, branch: { branch(target, worktree: $0) },
+                        openLauncher: { windows.openLauncher(from: .thread) })
+                        .padding(.bottom, 20)
                 }
                 .alert("Couldn’t branch chat", isPresented: Binding(
                     get: { branchError != nil }, set: { if !$0 { branchError = nil } })) {
@@ -69,74 +77,14 @@ struct ThreadWindowView: View {
         }
     }
 
-    private func threadControls(_ target: ThreadWindowTarget) -> some View {
-        HStack(spacing: 10) {
-            Label {
-                Text(controls.needsApproval ? "Needs approval" : controls.status.title)
-            } icon: {
-                if controls.needsApproval {
-                    Image(systemName: "bell.badge.fill")
-                } else {
-                    Circle()
-                        .fill(controls.status == .live ? Color.green : Color.secondary)
-                        .frame(width: 6, height: 6)
-                }
-            }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(controls.needsApproval ? Color.orange : Color.secondary)
-            Button {
-                controls.toggleDetails()
-            } label: {
-                Label("Details", systemImage: "sidebar.right")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 48)
-                    .background(.primary.opacity(controls.detailsOpen ? 0.12 : 0), in: Capsule())
-                    .contentShape([.interaction, .hoverEffect], Capsule())
-            }
-            .buttonStyle(.plain)
-            .hoverEffect(.lift)
-            .disabled(!controls.canShowDetails)
-            .accessibilityValue(controls.detailsOpen ? "Shown" : "Hidden")
-            if target.provider == .codex {
-                Menu {
-                    ForEach([false, true], id: \.self) { worktree in
-                        Button(worktree ? "Branch in New Worktree" : "Branch Chat") {
-                            branching = true
-                            Task {
-                                defer { branching = false }
-                                do { try await windows.branchThread(target, worktree: worktree) }
-                                catch { branchError = error.localizedDescription }
-                            }
-                        }
-                    }
-                } label: {
-                    Label("Branch Chat", systemImage: "arrow.branch")
-                        .labelStyle(.iconOnly)
-                        .frame(width: 48, height: 48)
-                        .contentShape([.interaction, .hoverEffect], Circle())
-                }
-                .buttonStyle(.plain)
-                .hoverEffect(.lift)
-                .accessibilityLabel("Branch Chat")
-                .disabled(branching || !controls.canShowDetails)
-            }
-            Button(action: { windows.openLauncher(from: .thread) }) {
-                Label("Open Launcher", systemImage: "square.grid.2x2")
-                    .labelStyle(.iconOnly)
-                    .font(.subheadline.weight(.semibold))
-                    .frame(width: 48, height: 48)
-                    .contentShape([.interaction, .hoverEffect], Circle())
-            }
-            .buttonStyle(.plain)
-            .hoverEffect(.lift)
-            .accessibilityLabel("Open Launcher")
+    private func branch(_ target: ThreadWindowTarget, worktree: Bool) {
+        branching = true
+        Task {
+            defer { branching = false }
+            do { try await windows.branchThread(target, worktree: worktree) }
+            catch { branchError = error.localizedDescription }
         }
-        .padding(.leading, 14)
-        .padding(4)
-        .glassBackgroundEffect(in: Capsule())
     }
-
 }
 
 /// The transcript owns panel state. This is the native projection for one window.
@@ -431,10 +379,12 @@ private struct ThreadWebViewer: UIViewRepresentable {
                 guard revision.count <= 100 else { break }
                 snapshotRequest += 1
                 let request = snapshotRequest
+                let previousTitle = windows.threadTitle(for: windowID)
                 do {
                     let result = try await client.threadUpdate(target, after: revision, viewerID: viewerID)
                     if view != nil, request == snapshotRequest {
                         if let snapshot = result.snapshot {
+                            windows.updateThreadTitle(windowID, viewerID: viewerID, replacing: previousTitle, with: snapshot.thread.title)
                             observeApprovals(snapshot.approvals)
                             voiceAvailable = snapshot.canSend
                         }

@@ -30,11 +30,12 @@ struct SlopZookaCompanionApp {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let model = CompanionModel()
     private var terminating = false
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
+    private var menuRefresh: Task<Void, Never>?
     private var statusObservation: AnyCancellable?
     private var codeObservation: AnyCancellable?
     private let codeWindow = ConnectionCodeWindow()
@@ -44,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hosting = NSHostingController(rootView: CompanionPanel(model: model))
         hosting.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hosting
+        popover.delegate = self
         popover.behavior = .transient
         popover.animates = false
         _ = hosting.view
@@ -77,6 +79,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.codeWindow.update(until: ready ? until : 0, model: self.model)
             }
         model.start()
+    }
+
+    func popoverDidShow(_ notification: Notification) {
+        menuRefresh?.cancel()
+        menuRefresh = Task { [weak self] in
+            while !Task.isCancelled, let self, self.popover.isShown {
+                if self.model.ready { self.model.handoff.refresh() }
+                try? await Task.sleep(for: .seconds(self.model.ready ? 6 : 1))
+            }
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        menuRefresh?.cancel()
+        menuRefresh = nil
     }
 
     @objc private func togglePopover() {

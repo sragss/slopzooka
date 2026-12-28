@@ -773,7 +773,11 @@ async function connect() {
     const ticket = dashboardTicket;
     dashboardTicket = null;
     try {
-      await api("/api/pair/dashboard", { ticket });
+      const { next } = await api("/api/pair/dashboard", { ticket });
+      if (next) {
+        location.replace(next);
+        return;
+      }
     } catch (error) {
       gate(false);
       failure(

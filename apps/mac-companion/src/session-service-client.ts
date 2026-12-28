@@ -77,9 +77,15 @@ export class SessionServiceClient {
   get logPath(): string {
     return this.serviceLogPath ?? path.join(this.home, "session-service.log");
   }
-  async info(): Promise<ServiceInfo> {
+  async info(handoff: boolean | "names" = false): Promise<ServiceInfo> {
     const info = await this.retryBrokenPipe(() =>
-      this.request<ServiceInfo>("/info"),
+      this.request<ServiceInfo>(
+        handoff === "names"
+          ? "/info?handoff=names"
+          : handoff
+            ? "/info?handoff=1"
+            : "/info",
+      ),
     );
     this.serviceLogPath =
       info.logFilePath ?? path.join(this.home, "session-service.log");
@@ -282,7 +288,7 @@ export class SessionServiceClient {
   }
   async liveThread(
     id: string,
-    poll?: { after: string; viewer: string },
+    poll?: { after: string; viewer: string; wait?: "0" },
     signal?: AbortSignal,
   ): Promise<ThreadUpdate | null> {
     const query = poll ? "?" + new URLSearchParams(poll) : "";

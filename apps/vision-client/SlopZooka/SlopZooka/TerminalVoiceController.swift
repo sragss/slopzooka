@@ -88,7 +88,7 @@ enum WindowName {
         text.split(whereSeparator: \.isWhitespace).joined(separator: "-")
     }
 
-    static func trimmedPreviewLabel(_ text: String) -> String {
+    static func trimmedLabel(_ text: String) -> String {
         text.trimmingCharacters(in: layoutWhitespace)
     }
 
@@ -116,7 +116,26 @@ final class TerminalVoiceController: ObservableObject {
         }
     }
     var usesHoldToTalk: Bool { mode?.isHoldToTalk == true }
-    enum NameTarget: String { case window; case workspace = "worktree" }
+    enum NameTarget: Hashable {
+        case window, workspace, thread(String)
+
+        var subject: String {
+            switch self {
+            case .window: "window"
+            case .workspace: "worktree"
+            case .thread: "Codex thread"
+            }
+        }
+
+        var threadID: String? {
+            if case .thread(let id) = self { return id }
+            return nil
+        }
+
+        func prepare(_ text: String) -> String {
+            threadID == nil ? WindowName.normalized(text) : WindowName.trimmedLabel(text)
+        }
+    }
     @Published private(set) var renameTarget: NameTarget = .window
 
     @Published private(set) var mode: Mode?
@@ -210,7 +229,7 @@ final class TerminalVoiceController: ObservableObject {
         case .preparing: return "Preparing microphone…"
         case .finishing: return "Finishing transcription…"
         case .listening:
-            if mode == .rename { return "Say a \(renameTarget.rawValue) name · Pause to save" }
+            if mode == .rename { return "Say a \(renameTarget.subject) name · Pause to save" }
             if mode == .draft { return "Listening · Tap Review when ready" }
             return "Listening"
         case let .failed(message), let .unavailable(message): return message
@@ -305,8 +324,8 @@ final class TerminalVoiceController: ObservableObject {
         stop()
     }
 
-    func activateRename(_ id: String, target: NameTarget = .window) {
-        activate(id, mode: .rename, nameTarget: target)
+    func activateRename(_ id: String, target: NameTarget = .window, hints: [String] = []) {
+        activate(id, mode: .rename, nameTarget: target, hints: hints)
     }
 
     /// Local composition uses the same microphone without a terminal destination.
@@ -557,7 +576,7 @@ final class TerminalVoiceController: ObservableObject {
             return
         }
         if mode == .rename {
-            let name = WindowName.normalized(transcript)
+            let name = renameTarget.prepare(transcript)
             stopCaptureKeepingDraft()
             error = nil
             isSubmitting = true

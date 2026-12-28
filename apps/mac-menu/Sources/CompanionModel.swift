@@ -28,6 +28,12 @@ final class CompanionModel: ObservableObject {
     private var dashboardDeadline: Task<Void, Never>?
     private var child: Process?
     private var input: Pipe?
+    lazy var handoff = HeadsetHandoff { [weak self] command in
+        guard let self, self.ready, let input = self.input else { throw CocoaError(.fileNoSuchFile) }
+        var data = try JSONSerialization.data(withJSONObject: command)
+        data.append(10)
+        try input.fileHandleForWriting.write(contentsOf: data)
+    }
     private var output: Pipe?
     private var buffer = Data()
     private var retry: Task<Void, Never>?
@@ -160,6 +166,13 @@ final class CompanionModel: ObservableObject {
         while let newline = buffer.firstIndex(of: 10) {
             let line = Data(buffer[..<newline])
             buffer.removeSubrange(...newline)
+            let handoffPrefix = Data("SLZ_HANDOFF ".utf8)
+            if line.starts(with: handoffPrefix) {
+                if ready, !quitting, let reply = try? JSONDecoder().decode(HeadsetHandoff.Reply.self, from: line.dropFirst(handoffPrefix.count)) {
+                    handoff.receive(reply)
+                }
+                continue
+            }
             let servicePrefix = Data("SLZ_SERVICE ".utf8)
             if line.starts(with: servicePrefix) {
                 if let reply = try? JSONDecoder().decode(ServiceReply.self, from: line.dropFirst(servicePrefix.count)),
@@ -211,6 +224,7 @@ final class CompanionModel: ObservableObject {
         stopDeadline?.cancel()
         finishOpeningDashboard()
         finishServiceCommand()
+        handoff.reset()
         let wasReady = ready
         child = nil
         output?.fileHandleForReading.readabilityHandler = nil

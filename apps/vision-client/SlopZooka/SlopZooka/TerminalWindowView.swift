@@ -95,7 +95,10 @@ struct TerminalWindowView: View {
                 onNotification: { sequence, instance in
                     windows.receiveTerminalNotification(id: payload.id, sequence: sequence, serviceInstanceID: instance)
                 },
-                onSelect: { windows.readTerminalNotifications(id: payload.id) }
+                onSelect: {
+                    windows.readTerminalNotifications(id: payload.id)
+                    windows.noteInteraction(id: payload.id)
+                }
             )
         } previews: {
             FrontendListView(hostID: hostID, workspaceId: payload.workspaceId, sessionID: payload.id,

@@ -76,6 +76,10 @@ export type ServiceInfo = {
   pid: number;
   sessions: SessionSummary[];
   codexWriters?: ThreadSummary[];
+  // Private, on-demand metadata for session lists and Mac handoff.
+  handoffTerminals?: { sessionId: string; threadId?: string }[];
+  desktopOffers?: Record<string, string>;
+  handoffAttention?: Record<string, "approval" | "question">;
   capabilities?: string[];
   /** The retained process owns its writer, even after companion configuration changes. */
   logFilePath?: string;

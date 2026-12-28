@@ -118,8 +118,7 @@ struct TerminalWindowPayload: Equatable {
     let urlString: String
     var projectName: String? = nil
     var workspaceName: String? = nil
-    var compactTitle: String? = nil
-    var headerTitle: String { compactTitle ?? title }
+    var codexThreadId: String? = nil
     var displayTitle: String { [projectName, workspaceName, title].compactMap { $0 }.joined(separator: " / ") }
 
     var url: URL? {
@@ -484,6 +483,8 @@ struct ThreadHistoryPage: Codable {
     let turns: [ThreadUpdate.Snapshot.Turn]
     let nextCursor: String?
 }
+
+struct ThreadRenameResponse: Decodable { let title: String }
 
 struct ThreadUpdate: Codable {
     struct Snapshot: Codable {

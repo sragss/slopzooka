@@ -77,12 +77,13 @@ excerpts at a time. Looking up a thread leaves its session and input alone.
 Say “pull it up” to open the matched original thread in a terminal through the same resume action as the launcher. The catalog can only show what Codex has persisted.
 
 “Here” and “windows” mean SlopZooka by default. The coordinator reads this headset's
-saved terminal/preview layout, current session names, worktree associations and
+saved terminal, thread and preview layout, current session names, worktree associations and
 matching preview sources. This is desired layout, not proof of physical visibility
 or gaze; Ask and launcher utility panels are excluded from that content-window count.
-Unshared Mac capture sources are a separate catalog. “Name this terminal Login” uses
-the session rename API; native preview naming uses the existing layout owner. These
-actions do not require a coding worker or Mac terminal title manipulation.
+Unshared Mac capture sources are a separate catalog. “Name this terminal Login” updates the saved Codex name if the Mac can identify
+the thread. You can rename an open Codex conversation directly, too. Other
+terminal labels stay with the session and preview names stay with the headset
+layout. These actions run without starting a coding worker.
 
 **Stop Ask**, above the microphone, cancels the current coordinator turn. Agent
 work already sent to the Mac continues. A delayed tap cannot stop a newer Ask

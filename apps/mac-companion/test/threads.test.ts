@@ -721,6 +721,12 @@ test(
         );
         const reply = await first.request(lockedRoute + "/attach", {});
         assert.equal(reply.status, 409);
+        assert.deepEqual(
+          (await sessions.info(true)).handoffTerminals?.find(
+            (row) => row.sessionId === "fresh-writer-terminal",
+          ),
+          { sessionId: "fresh-writer-terminal", threadId: locked.id },
+        );
         assert.deepEqual(await reply.json(), {
           error: "Open in a SlopZooka terminal",
         });
@@ -1124,6 +1130,10 @@ test(
         ({ questions }) => questions[0]?.id === "style",
       )!;
       const asyncQuestion = questions.find(({ id }) => id === "async-fixture")!;
+      const attention = async () =>
+        (await sessions.info(true)).handoffAttention?.[thread.id];
+      assert.equal(await attention(), "question");
+      assert.equal((await sessions.info()).handoffAttention, undefined);
       const choice = {
         questionId: blocking.id,
         requestId: "answer-blocking",
@@ -1158,6 +1168,11 @@ test(
         ).status,
         409,
       );
+      assert.equal(
+        await attention(),
+        "question",
+        "An async choice is still open",
+      );
       const asyncReply = {
         questionId: asyncQuestion.id,
         requestId: "answer-async",
@@ -1172,6 +1187,7 @@ test(
         200,
       );
       assert.deepEqual((await snapshot(first))?.questions, []);
+      assert.equal(await attention(), undefined);
       assert.equal(
         (await first.request(route + "/turns", { ...payload, effort: "low" }))
           .status,
@@ -1301,6 +1317,7 @@ test(
       const approval = await eventually(
         async () => (await snapshot(viewerB, "", headsetViewer))?.approvals[0],
       );
+      assert.equal(await attention(), "approval");
       const agentItems = (await snapshot(viewerA))?.turns[0]?.items.filter(
         (item) => item.id === "agent-wait",
       );
@@ -1344,6 +1361,9 @@ test(
         undefined,
       );
       assert.equal(completed.approvals.length, 0);
+      assert.equal(await attention(), undefined);
+      const idleOffer = (await sessions.info(true)).desktopOffers?.[thread.id];
+      assert.ok(idleOffer);
 
       assert.equal(
         (
@@ -1402,6 +1422,17 @@ test(
           `/live-codex/${thread.id}`,
         );
       assert.equal((await retained()).update?.snapshot?.busy, true);
+      const move = (threadId: string, revision: string) =>
+        sessions.request(
+          `/live-codex/${threadId}/release-for-desktop`,
+          "POST",
+          { revision },
+        );
+      assert.equal(
+        (await sessions.info(true)).desktopOffers?.[thread.id],
+        undefined,
+      );
+      assert.deepEqual(await move(thread.id, idleOffer), { released: false });
       assert.ok(
         (await sessions.info()).codexWriters?.some(
           (writer) => writer.id === thread.id && writer.live === true,
@@ -1616,6 +1647,24 @@ test(
         ).length,
         2,
       );
+      // An idle release is conditional on this exact run, and requires
+      // thread/closed even if Codex already acknowledged the unsubscribe.
+      const moveSaved = async (expected: boolean) => {
+        assert.equal(
+          (await viewerA.request(lockedRoute + "/attach", {})).status,
+          200,
+        );
+        const offer = (await sessions.info(true)).desktopOffers?.[locked.id];
+        assert.ok(offer);
+        assert.deepEqual(await move(locked.id, idleOffer), { released: false });
+        assert.deepEqual(await move(locked.id, offer), { released: expected });
+        assert.deepEqual(await move(locked.id, offer), { released: false });
+        const saved = await (await viewerA.request(lockedRoute)).json();
+        assert.equal(saved.snapshot.canSend, false);
+      };
+      await moveSaved(true);
+      await fs.writeFile(path.join(home, "omit-close"), "");
+      await moveSaved(false);
     } finally {
       for (const server of servers) await close(server);
       codex.stop();

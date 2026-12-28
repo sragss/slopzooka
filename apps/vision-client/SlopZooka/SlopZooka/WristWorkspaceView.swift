@@ -340,7 +340,7 @@ private struct WristTerminalControl: View {
         #else
         if let session = windows.terminalSessions.dropFirst(index).first {
             VStack(spacing: 8) {
-                tile(title: session.payload.headerTitle,
+                tile(title: session.payload.title,
                      detail: session.payload.workspaceName ?? session.payload.projectName ?? "Terminal",
                      focused: session.isFocused) {
                     do { try windows.open(id: session.id); error = nil }

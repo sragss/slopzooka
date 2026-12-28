@@ -126,7 +126,11 @@ async function main() {
     }
     next();
   });
-  app.get("/info", (_req, res) =>
+  app.get("/info", async (req, res) => {
+    const terminals =
+      req.query.handoff === "1" || req.query.handoff === "names"
+        ? await manager.handoffTerminals(req.query.handoff === "names")
+        : undefined;
     res.json({
       version: SESSION_SERVICE_VERSION,
       instanceId,
@@ -134,6 +138,11 @@ async function main() {
       pid: process.pid,
       sessions: manager.summaries(),
       codexWriters: liveCodex.catalog({ writersOnly: true }),
+      handoffTerminals: terminals,
+      handoffAttention:
+        req.query.handoff === "1" ? liveCodex.handoffAttention() : undefined,
+      desktopOffers:
+        req.query.handoff === "1" ? liveCodex.desktopOffers() : undefined,
       capabilities: [
         "rename-session",
         "diagnostics-v1",
@@ -145,8 +154,8 @@ async function main() {
         ...Object.values(threadCapabilities),
       ],
       logFilePath: diagnostics.store.file,
-    } satisfies ServiceInfo),
-  );
+    } satisfies ServiceInfo);
+  });
   app.post("/diagnostics/flush", async (_req, res) =>
     res.json({ ok: await diagnostics.store.flush() }),
   );

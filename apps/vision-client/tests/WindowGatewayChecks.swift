@@ -100,6 +100,10 @@ enum Fixture {
             closedThreadViewers.append(input["viewerId"]!)
             return try json(["ok": true], for: request)
         }
+        if method == "POST", path.hasPrefix("/api/threads/codex/"), path.hasSuffix("/rename") {
+            let input = try JSONSerialization.jsonObject(with: body!) as! [String: String]
+            return try json(["title": input["name"]!], for: request)
+        }
         if method == "POST", path.hasPrefix("/api/threads/codex/"), path.hasSuffix("/turns") {
             let input = try JSONSerialization.jsonObject(with: body!) as! [String: Any]
             threadVoiceBodies.append(input)
@@ -143,8 +147,9 @@ enum Fixture {
             guard let index = sessions[key]?.firstIndex(where: { $0.id == id }) else {
                 throw CompanionError(message: "Missing session", statusCode: 404)
             }
-            let body = try JSONSerialization.jsonObject(with: body!) as! [String: String]
-            sessions[key]![index].name = body["name"]
+            let body = try JSONSerialization.jsonObject(with: body!) as! [String: Any]
+            precondition(body["codexThreadId"] as? String == sessions[key]![index].codexThreadId)
+            sessions[key]![index].name = body["name"] as? String
             let response = sessionJSON(sessions[key]![index])
             if let callback = beforeRenameReply { beforeRenameReply = nil; try await callback() }
             return try json(["session": response], for: request)
@@ -1338,10 +1343,14 @@ struct WindowGatewayChecks {
             "A lost resume reply must retain the operation ID")
         let id = Fixture.resumeIDs[0]
         precondition(opened == [id] && gateway.terminalPayload(for: id)?.workspaceId == "codex-directory")
-        precondition(gateway.terminalPayload(for: id)?.headerTitle == "codex"
-            && gateway.terminalPayload(for: id)?.title == "Codex Coordinator • folder")
-        try await gateway.rename(id: id, name: "Boss")
-        precondition(opened == [id] && gateway.terminalPayload(for: id)?.headerTitle == "Boss")
+        precondition(gateway.terminalPayload(for: id)?.title == "Codex Coordinator")
+        let threadID = gateway.terminalPayload(for: id)!.codexThreadId!
+        do {
+            try await gateway.rename(id: id, name: "Wrong thread", target: .thread("stale"))
+            preconditionFailure("Should reject a stale thread")
+        } catch is CompanionError {}
+        try await gateway.rename(id: id, name: "  Boss Notes  ", target: .thread(threadID))
+        precondition(opened == [id] && gateway.terminalPayload(for: id)?.title == "Boss Notes")
         precondition(Fixture.sessions[base.host!]!.first?.codexThreadId == thread.id)
         gateway.observe(id: id, isPresented: true, isFocused: true)
         gateway.close(id: id)
@@ -1357,7 +1366,7 @@ struct WindowGatewayChecks {
         await client.refreshSessions(hostID: "codex-host", force: true)
         precondition(recovered.terminalPayload(for: id) != nil,
             "Thread terminals must recover from session snapshots without a launcher action")
-        precondition(recovered.terminalPayload(for: id)?.headerTitle == "Boss")
+        precondition(recovered.terminalPayload(for: id)?.title == "Boss Notes")
         precondition(Fixture.resumeIDs.count == 3, "Restoration must not launch another Codex process")
 
         var closeRelease: CheckedContinuation<Void, Never>?
@@ -1392,6 +1401,16 @@ struct WindowGatewayChecks {
         let viewerID = threadGateway.threadViewerID(for: threadRecord.id)!
         threadGateway.observe(id: threadRecord.id, isPresented: true, isFocused: true)
         precondition(!threadGateway.canDictateThread(threadRecord.id))
+        threadGateway.updateThreadTitle(threadRecord.id, viewerID: viewerID, replacing: nil, with: thread.title)
+        precondition(threadGateway.canRename(threadRecord.id))
+        let priorInputs = Fixture.threadVoiceBodies.count
+        try await threadGateway.rename(id: threadRecord.id, name: "  Shared chat title  ", target: .thread(thread.id))
+        threadGateway.updateThreadTitle(threadRecord.id, viewerID: viewerID, replacing: thread.title, with: "Old poll")
+        precondition(threadGateway.threadTitle(for: threadRecord.id) == "Shared chat title")
+        precondition(Fixture.threadVoiceBodies.count == priorInputs && !threadGateway.canDictateThread(threadRecord.id))
+        precondition(Fixture.requests.contains("POST /api/threads/codex/\(thread.id)/rename"))
+        threadGateway.updateThreadTitle(threadRecord.id, viewerID: viewerID, replacing: "Shared chat title", with: "Desktop edit")
+        precondition(threadGateway.threadTitle(for: threadRecord.id) == "Desktop edit")
         threadGateway.updateThreadVoice(threadRecord.id, viewerID: viewerID, available: true)
         precondition(threadGateway.canDictateThread(threadRecord.id))
         let dictated = TerminalVoiceCommand(targetID: threadRecord.id, commandID: UUID().uuidString,
@@ -1412,6 +1431,8 @@ struct WindowGatewayChecks {
         precondition(WindowPersistence(defaults: defaults).windows(hostID: "codex-host").isEmpty)
         try threadGateway.open(id: threadRecord.id)
         precondition(threadGateway.threadViewerID(for: threadRecord.id) != viewerID)
+        threadGateway.updateThreadTitle(threadRecord.id, viewerID: viewerID, replacing: nil, with: "Retired")
+        precondition(threadGateway.threadTitle(for: threadRecord.id) == nil)
         threadGateway.observe(id: threadRecord.id, isPresented: true, isFocused: true)
         threadGateway.updateThreadVoice(threadRecord.id, viewerID: viewerID, available: true)
         precondition(!threadGateway.canDictateThread(threadRecord.id), "A retired viewer cannot enable dictation")

@@ -164,7 +164,7 @@ record leaves an ordinary Git row. No code writes Codex metadata or claims
 an existing writer during discovery. Older retained services reject native
 launches and keep running their existing terminals.
 
-Managed worktree display names and stable default window labels live in the Mac worktree index, using its existing serialized mutations and atomic writes. `workspace.ts` enriches HTTP session summaries with repo/worktree context and defaults, including sessions from an older retained service. Explicit window renames remain with `SessionManager`; `names.ts` shares the normalization and validation. Naming metadata does not own process or window lifetime. Worktree renames keep Git branches and worktree paths unchanged. Native naming uses one voice controller and gateway route for both targets. Metadata naming availability is independent of renderer readiness and terminal input focus; scene inactivity still pauses capture. The header uses the same diagonal geometry for divider lines, hit targets, and full-height hover fills, clipped once to its outer glass shape; a forced session refresh rejects pre-mutation replies and also works for windows tied to another accepted Mac.
+Managed worktree display names and stable default window labels live in the Mac worktree index, using its existing serialized mutations and atomic writes. `workspace.ts` enriches HTTP session summaries with repo/worktree context and defaults, including sessions from an older retained service. Unlinked terminal renames remain with `SessionManager` and use `names.ts` for validation. Linked Codex terminals use the saved thread name. Naming metadata does not own process or window lifetime. Worktree renames keep Git branches and worktree paths unchanged. Native naming uses one voice controller and gateway route for both targets. Metadata naming availability is independent of renderer readiness and terminal input focus; scene inactivity still pauses capture. The header uses the same diagonal geometry for divider lines, hit targets, and full-height hover fills, clipped once to its outer glass shape; a forced session refresh rejects pre-mutation replies and also works for windows tied to another accepted Mac.
 
 ## Terminal transport
 
@@ -291,6 +291,50 @@ with no answer or duration allow up to 30 seconds of inferred activity after the
 last write. Long pauses may temporarily look interrupted. This affects only
 presentation. Both sources use the same timeline, keyed rows and animation rules.
 
+The Codex App Server owns the name. `codex-names.ts` projects `thread.name`
+or an unpersisted prompt preview, coalesces metadata reads for five seconds
+and confirms `thread/name/set` with a readback. A rename never calls resume
+or replays a mutation. The companion resolves session names at the HTTP
+boundary so retained PTYs cannot override Desktop edits. A title digest in
+each viewer’s revision exposes metadata-only changes without touching a
+writer, transcript or layout. A headset editor sends its expected thread ID
+and a mismatched terminal binding rejects the write.
+
+The Mac menu requests `headset-handoff.ts` through the private desktop pipe
+only while open. `WindowLayoutStore` records Mac receipt times for opens,
+focus and accepted headset actions alongside each client's layout. The times
+do not change its revision or leave the Mac. Closing a window removes its
+timestamp. The menu joins desired targets to the current service snapshot
+and reads saved titles without subscribing. It fills up to six places from
+the newest candidates, skipping missing chats in up to four batches of six.
+An open request rechecks the exact selected IDs across the current layout,
+so a later focus event cannot change the selection. Only the private handoff
+query asks for outstanding approval or question flags. It never sends the
+contents of those requests or extends a writer’s lifetime. The session service can associate
+a CLI with a single observed writer descriptor in its process tree and Codex home.
+A newly observed chat takes precedence for naming after a switch. The original
+launch ID remains available for retry deduplication.
+Ambiguous terminals retain their own session ID. Session listings reuse a
+five-second sample. Menu actions and renames request a fresh one. Service
+health checks skip this inspection.
+
+Six tabs can exhaust both saved-history readers and the browser's HTTP/1.1
+connections. Up to eight saved reads can wait three seconds for one of four
+readers. The companion allows three browser polls to block on a live update.
+Additional polls check the current revision immediately, leaving connections
+available for input. Native viewers use a separate connection pool.
+Browser tab icons use existing snapshots and terminal notification events.
+They require no extra subscription. Hidden terminal tabs resolve their
+initial session title and defer routine title refreshes until visible.
+
+Clicks check the service instance and current targets again. Each browser
+link redeems an origin-bound, single-use dashboard ticket before navigating
+to the server-selected chat or terminal. **Move to Codex** is an explicit
+private service operation bound to an idle run revision. It rejects racing
+turns and waits for `thread/closed` after unsubscribing before returning a
+Desktop link. It never calls End Session. The deep link requests navigation
+only. A different app can still acquire the writer during the switch.
+
 The dashboard serves the Threads renderer and the headset bundles those same
 generated assets. `ThreadWindowView.swift` binds the document to its
 gateway-resolved thread and bridges a small set of typed requests to
@@ -316,10 +360,15 @@ App Server reader, independent of live turn execution, and prefers tool icons
 over server icons for each theme. It accepts bounded inline images and HTTPS
 images from the configured server origin or an existing trusted asset host.
 
-On visionOS, a native window ornament sends the Details toggle to the bundled
-document and renders the reported connection and panel state. The document is
-the panel state owner. The thread window is bound to one identity and the
-launcher opens other threads through the gateway. Each native viewer observes
+On visionOS, the thread ornament gets its title from authenticated snapshots
+through `WindowGateway`. The gateway rejects stale viewer IDs and late title
+updates after a rename. Codex titles in chat and linked terminal ornaments
+share a voice-only button. It starts the same SpeechTranscriber capture as
+dictation, with pause-to-save and the current chat’s vocabulary hints when
+available. The WebKit document hides its browser header and owns the Details
+panel. The ornament toggles that panel and shows the reported connection and
+panel state. The thread window is bound to one identity and the launcher
+opens other threads through the gateway. Each native viewer observes
 approval IDs from the same authenticated snapshots it gives the transcript. The
 first snapshot establishes a silent baseline. New IDs update the ornament and
 can play the shared scene-anchored window chime when enabled.
