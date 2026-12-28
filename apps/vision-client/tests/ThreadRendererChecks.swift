@@ -109,7 +109,7 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
                 }; 0
                 """)
                 awaitingInitialSnapshot = false
-                try await check("document.getElementById('title').textContent === 'Review the release notes' && document.querySelector('.commentary')?.textContent.includes('workspace') && document.querySelector('summary .text-shimmer')?.textContent === 'Running git diff --stat' && Array.from(document.querySelectorAll('.text-shimmer')).some(node => node.textContent === 'Writing notes.md') && document.querySelector('summary[data-kind=Images]')?.textContent === 'Viewed 2 images' && document.querySelectorAll('#turns .turn > .commentary').length === 2 && document.querySelector('#send').getAttribute('aria-label') === 'Stop turn'")
+                try await check("document.querySelector('#conversation-header').hidden && !document.getElementById('title').textContent && document.querySelector('.commentary')?.textContent.includes('workspace') && document.querySelector('summary .text-shimmer')?.textContent === 'Running git diff --stat' && Array.from(document.querySelectorAll('.text-shimmer')).some(node => node.textContent === 'Writing notes.md') && document.querySelector('summary[data-kind=Images]')?.textContent === 'Viewed 2 images' && document.querySelectorAll('#turns .turn > .commentary').length === 2 && document.querySelector('#send').getAttribute('aria-label') === 'Stop turn'")
                 guard try await view.evaluateJavaScript("document.querySelector('#load-older').hidden") as? Bool == true else {
                     throw NSError(domain: "A first turn displayed Load older messages", code: 1)
                 }
@@ -325,6 +325,7 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
                 try await checkControls(status: "saved", details: "false")
                 precondition(workspaceImageReads == 2, "A status change should preserve the loaded preview")
                 try await check("document.querySelector('#composer-fields').inert && !document.querySelector('#branch-saved-chat').hidden")
+                try await check("document.querySelector('#conversation-header').hidden && document.querySelector('#history').getBoundingClientRect().top === 0")
                 _ = try await view.evaluateJavaScript("document.querySelector('#enable-writing').click(); 0")
                 try await check("document.querySelector('#lock-message').textContent === 'This thread is open in another Codex app.' && document.querySelector('#enable-writing').textContent === '↻'")
                 _ = try await view.evaluateJavaScript("document.querySelector('#branch-saved-chat').click(); 0")
@@ -368,7 +369,7 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
                 provider = "claude"
                 view.configuration.userContentController.removeAllUserScripts()
                 view.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
-                try await check("document.querySelector('#provider').textContent === 'Claude Code' && !document.body.hasAttribute('data-native-voice')")
+                try await check("document.querySelector('#conversation-header').hidden && document.querySelector('#rename-thread').hidden && !document.body.hasAttribute('data-native-voice')")
                 try await check("document.querySelector('#composer').getBoundingClientRect().right > innerWidth - 156")
                 _ = try await view.evaluateJavaScript("document.querySelector('.question-option').click(); 0")
                 try await check("document.querySelector('.question-option')?.getAttribute('aria-pressed') === 'true' && !document.querySelector('.question-send').disabled")
@@ -394,12 +395,17 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
             const input = document.getElementById('input');
             input.value = value;
             input.dispatchEvent(new Event('input'));
+            // The edit posts its save asynchronously. A read on the same bridge
+            // drains the native draft queue before Swift inspects the result.
+            await window.webkit.messageHandlers.thread.postMessage({action: 'composer-draft', threadId: 'fixture'});
             """, arguments: ["value": value], in: nil, contentWorld: .page)
         }
         let initial = try drafts.load()
         precondition(initial == nil, "Confirmed text and attachments must be retired")
         try await edit("  Keep this draft  ")
-        let original = try drafts.load()!
+        guard let original = try drafts.load() else {
+            throw NSError(domain: "No draft after the native bridge acknowledged the edit", code: 1)
+        }
         precondition(original.text == "  Keep this draft  ")
         for (host, id) in [("laptop", "fixture"), ("studio", "other")] {
             let other = ThreadComposerDraftStore(target: .init(hostID: host, provider: .codex, threadID: id),
@@ -457,15 +463,21 @@ final class Probe: ThreadRendererFixture, NSApplicationDelegate {
           const thread = threads.find(t => path.includes('/' + t.id + '?'));
           const questions = [{id: 'browser', questions: [{id: 'pick', title: 'Pick one',
             options: [{label: 'Automatic'}, {label: 'Button'}], allowOther: true}]}];
-          return Response.json({snapshot: {thread, revision: '1', turns: [], approvals: [], questions, canSend: true}});
+          const approvals = window.approval ? [{id: 'request', title: 'Approve', detail: 'Test task'}] : [];
+          return Response.json({snapshot: {thread, revision: '1', turns: [], approvals,
+            questions: thread?.id === 'Second' ? [] : questions, canSend: true}});
         };
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         view.loadFileURL(entry, allowingReadAccessTo: entry.deletingLastPathComponent())
         try await check("document.querySelectorAll('.thread-row').length === 2")
         _ = try await view.evaluateJavaScript("document.querySelector('.thread-row').click(); 0")
         try await check("document.querySelector('#title').textContent === 'First'")
-        _ = try await view.evaluateJavaScript("document.querySelector('#branch-chat').click(); document.querySelectorAll('.thread-row')[1].click(); 0")
+        try await check("document.title.startsWith('First · Open question') && document.querySelector('link[rel=icon]').dataset.state === 'question'")
+        _ = try await view.evaluateJavaScript("window.approval = true; 0")
+        try await check("document.title.startsWith('First · Needs approval') && document.querySelector('link[rel=icon]').dataset.state === 'alert'")
+        _ = try await view.evaluateJavaScript("window.approval = false; document.querySelector('#branch-chat').click(); document.querySelectorAll('.thread-row')[1].click(); 0")
         try await check("document.querySelector('#title').textContent === 'Second' && !document.querySelector('#branch-chat').disabled")
+        try await check("document.title === 'Second · SlopZooka' && document.querySelector('link[rel=icon]').dataset.state === 'default'")
         _ = try await view.evaluateJavaScript("document.querySelector('.thread-row').click(); 0")
         try await check("document.querySelector('#title').textContent === 'First'")
         _ = try await view.evaluateJavaScript("document.querySelector('#input').value = 'New draft'; releaseBranch(); 0")

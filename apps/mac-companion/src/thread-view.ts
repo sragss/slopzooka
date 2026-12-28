@@ -1,3 +1,4 @@
+import { setTabIcon } from "./tab-icon.js";
 import { dictationHints } from "./dictation-context.js";
 import MarkdownIt from "markdown-it";
 import {
@@ -99,7 +100,10 @@ const threadHost = window as Window & {
   };
 };
 const native = threadHost.webkit?.messageHandlers?.thread;
-if (native) document.body.setAttribute("data-native-thread", "");
+if (native) {
+  document.body.setAttribute("data-native-thread", "");
+  $("conversation-header").hidden = true;
+}
 const micClearance = threadHost.slzThreadMicClearance;
 if (
   native &&
@@ -402,12 +406,32 @@ function reportWindowControls(): void {
 }
 function status(state: keyof typeof statusText): void {
   connectionState = state;
+  if (!native) updateBrowserTab();
   $("thread-loading").hidden = !!native || state !== "connecting";
   $("connection").hidden = !!native || state === "connecting";
   $("connection").textContent = state === "ready" ? "" : statusText[state];
   $("connection").dataset.live = String(state === "live");
   $("details-status").textContent = statusText[state];
   reportWindowControls();
+}
+function updateBrowserTab() {
+  const snapshot = viewer.current;
+  const connected =
+    connectionState !== "reconnecting" && connectionState !== "connecting";
+  const actionable = connected && snapshot?.canSend;
+  const [icon, label] =
+    actionable && snapshot.approvals.length
+      ? (["alert", "Needs approval"] as const)
+      : actionable && snapshot.questions?.length
+        ? (["question", "Open question"] as const)
+        : connectionState === "live"
+          ? (["working", "Working"] as const)
+          : (["default", ""] as const);
+  setTabIcon(icon);
+  const title = [snapshot?.thread.title || "Threads", label, "SlopZooka"]
+    .filter(Boolean)
+    .join(" · ");
+  if (document.title !== title) document.title = title;
 }
 function nearEnd(): boolean {
   return scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 50;
@@ -1381,8 +1405,11 @@ function render(snapshot: ThreadSnapshot, reconnecting: boolean): void {
     !!native || snapshot.thread.provider !== "codex";
   detailsToggle.hidden = !!native;
   if (activeTurn()?.id !== viewer.interrupting) viewer.interrupting = undefined;
-  $("title").textContent = snapshot.thread.title;
-  $("provider").textContent = providerName(snapshot.thread.provider);
+  if (!native) {
+    $("rename-thread").hidden = snapshot.thread.provider !== "codex";
+    $("title").textContent = snapshot.thread.title;
+    $("provider").textContent = providerName(snapshot.thread.provider);
+  }
   const project = $("project");
   project.textContent =
     snapshot.thread.cwd.split("/").filter(Boolean).at(-1) ?? "";
@@ -1596,10 +1623,72 @@ async function watch(viewing: ThreadViewer): Promise<void> {
   }
 }
 
+// The headset uses the native name ornament and never edits a title in WebKit.
+const renameForm = $<HTMLFormElement>("rename-form");
+function bindBrowserRename() {
+  const edit = $("rename-thread");
+  const field = $<HTMLInputElement>("thread-name");
+  const save = $<HTMLButtonElement>("save-rename");
+  const cancel = $<HTMLButtonElement>("cancel-rename");
+  const errorLabel = $("rename-error");
+  const saving = (busy: boolean) => {
+    field.disabled = save.disabled = cancel.disabled = busy;
+  };
+  const close = () => {
+    renameForm.hidden = true;
+    edit.focus();
+  };
+  edit.onclick = () => {
+    if (viewer.current?.thread.provider !== "codex") return;
+    field.value = viewer.current.thread.title;
+    errorLabel.textContent = "";
+    saving(false);
+    renameForm.hidden = false;
+    field.focus();
+    field.select();
+  };
+  cancel.onclick = close;
+  renameForm.onkeydown = (event) => {
+    if (event.key !== "Escape" || save.disabled) return;
+    event.preventDefault();
+    close();
+  };
+  renameForm.onsubmit = async (event) => {
+    event.preventDefault();
+    const viewing = viewer;
+    if (viewing.current?.thread.provider !== "codex" || save.disabled) return;
+    const name = field.value.trim();
+    if (!name || name.length > 120) {
+      errorLabel.textContent = "Use a name between 1 and 120 characters.";
+      return;
+    }
+    saving(true);
+    errorLabel.textContent = "";
+    try {
+      const { title } = await api<{ title: string }>(
+        "/api/threads/" + key(viewing.current.thread) + "/rename",
+        { name },
+      );
+      if (!viewing.active) return;
+      close();
+      const snapshot = viewing.current;
+      render({ ...snapshot, thread: { ...snapshot.thread, title } }, false);
+      viewing.refreshAfterAction();
+    } catch (error) {
+      if (!viewing.active) return;
+      errorLabel.textContent = message(error);
+      saving(false);
+      field.focus();
+    }
+  };
+}
+
 function open(thread: ThreadIdentity): void {
   if (same(viewer.target, thread)) return;
   if (!native) $("thread-empty").hidden = true;
   viewer.close();
+  renameForm.hidden = true;
+  $("rename-thread").hidden = true;
   viewer = new ThreadViewer(thread);
   $("branch-worktree").hidden = $("branch-chat").hidden = true;
   for (const button of branchButtons) button.disabled = false;
@@ -1849,6 +1938,7 @@ async function loadCatalog(): Promise<void> {
   }
 }
 function bindDashboard(): void {
+  bindBrowserRename();
   const panel = $("catalog");
   const toggle = $("toggle-catalog");
   const navigation = $<HTMLTemplateElement>("dashboard-navigation");

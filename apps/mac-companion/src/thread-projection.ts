@@ -1,3 +1,4 @@
+import { codexTitle } from "./codex-names.js";
 import path from "node:path";
 import type {
   ThreadImage,
@@ -35,16 +36,6 @@ import { asyncQuestions, questionReply } from "./thread-questions.js";
 
 export const threadTextLimit = 24_000;
 export const threadItemLimit = 100;
-export function threadTitle(value: string, fallback: string): string {
-  return (
-    value
-      .split(/\r?\n/, 1)[0]!
-      .replace(/\p{Cc}/gu, " ")
-      .trim()
-      .slice(0, 80) || fallback
-  );
-}
-
 export function codexSummary(row: RpcObject): ThreadSummary | undefined {
   const { id, cwd } = row;
   if (
@@ -60,7 +51,7 @@ export function codexSummary(row: RpcObject): ThreadSummary | undefined {
     provider: "codex",
     id,
     cwd,
-    title: threadTitle(string(row.name) || string(row.preview), "Codex thread"),
+    title: codexTitle(row.name, row.preview),
     updatedAt: Number.isFinite(updatedAt) ? updatedAt * 1000 : 0,
     canResumeTerminal: false,
     repository: githubRepository(object(row.gitInfo).originUrl),

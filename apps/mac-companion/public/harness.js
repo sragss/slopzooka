@@ -290,7 +290,7 @@ var browserLog = eventLogger(
     bytes += length;
   },
   {
-    buildId: true ? "58d0185c88bb9623bb90232b29642e049a428af168ac01568dc0cd2af4b54a6d" : "unknown"
+    buildId: true ? "86c59ba1aa0f9daa653c0ee52b43163b4225b0d57645ba0189d3829c6f25f632" : "unknown"
   }
 );
 var log = browserLog("diagnostics");
@@ -1063,7 +1063,11 @@ async function connect() {
     const ticket = dashboardTicket;
     dashboardTicket = null;
     try {
-      await api("/api/pair/dashboard", { ticket });
+      const { next } = await api("/api/pair/dashboard", { ticket });
+      if (next) {
+        location.replace(next);
+        return;
+      }
     } catch (error) {
       gate(false);
       failure(

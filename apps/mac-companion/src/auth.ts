@@ -38,7 +38,7 @@ export class Pairing {
   }
   private readonly dashboardTickets = new Map<
     string,
-    { origin: string; expires: number }
+    { origin: string; expires: number; next?: string }
   >();
   private readonly tokens: Set<string>;
   private attempts = { count: 0, until: 0 };
@@ -69,7 +69,10 @@ export class Pairing {
   }
   // Issued only through the private desktop pipe. The fragment never reaches
   // HTTP access logs or Referer headers; the browser exchanges it once for a cookie.
-  dashboardLink(destination: string): string {
+  dashboardLink(
+    destination: string,
+    target?: { sessionId: string } | { threadId: string },
+  ): string {
     const url = new URL(destination);
     for (const [key, ticket] of this.dashboardTickets) {
       if (ticket.expires <= this.now()) this.dashboardTickets.delete(key);
@@ -78,6 +81,11 @@ export class Pairing {
     this.dashboardTickets.set(this.digest(ticket), {
       origin: url.origin,
       expires: this.now() + 60_000,
+      next:
+        target &&
+        ("sessionId" in target
+          ? "/terminal?sessionId=" + encodeURIComponent(target.sessionId)
+          : "/thread/?thread=codex/" + encodeURIComponent(target.threadId)),
     });
     if (this.dashboardTickets.size > 8)
       this.dashboardTickets.delete(this.dashboardTickets.keys().next().value!);
@@ -177,7 +185,7 @@ export class Pairing {
         this.authorized(req) ? this.credential(req) : this.issueCredential(),
       );
       this.noteConnection(req);
-      res.json({ ok: true });
+      res.json({ ok: true, next: ticket.next });
     });
     app.post("/api/pair", (req, res) => {
       const now = this.now();

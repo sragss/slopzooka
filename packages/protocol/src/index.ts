@@ -5,12 +5,12 @@ export type SessionSummary = {
   workspaceId: string;
   profile: TuiProfile | null;
   title: string;
-  /** User-assigned name; title remains the original fallback. */
+  /** Local terminal label or, in linked HTTP summaries, the same Codex title. */
   name?: string;
   /** Mac-owned display context; absent on older companions and raw PTY messages. */
   projectName?: string;
   workspaceName?: string;
-  /** Saved Codex conversation resumed by this terminal. */
+  /** Resumed Codex conversation or an observed writer in an HTTP session summary. */
   codexThreadId?: string;
   claudeThreadId?: string;
   cwd: string;

@@ -347,9 +347,6 @@ private struct TerminalVoiceDraft: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if pausedText == nil, voice.mode == .rename {
-                Text("Name this \(voice.renameTarget.rawValue)").font(.title2.weight(.semibold))
-            }
             if !transcriptOnly { statusRow }
             // In the compact draft the inset scrolls away with the first line.
             // Keep the fading viewport flush with the glass and the card height fixed.
@@ -358,7 +355,7 @@ private struct TerminalVoiceDraft: View {
                 #if TERMINAL_LAB
                 .labTerminalBounds("transcriptViewport", visible: voice.targetID == id)
                 #endif
-                .frame(height: transcriptOnly ? 136 + inset : (voice.mode == .rename || voice.mode == .draft ? 148 : 80))
+                .frame(height: transcriptOnly ? 136 + inset : (voice.mode == .draft ? 148 : 80))
             if pausedText != nil {
                 Text("Draft paused. Hold this mic to continue.").font(.caption)
             } else if transcriptOnly, voice.targetID == id, let issue = voice.dictationIssue {
@@ -436,7 +433,7 @@ private struct TerminalVoiceDraft: View {
                                     .font(.caption)
                             }
                         } else {
-                            Text(status).font(.caption)
+                            Text(status).font(voice.mode == .rename ? .subheadline.weight(.medium) : .caption)
                         }
                     }
                     .id(status)
@@ -471,12 +468,16 @@ private struct TerminalVoiceDraft: View {
     }
 
     private var placeholder: String {
-        if voice.mode == .rename { return "Say a name. A short pause saves it with dashes between words." }
+        if voice.mode == .rename {
+            return voice.renameTarget.threadID == nil
+                ? "Words will be joined with dashes."
+                : "New name…"
+        }
         return "Speak naturally."
     }
 
     private var draft: String {
-        voice.mode == .rename ? WindowName.normalized(voice.transcript) : voice.transcript
+        voice.mode == .rename ? voice.renameTarget.prepare(voice.transcript) : voice.transcript
     }
 }
 

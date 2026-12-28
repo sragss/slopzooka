@@ -41,6 +41,7 @@ import { type ServiceInfo } from "./session-service-protocol.js";
 import { Pairing } from "./auth.js";
 import { loadDesktopPath } from "./desktop.js";
 import { DashboardAddress } from "./dashboard-address.js";
+import { HeadsetHandoff } from "./headset-handoff.js";
 import { CodexThreads } from "./codex-threads.js";
 import { installCodexThreadRoutes } from "./codex-http.js";
 import { installThreadRoutes } from "./thread-http.js";
@@ -226,6 +227,51 @@ app.use((req, res, next) => {
   next();
 });
 pairing.install(app);
+const windowLayouts = new WindowLayoutStore(
+  workspacePaths().slopzookaHome,
+  async () =>
+    new Set(
+      (await sessionService.info()).sessions
+        .filter((s) => s.status === "running" && !s.ending)
+        .map((s) => s.id),
+    ),
+);
+// Successful headset actions also update recency on older headsets. Neither
+// browser input nor background transcript polls should reorder this list.
+app.post(
+  ["/api/threads/codex/:threadId/:action", "/api/sessions/:sessionId/input"],
+  (req, res, next) => {
+    const client = req.header("X-SlopZooka-Client-ID");
+    const { threadId, sessionId, action } = req.params;
+    const terminal = typeof sessionId === "string" ? sessionId : undefined;
+    if (
+      client &&
+      req.header("Authorization")?.startsWith("Bearer ") &&
+      (terminal ||
+        (typeof action === "string" &&
+          [
+            "turns",
+            "questions",
+            "attach",
+            "approvals",
+            "interrupt",
+            "rename",
+          ].includes(action)))
+    ) {
+      res.once("finish", () => {
+        if (res.statusCode >= 200 && res.statusCode < 300)
+          void windowLayouts
+            .touch(
+              client.toLowerCase(),
+              terminal ?? "codex:" + threadId,
+              terminal ? "terminal" : "thread",
+            )
+            .catch(() => logger.warn("handoff.touch.failed"));
+      });
+    }
+    next();
+  },
+);
 installCoordinatorRoutes(
   app,
   coordinator,
@@ -255,15 +301,6 @@ installThreadRoutes(
 installBugReportRoutes(app, diagnostics.store.directory, gitHubClient);
 installDiagnosticsRoutes(app, diagnostics, pairing.hostId, () =>
   sessionService.flushLogs(),
-);
-const windowLayouts = new WindowLayoutStore(
-  workspacePaths().slopzookaHome,
-  async () =>
-    new Set(
-      (await sessionService.info()).sessions
-        .filter((s) => s.status === "running" && !s.ending)
-        .map((s) => s.id),
-    ),
 );
 app.get("/api/window-layout", (req, _res, next) => {
   bindPreview.register(req);
@@ -325,15 +362,42 @@ app.get("/health", (_req, res) => {
   });
 });
 
+// Resolve titles at the HTTP boundary so retained services and restored
+// terminals cannot shadow a Desktop rename with an old local nickname.
+async function sessionCatalog() {
+  const info = await sessionService.info("names");
+  const hints = new Map(
+    info.handoffTerminals?.map((t) => [t.sessionId, t.threadId]),
+  );
+  const writers = info.codexWriters ?? [];
+  const sessions = info.sessions.map((s) => {
+    const codexThreadId = hints.get(s.id) ?? s.codexThreadId;
+    return codexThreadId ? { ...s, codexThreadId } : s;
+  });
+  const names = await codexThreads.names.lookup([
+    ...sessions.map((s) => s.codexThreadId),
+    ...writers.map((w) => w.id),
+  ]);
+  return {
+    sessions: await workspaceService.describeSessions(
+      sessions.map((s) => {
+        if (!s.codexThreadId) return s;
+        const title = names.get(s.codexThreadId)?.title ?? s.title;
+        return { ...s, title, name: title };
+      }),
+    ),
+    codexWriters: info.codexWriters?.map((w) => ({
+      ...w,
+      title: names.get(w.id)?.title ?? w.title,
+    })),
+    companionInstanceId,
+    serviceInstanceId: info.instanceId,
+  };
+}
+
 app.get("/api/sessions", async (_req, res) => {
   try {
-    const info = await sessionService.info();
-    res.json({
-      sessions: await workspaceService.describeSessions(info.sessions),
-      codexWriters: info.codexWriters,
-      companionInstanceId,
-      serviceInstanceId: info.instanceId,
-    });
+    res.json(await sessionCatalog());
   } catch (error) {
     sendWorkspaceError(res, error, "Session service unavailable");
   }
@@ -403,9 +467,7 @@ app.post(
           ),
         ),
       });
-      const sessions = await workspaceService.describeSessions(
-        (await sessionService.info()).sessions,
-      );
+      const { sessions } = await sessionCatalog();
       res.status(201).json({
         session: sessions.find((candidate) => candidate.id === session.id),
       });
@@ -418,10 +480,29 @@ app.patch("/api/sessions/:sessionId", async (req, res) => {
   try {
     if (!validId(req.params.sessionId))
       throw new ServiceError("Valid sessionId required", 400);
-    const session = await sessionService.rename(
-      req.params.sessionId,
-      req.body?.name,
-    );
+    const id = req.params.sessionId;
+    const info = await sessionService.info(true);
+    const current = info.sessions.find((s) => s.id === id);
+    if (!current || current.ending)
+      throw new ServiceError("Session unavailable.", 404);
+    const threadId =
+      info.handoffTerminals?.find((t) => t.sessionId === id)?.threadId ??
+      current.codexThreadId;
+    if (
+      req.body?.codexThreadId !== undefined &&
+      req.body.codexThreadId !== (threadId ?? null)
+    )
+      throw new ServiceError(
+        "The terminal changed threads. Refresh and try again.",
+        409,
+      );
+    let session;
+    if (threadId) {
+      const title = await codexThreads.names.rename(threadId, req.body?.name);
+      session = { ...current, codexThreadId: threadId, name: title, title };
+    } else {
+      session = await sessionService.rename(id, req.body?.name);
+    }
     const [described] = await workspaceService.describeSessions([session]);
     res.json({ session: described });
   } catch (error) {
@@ -1088,6 +1169,7 @@ let shuttingDown = false;
 function publishDesktopStatus(): void {
   if (
     process.env.SLOPZOOKA_DESKTOP !== "1" ||
+    !admissionReady ||
     !server.listening ||
     shuttingDown
   )
@@ -1110,6 +1192,13 @@ function publishDesktopStatus(): void {
   );
 }
 if (process.env.SLOPZOOKA_DESKTOP === "1") {
+  const handoff = new HeadsetHandoff(
+    windowLayouts,
+    sessionService,
+    codexThreads,
+    () => dashboardAddress.destination(),
+    pairing,
+  );
   // An app crash closes this pipe too: do not orphan a hidden companion.
   let desktopInput = "";
   process.stdin.setEncoding("utf8");
@@ -1126,6 +1215,24 @@ if (process.env.SLOPZOOKA_DESKTOP === "1") {
       try {
         const command = JSON.parse(line);
         if (!validId(command.requestId)) continue;
+        if (
+          command.type === "list-handoff" ||
+          command.type === "open-handoff"
+        ) {
+          const reply = (data: object) => {
+            if (!shuttingDown)
+              console.log(
+                "SLZ_HANDOFF " +
+                  JSON.stringify({ requestId: command.requestId, ...data }),
+              );
+          };
+          void (
+            command.type === "list-handoff"
+              ? handoff.list()
+              : handoff.open(command)
+          ).then(reply, () => reply({ unavailable: true }));
+          continue;
+        }
         if (
           command.type === "restart-session-service" ||
           command.type === "stop-session-service"

@@ -119,6 +119,19 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
     if (mode === "oversize") { process.stdout.write("x".repeat(5 * 1024 * 1024)); return; }
     if (mode === "malformed") { console.log(JSON.stringify({ id: message.id, result: { data: null } })); return; }
     let result;
+    // Model the shared Codex metadata store across independent App Servers.
+    const namesFile = path.join(home, "thread-names.json");
+    const names = fs.existsSync(namesFile) ? JSON.parse(fs.readFileSync(namesFile, "utf8")) : {};
+    if (message.method === "thread/name/set") {
+      const { threadId, name } = message.params;
+      if (!fs.existsSync(path.join(home, "ignore-name"))) {
+        names[threadId] = name;
+        fs.writeFileSync(namesFile, JSON.stringify(names));
+        notify("thread/name/updated", { threadId, threadName: name });
+      }
+      result = {};
+    }
+    for (const thread of threads) if (thread.id in names) thread.name = names[thread.id];
     if (message.method === "initialize") result = {};
     if (message.method === "thread/list")
       result = { data: threads, nextCursor: "do-not-follow" };
@@ -303,6 +316,8 @@ if (process.env.SLOPZOOKA_SESSION_ID === "fresh-codex") {
           return;
         }
         result = { status: "unsubscribed" };
+        if (!fs.existsSync(path.join(home, "omit-close")))
+          setTimeout(() => notify("thread/closed", { threadId: message.params.threadId }), 20);
       }
       if (message.method === "turn/interrupt") {
         const {threadId, turnId} = message.params;

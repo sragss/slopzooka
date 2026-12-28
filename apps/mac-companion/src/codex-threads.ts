@@ -4,8 +4,10 @@ import { githubRepository } from "./git-worktrees.js";
 import { ServiceError } from "./errors.js";
 import type { Logger } from "./logger.js";
 import { validCodexThreadId } from "./session-service-protocol.js";
-
 import { CodexConnection, type RpcObject } from "./codex-connection.js";
+import { codexTitle, CodexNames } from "./codex-names.js";
+
+const readerLimit = 4;
 
 export type CodexThread = {
   id: string;
@@ -18,8 +20,10 @@ export type CodexThread = {
 
 /** Metadata only. Codex owns its history format, indexing, and migrations. */
 export class CodexThreads {
+  readonly names = new CodexNames(this);
   private listing?: Promise<CodexThread[]>;
   private readonly children = new Set<CodexConnection>();
+  private readonly historyWaiters = new Set<() => void>();
   private stopped = false;
   private idleHistory?: { connection: CodexConnection; timer: NodeJS.Timeout };
 
@@ -126,6 +130,7 @@ export class CodexThreads {
 
   stop(): void {
     this.stopped = true;
+    for (const wake of this.historyWaiters) wake();
     for (const connection of this.children) connection.stop();
   }
 
@@ -156,22 +161,11 @@ export class CodexThreads {
       thread.ephemeral === true
     )
       throw this.unavailable();
-    const title = [thread.name, thread.preview].find(
-      (text) => typeof text === "string" && text.trim(),
-    ) as string | undefined;
     const origin = thread.gitInfo?.originUrl;
     const repository = githubRepository(origin);
     return {
       id: thread.id,
-      title:
-        Array.from(
-          (title ?? "Codex thread")
-            .split(/\r?\n/, 1)[0]!
-            .replace(/\p{Cc}/gu, " ")
-            .trim(),
-        )
-          .slice(0, 80)
-          .join("") || "Codex thread",
+      title: codexTitle(thread.name, thread.preview),
       cwd: thread.cwd,
       updatedAt: thread.updatedAt,
       ...(repository && { repository }),
@@ -184,8 +178,9 @@ export class CodexThreads {
 
   private openReader(experimental = false) {
     // An idle reader must never crowd out a foreground request.
-    if (this.children.size >= 4) this.idleHistory?.connection.stop();
-    if (this.stopped || this.children.size >= 4) throw this.unavailable();
+    if (this.children.size >= readerLimit) this.idleHistory?.connection.stop();
+    if (this.stopped || this.children.size >= readerLimit)
+      throw this.unavailable();
     const connection = new CodexConnection(
       this.environment,
       experimental ? 3000 : this.timeoutMs,
@@ -196,6 +191,7 @@ export class CodexThreads {
           clearTimeout(this.idleHistory.timer);
           this.idleHistory = undefined;
         }
+        this.historyWaiters.values().next().value?.();
       },
       [],
       experimental,
@@ -209,6 +205,27 @@ export class CodexThreads {
   async withHistoryReader<T>(
     operation: (connection: CodexConnection) => Promise<T>,
   ): Promise<T> {
+    // Opening six saved chats together can fill every reader before the
+    // first tab loads. Wait briefly for a parked reader or a free slot.
+    const deadline = Date.now() + 3000;
+    while (
+      !this.stopped &&
+      !this.idleHistory &&
+      this.children.size >= readerLimit
+    ) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0 || this.historyWaiters.size >= 8)
+        throw this.unavailable();
+      await new Promise<void>((resolve) => {
+        const wake = () => {
+          clearTimeout(timer);
+          this.historyWaiters.delete(wake);
+          resolve();
+        };
+        const timer = setTimeout(wake, remaining);
+        this.historyWaiters.add(wake);
+      });
+    }
     const idle = this.idleHistory;
     this.idleHistory = undefined;
     if (idle) clearTimeout(idle.timer);
@@ -219,6 +236,7 @@ export class CodexThreads {
         const timer = setTimeout(() => connection.stop(), 15_000);
         timer.unref();
         this.idleHistory = { connection, timer };
+        this.historyWaiters.values().next().value?.();
       }
       return result;
     } finally {

@@ -15,13 +15,61 @@ pnpm build:mac-app
 
 Builds stage and verify a complete signed bundle before replacing the last good build. A failed compile leaves the previous app intact. Quit an app running directly from `build/mac-app` before rebuilding; the build refuses to overwrite a live app.
 
-Move `build/mac-app/SlopZooka.app` to Applications and open it. It lives in the menu bar, with a pairing code, terminal/frontend counts, **Open Dashboard**, **View Logs**, and **Start at Login**. The connection code is always visible for headset pairing; **Open Dashboard** signs your browser in automatically. Login startup and logs live under **Settings**. It does not occupy the Dock. Login startup is opt-in through macOS's login-item service; if macOS requires approval, the app links to Login Items settings.
+Move `build/mac-app/SlopZooka.app` to Applications and open it. SlopZooka
+lives in the menu bar and stays out of the Dock. The four-digit pairing
+code sits at the top right, beside the connection status and terminal and
+frontend counts. **Open Dashboard** signs your browser in automatically.
+Under **Settings**, choose **View Logs** or enable **Start at Login**. If
+macOS requires approval, the app links to Login Items settings.
 
 The app bundles Node, production dependencies (including native PTY support), and the compiled companion. Running it does not require the repo, pnpm, or an installed Node. Your repo tools (`git`, `gh`, Codex, etc.) still need to be installed. The app loads your login-shell PATH with a bounded timeout so tools managed by nvm/mise/pnpm remain available when launched from Finder.
 
+## Pick up work from Vision Pro
+
+Take off the headset and open the SlopZooka menu on the same Mac. Look
+for the goggles beside **From Vision Pro**. This section appears when
+you have Codex chats or terminals to resume. It lists up to six headset
+windows, most recently used first. The time beside the project is the last
+time you used that window on the headset. A new reply on the Mac won’t
+move it to the top. Hover over a title to see where it opens.
+
+With two or more sessions, choose **Open All in Chrome** below the list to
+open the displayed sessions in separate tabs. A newly focused window can’t
+replace one you picked. Closed sessions are skipped. If Chrome is missing,
+SlopZooka uses your default browser. Opening the list sends no prompts and
+starts no new sessions.
+
+| Row | Where to continue |
+| --- | --- |
+| Needs approval or Open question | A bell or question mark means you can respond in the chat. Click to open it in Chrome. |
+| Working | A speech bubble with three dots marks a running turn. Click to follow it in Chrome. |
+| Idle | Click to keep writing in Chrome. To switch the original chat to Desktop, choose **… → Move to Codex**. This releases writing in all SlopZooka views. |
+| Terminal | Click to reconnect to the running terminal. If it opens read-only, click **Take Control**. |
+| Opens in Codex | Click to open the local chat in Codex Desktop. Choose **… → Open in Chrome** to follow saved history. If Desktop isn’t installed, the row says **Saved** and opens in the browser. |
+
+In Chrome, look for a blue bubble on a working tab, an orange question mark
+for a question, or an orange exclamation mark for an approval. Terminal tabs
+show a prompt icon. A new terminal bell in a hidden tab changes it to an
+exclamation mark until you return. A bell can mean several things, so check
+the terminal for details.
+
+**Move to Codex** needs a saved chat, an idle SlopZooka writer, an updated
+session service and Codex Desktop installed. If a turn starts or SlopZooka
+can’t confirm release, the link falls back to Chrome. Desktop can keep the
+writer even after you select another chat. Prefer Chrome if you'll switch
+back to the headset. A saved chat can still belong to another app.
+
+The list survives a disconnect or dead headset battery. Explicitly closing
+a headset window removes it once the Mac receives the change. Ending a
+terminal also removes it. For older chats, use **Dashboard → Threads**.
+An older headset supplies openings and successful actions but may miss
+focus changes. Older session services can lack the menu’s attention labels
+and show terminals that have returned to a shell. Let work drain before restarting the service. Unsent drafts stay
+on their original device. A sleeping Mac resumes work when it wakes.
+
 ## Session controls
 
-Closing the menu or choosing **Quit** leaves terminal sessions and their processes running. The menu owns the HTTP companion; its private parent/child pipe stops that companion if the UI exits or crashes. A separate local session service owns the PTYs and screens, so reopening the menu or restarting the HTTP companion reconnects to the same sessions. **Settings → Restart Companion** is safe for running terminals. **Restart Session Service** and **End All Sessions and Stop Service** explicitly end sessions and their descendants after confirmation.
+Closing the menu or choosing **Quit SlopZooka** leaves terminal sessions and their processes running. The menu owns the HTTP companion. Its private parent/child pipe stops that companion if the UI exits or crashes. A separate local session service owns the PTYs and screens, so reopening the menu or restarting the HTTP companion reconnects to the same sessions. **Settings → Restart Companion** is safe for running terminals. **Restart Session Service** and **End All Sessions and Stop Service** explicitly end sessions and their descendants after confirmation.
 
 A companion crash triggers bounded restart attempts without restarting the session service. A host that never finishes startup is stopped after 15 seconds, with force termination five seconds later if it ignores shutdown; the UI remains available to retry. A pre-existing companion on the same port is left alone: stop the Terminal-launched host before switching to the app. Pairing credentials remain in the same `~/.slopzooka` store.
 
@@ -158,12 +206,23 @@ installed App Server exposes them. New Codex threads start in the selected
 checkout and use its Codex project when the match is unambiguous. Open the same thread on the Mac and headset to follow one
 running turn.
 
+In the browser, click the **pencil** beside a Codex title to edit it in place.
+Return saves and Escape cancels. On Vision Pro, pinch the title above the
+chat or linked terminal, say a name and pause to save. Changes appear
+in Codex Desktop too. You can rename a saved chat while another app holds
+its writer. A new chat needs a saved first message.
+External changes can take a few seconds to appear in an open viewer.
+Refresh the thread list to check other chats.
+
+A linked terminal uses that same name. SlopZooka shows a short prompt preview
+when Codex has no saved name. If the Mac cannot identify a terminal’s thread,
+it keeps the terminal’s local label. Old local labels never overwrite Codex.
+
 Browser completions appear under thread activity with the title Codex supplied.
 
 Leave a saved Codex thread open to follow it while Desktop or a terminal
 writes. New activity appears in batches as Codex saves it. Scroll up to read
-at your own pace or jump to the bottom to follow along. **Saved history**
-stays read-only even when a progress indicator is moving.
+at your own pace or jump to the bottom to follow along. Sending messages in **Saved history** requires a writer even when a progress indicator is moving.
 
 **Enable Writing** connects
 the original chat when its writer is available. If another Codex app holds the

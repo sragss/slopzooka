@@ -315,8 +315,19 @@ struct TerminalVoiceChecks {
         precondition(renames.count == 1 && renames[0].id == "b" && renames[0].name == "Fix-the-login-flow")
         precondition(commands.count == count + 4, "Naming must never deliver terminal input")
 
+        voice.activateRename("a", target: .thread("thread-id"), hints: ["SwiftUI", "WindowGateway"])
+        await until { capture.state == .listening }
+        precondition(voice.mode == .rename && capture.finishOnPause)
+        precondition(capture.vocabulary == ["SwiftUI", "WindowGateway"])
+        capture.finish("  Fix the login flow  ")
+        await until { voice.mode == nil }
+        precondition(nameTargets.last == .thread("thread-id") && renames.last?.name == "Fix the login flow")
+        precondition(commands.count == count + 4)
+        renames.removeLast()
+
         voice.activateRename("a", target: .workspace)
         await until { capture.state == .listening }
+        precondition(capture.vocabulary.isEmpty, "A thread name must not leak hints into the next rename")
         capture.finish("Shared workspace")
         await until { voice.mode == nil }
         precondition(nameTargets.last == .workspace && renames.last?.name == "Shared-workspace")

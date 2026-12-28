@@ -764,6 +764,10 @@ final class CompanionClient: NSObject, ObservableObject {
         guard let path = components.string else { throw URLError(.badURL) }
         return try await pollRead(hostID: target.hostID, path: path, timeout: 30)
     }
+    func renameThread(_ target: ThreadWindowTarget, name: String) async throws -> ThreadRenameResponse {
+        try await request(hostID: target.hostID, path: target.apiPath + "/rename", method: "POST",
+            body: Self.json(["name": name]))
+    }
     func threadHistory(_ target: ThreadWindowTarget, cursor: String) async throws -> ThreadHistoryPage {
         var components = URLComponents()
         components.path = target.apiPath + "/history"
@@ -908,9 +912,9 @@ final class CompanionClient: NSObject, ObservableObject {
         let _: ArchiveWorkspaceResponse = try await request(hostID: hostID, path: "/api/workspaces/\(id)", method: "PATCH",
             body: Self.json(["name": name]))
     }
-    func renameSession(hostID: String, id: String, name: String) async throws -> CreatedSessionResponse {
+    func renameSession(hostID: String, id: String, name: String, codexThreadID: String?) async throws -> CreatedSessionResponse {
         try await request(hostID: hostID, path: "/api/sessions/\(id)", method: "PATCH",
-            body: Self.json(["name": name]))
+            body: Self.json(["name": name, "codexThreadId": codexThreadID as Any? ?? NSNull()]))
     }
     func endSession(hostID: String, id: String) async throws {
         let _: APIAcknowledgement = try await request(hostID: hostID, path: "/api/sessions/\(id)", method: "DELETE")
@@ -924,6 +928,11 @@ final class CompanionClient: NSObject, ObservableObject {
     }
     func windowLayout(hostID: String) async throws -> WindowLayout {
         try await request(hostID: hostID, path: "/api/window-layout")
+    }
+    func noteWindowFocus(_ reference: WindowReference) async {
+        // A lost focus observation should never block input, trigger a retry or change the layout.
+        let _: APIAcknowledgement? = try? await request(hostID: reference.hostID, path: "/api/window-layout/focus",
+            method: "POST", body: Self.json(["kind": reference.window.kind.rawValue, "targetID": reference.window.targetID]), timeout: 3)
     }
     func answerPresentationProbe(hostID: String, probe: String, available: Bool) async throws {
         let _: APIAcknowledgement = try await request(hostID: hostID, path: "/api/window-layout/availability", method: "POST",

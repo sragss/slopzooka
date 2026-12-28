@@ -1,3 +1,4 @@
+import { threadTitle } from "./codex-names.js";
 import { historyStamp, SavedCodex } from "./saved-codex.js";
 import { threadContext } from "./thread-context.js";
 import {
@@ -6,7 +7,7 @@ import {
   viewedThreadImage,
   workspaceThreadImage,
 } from "./thread-artifacts.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import express, { type Express, type Request } from "express";
@@ -41,7 +42,6 @@ import {
   readCodexHistoryPage,
   readCodexTurns,
   threadTextLimit,
-  threadTitle,
   unwrapImagePrompt,
 } from "./thread-projection.js";
 import { ServiceError } from "./errors.js";
@@ -398,8 +398,16 @@ export function installThreadRoutes(
         : { threads: [] },
     ]);
     const local = new Map(codexRows.map((thread) => [thread.id, thread]));
-    for (const thread of active.threads)
-      local.set(thread.id, { ...local.get(thread.id), ...thread });
+    const missing = await codex.names.lookup(
+      active.threads.filter((t) => !local.has(t.id)).map((t) => t.id),
+    );
+    for (const thread of active.threads) {
+      const saved = local.get(thread.id);
+      const metadata = missing.get(thread.id);
+      const title =
+        saved?.title ?? (metadata?.named ? metadata.title : thread.title);
+      local.set(thread.id, { ...saved, ...thread, title });
+    }
     const rows = [...local.values(), ...claudeRows];
     const threads = await Promise.all(
       rows.map(async (thread) => ({
@@ -456,13 +464,52 @@ export function installThreadRoutes(
     );
   });
 
+  app.post("/api/threads/codex/:id/rename", async (req, res) => {
+    const title = await codex.names.rename(req.params.id, req.body?.name);
+    res.json({ title });
+  });
+
   const pending = new Set<AbortController>();
+  let browserPolls = 0;
   app.get("/api/threads/:provider/:id", async (req, res) => {
     const target = identity(req);
-    const after = string(req.query.after).slice(0, 100);
+    const revision = string(req.query.after).slice(0, 100);
     const viewer = req.query.viewer ?? "";
     if (viewer !== "" && !validThreadId(viewer))
       throw new ServiceError("Invalid thread viewer.", 400);
+    // Renames made by Desktop need not change the transcript file or the
+    // retained writer revision. Give each viewer an opaque title suffix so
+    // even a metadata-only change returns a new snapshot to every viewer.
+    const metadata =
+      target.provider === "codex"
+        ? (await codex.names.lookup([target.id])).get(target.id)
+        : undefined;
+    const name = metadata?.named ? metadata.title : undefined;
+    const suffix = name
+      ? "~" + createHash("sha256").update(name).digest("base64url").slice(0, 16)
+      : "";
+    const after = !suffix
+      ? revision
+      : revision.endsWith(suffix)
+        ? revision.slice(0, -suffix.length)
+        : "";
+    const sendUpdate = (update: ThreadUpdate, live = false) => {
+      const snapshot = update.snapshot;
+      if (snapshot && suffix) {
+        update = {
+          ...update,
+          snapshot: {
+            ...snapshot,
+            revision: snapshot.revision + suffix,
+            thread:
+              live && name
+                ? { ...snapshot.thread, title: name }
+                : snapshot.thread,
+          },
+        };
+      }
+      res.json(publicUpdate(update, supports("images")));
+    };
     const canSend = target.provider === "codex" && supports("live");
     if (res.destroyed) return;
     if (canSend) {
@@ -471,21 +518,31 @@ export function installThreadRoutes(
       const controller = new AbortController();
       res.once("close", () => controller.abort());
       pending.add(controller);
+      // Six tabs can occupy every HTTP/1.1 connection to localhost. Keep
+      // room for sends, approvals and terminal loads. Native requests use
+      // bearer auth and have their own connection pool.
+      const browserPoll = !req.header("Authorization") && !!after;
+      if (browserPoll) browserPolls++;
       try {
         const update = await sessions.liveThread(
           target.id,
-          { after, viewer },
+          {
+            after,
+            viewer,
+            ...(browserPoll && browserPolls > 3 && { wait: "0" as const }),
+          },
           controller.signal,
         );
         if (res.destroyed) return;
         if (update) {
-          res.json(publicUpdate(update, supports("images")));
+          sendUpdate(update, true);
           return;
         }
       } catch (error) {
         if (res.destroyed) return;
         throw error;
       } finally {
+        if (browserPoll) browserPolls--;
         pending.delete(controller);
       }
     }
@@ -505,7 +562,7 @@ export function installThreadRoutes(
     const update = await saved.update(key, after, () =>
       history.codexSnapshot(target.id, canSend, requiresAttach),
     );
-    if (!res.destroyed) res.json(publicUpdate(update, images));
+    if (!res.destroyed) sendUpdate(update);
   });
 
   app.get("/api/threads/:provider/:id/history", async (req, res) => {

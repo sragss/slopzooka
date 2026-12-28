@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { gitEnvironment } from "./git-worktrees.js";
-import { stopProcessTree } from "./process-tree.js";
+import { stopProcessTree, terminalThreadHints } from "./process-tree.js";
 import pty, { type IPty } from "node-pty";
 import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
@@ -51,6 +51,7 @@ type Session = {
   summary: SessionSummary;
   launchIds: Set<string>;
   resumeScope?: string;
+  codexHome: string;
   worktreeSource?: { workspaceId: string; cwd: string };
   pty: IPty;
   screen: InstanceType<typeof headless.Terminal>;
@@ -118,8 +119,53 @@ export class SessionManager {
       ...(s.ending ? { ending: true } : {}),
     }));
   }
+  private terminalHints?: { until: number; read: Promise<Map<string, string>> };
+  async handoffTerminals(cached = false) {
+    const candidates = [...this.sessions.values()].filter(
+      ({ summary, ending }) =>
+        summary.profile === "codex" && summary.status === "running" && !ending,
+    );
+    // Session catalogs can have many viewers. Sample at most once per
+    // five seconds there. Menu clicks and renames recheck current ownership.
+    if (
+      !cached ||
+      !this.terminalHints ||
+      this.terminalHints.until <= Date.now()
+    ) {
+      const roots = new Map(
+        candidates.map((s) => [
+          s.pty.pid,
+          { id: s.summary.id, home: s.codexHome },
+        ]),
+      );
+      this.terminalHints = {
+        until: Date.now() + 5000,
+        read: terminalThreadHints(roots),
+      };
+    }
+    const hints = await this.terminalHints.read;
+    return candidates.flatMap(({ pty, summary, ending }) => {
+      if (ending || summary.status !== "running") return [];
+      // A CLI can switch conversations after launch. Keep its launch ID for
+      // retry deduplication, but prefer the current unique writer for naming.
+      const threadId = hints.get(summary.id) ?? summary.codexThreadId;
+      // Ordinary agent launches fall back to a login shell. A running PTY
+      // alone is not enough to keep that shell in the Codex handoff list.
+      if (!threadId) {
+        try {
+          if (/^-?(ba|da|tc|z|fi|k|c)?sh$/.test(path.basename(pty.process)))
+            return [];
+        } catch {
+          // The session still has an exact terminal link.
+        }
+      }
+      return [{ sessionId: summary.id, threadId }];
+    });
+  }
   rename(id: string, name: unknown): SessionSummary {
     const session = this.require(id);
+    if (session.summary.codexThreadId)
+      throw new ServiceError("Rename the linked Codex thread instead.", 409);
     this.logger?.info("session.renamed", {
       sessionId: id,
       reset: name === null,
@@ -302,6 +348,9 @@ export class SessionManager {
       launchIds: new Set([id]),
       worktreeSource: codexWorktree ? { workspaceId, cwd } : undefined,
       resumeScope,
+      codexHome:
+        environment.CODEX_HOME ??
+        path.join(environment.HOME ?? os.homedir(), ".codex"),
       pty: term,
       screen,
       serialize: serializer,

@@ -39,6 +39,7 @@ private struct WindowState {
     var lastCloseRevision = 0
     var threadViewerID: UUID?
     var threadVoiceAvailable = false
+    var threadTitle: String?
     var renameRequest: UUID?
     var previewRequest: (revision: Int, task: Task<Void, Never>)?
     var attemptedPreviewRecovery = false
@@ -50,6 +51,7 @@ private struct WindowState {
 
     mutating func invalidateContent() {
         threadVoiceAvailable = false
+        threadTitle = nil
         if preview?.nativeWindow != nil { content = nil } // Retire capture before a new resolve; preserve the native scene.
         reloadRevision += 1
         previewRequest?.task.cancel()
@@ -173,6 +175,7 @@ final class WindowGateway: ObservableObject {
     }
     private var layoutSyncs: [String: LayoutSync] = [:]
     private var closeRevision = 0
+    private var lastInteraction: (window: WindowReference, time: ContinuousClock.Instant)?
     private enum Launch: Hashable {
         case project(String, LauncherState.WorkspaceSource, LaunchTarget)
         case workspace(String, String, WorktreeAction)
@@ -271,24 +274,47 @@ final class WindowGateway: ObservableObject {
     func terminalPayload(for id: String) -> TerminalWindowPayload? { windows[id]?.terminal }
 
     func rename(id: String, name: String, target: TerminalVoiceController.NameTarget = .window) async throws {
-        log.info("rename.requested", ["windowId": id, "hostId": windows[id]?.reference?.hostID ?? "", "target": target.rawValue])
+        log.info("rename.requested", ["windowId": id, "hostId": windows[id]?.reference?.hostID ?? "", "target": target.subject])
         guard canRename(id), let reference = windows[id]?.reference else {
-            throw CompanionError(message: "Reconnect to this terminal before renaming it.")
+            throw CompanionError(message: "Reconnect to this window before renaming it.")
         }
-        let normalized = try validatedName(WindowName.normalized(name))
+        let chat = threadTarget(for: id)
+        if let chat {
+            guard target == .thread(chat.threadID), chat.provider == .codex else {
+                throw CompanionError(message: "This chat changed. Pinch the title again.")
+            }
+        } else if target != .workspace && target.threadID != windows[id]?.terminal?.codexThreadId {
+            throw CompanionError(message: "The terminal’s thread changed. Pinch the title again.")
+        }
+        let normalized = try validatedName(target.prepare(name))
         let token = UUID()
         windows[id]?.renameRequest = token
         defer { if windows[id]?.renameRequest == token { windows[id]?.renameRequest = nil } }
-        if target == .workspace, let workspaceID = windows[id]?.terminal?.workspaceId {
+        if let chat {
+            let viewer = threadViewerID(for: id)
+            let result = try await client.renameThread(chat, name: normalized)
+            guard windows[id]?.renameRequest == token, viewer == threadViewerID(for: id),
+                threadTarget(for: id) == chat else { return }
+            windows[id]?.threadTitle = result.title
+            refreshNamedThread(hostID: chat.hostID)
+            Task { await client.refreshSessions(hostID: chat.hostID, force: true) }
+        } else if target == .workspace, let workspaceID = windows[id]?.terminal?.workspaceId {
             try await client.renameWorkspace(hostID: reference.hostID, id: workspaceID, name: normalized)
             await client.refreshSessions(hostID: reference.hostID, force: true)
             await launcher.loadWorkspaces(hostID: reference.hostID)
         } else {
-            let result = try await client.renameSession(hostID: reference.hostID, id: id, name: normalized)
+            let result = try await client.renameSession(hostID: reference.hostID, id: id, name: normalized,
+                codexThreadID: target.threadID)
             guard windows[id]?.renameRequest == token, windows[id]?.reference?.hostID == reference.hostID else { return }
             registerTerminal(result.session, hostID: reference.hostID)
+            if target.threadID != nil { refreshNamedThread(hostID: reference.hostID) }
             await client.refreshSessions(hostID: reference.hostID, force: true)
         }
+    }
+    private func refreshNamedThread(hostID: String) {
+        // Supersede a catalog request that may still contain the old name.
+        guard launcher.catalogHostID == hostID, launcher.threadState.value != nil || launcher.threadState.requestID != nil else { return }
+        Task { await launcher.loadThreads(hostID: hostID) }
     }
     func previewPayload(for id: String) -> PreviewWindowPayload? { windows[id]?.preview }
     func previewName(for id: String) -> String? { windows[id]?.reference?.window.name }
@@ -301,7 +327,7 @@ final class WindowGateway: ObservableObject {
         guard canRenamePreview(id), let reference = reference(for: id) else {
             throw CompanionError(message: "Reconnect to this preview before renaming it.")
         }
-        let name = try validatedName(WindowName.trimmedPreviewLabel(name))
+        let name = try validatedName(WindowName.trimmedLabel(name))
         let updated = try persistence.rename(reference, name: name)
         windows[id]?.reference = updated
         synchronize(hostID: reference.hostID)
@@ -392,8 +418,25 @@ final class WindowGateway: ObservableObject {
         windows[id]?.notifications.markRead()
     }
 
+    // Terminal selection can fire for every keystroke. Report a change of
+    // target immediately and coalesce repeated interactions with one window.
+    func noteInteraction(id: String) {
+        guard let window = windows[id], window.openRequested == true,
+            let reference = window.reference, reference.window.kind != .preview else { return }
+        let now = ContinuousClock.now
+        if let lastInteraction, lastInteraction.window == reference,
+            now - lastInteraction.time < .seconds(10) { return }
+        lastInteraction = (reference, now)
+        Task { await client.noteWindowFocus(reference) }
+    }
+
     func canRename(_ id: String) -> Bool {
-        windows[id]?.terminal != nil && windows[id]?.reference != nil
+        guard let window = windows[id], let reference = window.reference else { return false }
+        if window.terminal != nil { return true }
+        // A saved conversation can be named without attaching its writer.
+        return window.isPresented && window.threadViewerID != nil && window.threadTitle != nil
+            && threadTarget(for: id)?.provider == .codex
+            && persistence.windows(hostID: reference.hostID).contains(reference.window)
     }
 
     func canReceiveVoice(_ id: String) -> Bool {
@@ -418,6 +461,15 @@ final class WindowGateway: ObservableObject {
                 guard canReceiveVoice(command.targetID) else { throw error }
             }
         }
+    }
+
+    func threadTitle(for id: String) -> String? { windows[id]?.threadTitle }
+
+    func updateThreadTitle(_ id: String, viewerID: UUID, replacing previous: String?, with title: String) {
+        // An older poll can finish after a successful rename.
+        guard windows[id]?.threadViewerID == viewerID, windows[id]?.threadTitle == previous,
+            previous != title else { return }
+        windows[id]?.threadTitle = title
     }
 
     func updateThreadVoice(_ id: String, viewerID: UUID, available: Bool) {
@@ -450,6 +502,7 @@ final class WindowGateway: ObservableObject {
         prepareThreadViewer(reference.window)
         present(reference.window, explicit: true)
         synchronize(hostID: reference.hostID)
+        noteInteraction(id: id)
     }
     func openThread(_ thread: ThreadSummary, hostID: String, startedAt: Int? = nil) throws {
         try openThread(ThreadWindowTarget(hostID: hostID, provider: thread.provider, threadID: thread.id), startedAt: startedAt)
@@ -771,7 +824,10 @@ final class WindowGateway: ObservableObject {
         next.isFocused = isFocused
         if becameFocused { next.lastFocusedAt = Date() }
         windows[id] = next
-        if becameFocused { readTerminalNotifications(id: id) }
+        if becameFocused {
+            readTerminalNotifications(id: id)
+            noteInteraction(id: id)
+        }
     }
     func attachPresenter(_ id: UUID, action: @escaping (WindowCommand) -> Void) {
         presenters[id] = action
@@ -809,9 +865,9 @@ final class WindowGateway: ObservableObject {
         url.path = "/terminal"
         url.queryItems = [URLQueryItem(name: "sessionId", value: session.id)]
         let payload = TerminalWindowPayload(id: session.id, workspaceId: session.workspaceId,
-            title: session.name ?? (session.workspaceName == nil ? "\(session.title) • \(URL(fileURLWithPath: session.cwd).lastPathComponent)" : session.title),
+            title: session.codexThreadId != nil ? session.title : session.name ?? (session.workspaceName == nil ? "\(session.title) • \(URL(fileURLWithPath: session.cwd).lastPathComponent)" : session.title),
             urlString: url.url!.absoluteString, projectName: session.projectName, workspaceName: session.workspaceName,
-            compactTitle: session.name == nil && session.codexThreadId != nil ? "codex" : nil)
+            codexThreadId: session.codexThreadId)
         let reference = WindowReference(hostID: hostID,
             window: WindowRecord(id: session.id, kind: .terminal, targetID: session.id))
         guard windows[session.id]?.terminal != payload || windows[session.id]?.reference != reference

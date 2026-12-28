@@ -120,6 +120,12 @@ watch alongside the headset. Activity can be expanded and running turns survive
 closing or reconnecting a viewer. Threads use your selected Local Network or
 Direct connection.
 
+When you take off Vision Pro, leave the windows you want to resume open.
+On the Mac, choose **Open All in Chrome** below **From Vision Pro** to
+pick up as many as six Codex chats and terminals. Losing the connection
+keeps those windows on the list. For an idle chat you want to continue in
+Desktop, see [Pick up work from Vision Pro](mac-companion.md#pick-up-work-from-vision-pro).
+
 Leave a saved Codex thread open to follow it while Desktop or a terminal
 writes. New activity appears in batches as Codex saves it. Scroll up to read
 at your own pace or jump to the bottom to follow along. **Saved history**
@@ -187,10 +193,11 @@ threads that are available to the terminal. Missing folders still allow reading
 saved history. Resuming a thread uses its original CLI regardless of the
 **Open with** selection in Repos and Worktrees.
 
-Each thread opens in its own window. The native **Details** button in the
-upper-right window ornament shows the repository, outputs, sources, and current
-activity. The ornament also shows the thread’s connection status. Tap the grid
-button to **Open Launcher** in a separate window and choose another thread.
+Each thread opens in its own window. The native bar above the window shows
+the thread name and connection status. Pinch a Codex title, say the new
+name and pause to save it. **Details** shows the repository,
+outputs, sources and current activity. The grid button opens the launcher.
+In narrow windows, find these actions and branching under **…**.
 
 When a chat is waiting on you, it shows the same orange border as a terminal
 alert and **Needs approval** in the ornament. The indicator clears once all
@@ -291,9 +298,11 @@ This handles alerts emitted by the terminal program; it does not infer completio
 
 ## Window names
 
-The header above each terminal shows **repo / worktree / window**. Worktrees default to a short UTC creation timestamp such as **nov-09-2104**. Terminal defaults are assigned per tool within each worktree, such as **codex**, **codex2**, **claude**, and **terminal**. Resumed Codex threads show **codex** in the header until renamed. The saved thread title is available in the thread list and, before renaming, in the terminal's session details. Existing custom names stay in place.
+The header above each terminal shows **repo / worktree / window**. Worktrees default to a short UTC creation timestamp such as **nov-09-2104**. Once the Mac identifies a Codex thread, its saved Codex name appears in the header, wrist menu, launcher, dashboard and Mac menu. An unnamed thread shows a short preview of its first message. A new terminal can still show **codex** or **codex2** until the Mac can identify the thread.
 
-Pinch the **pencil** beside the worktree or window name. The same editor works in terminal, web preview, and Mac window preview headers. Type with a keyboard or use the system keyboard's dictation. Choose **Save** or press Return to apply the name. **Cancel**, Escape, or dismissing the editor before saving discards the draft. Failed saves keep the draft for retry. Names allow up to 120 UTF-16 code units. Terminal and worktree names turn whitespace into dashes. Preview names keep interior spaces.
+Codex titles are voice-only on Vision Pro. Pinch the title above a chat or a linked terminal, say the name and pause to save. Tap **Save Name** to finish early or **×** to cancel. The new name appears in Codex Desktop too. Earlier terminal nicknames stay local and never replace a saved Codex name.
+
+For a worktree, an unlinked terminal, a web preview or a Mac window preview, pinch the **pencil** beside the name. Type with a keyboard or use the system keyboard's dictation. Choose **Save** or press Return to apply the name. **Cancel**, Escape, or dismissing the editor before saving discards the draft. Failed saves keep the draft for retry. Names allow up to 120 UTF-16 code units. Codex thread and preview names keep interior spaces. Other terminal and worktree names turn whitespace into dashes.
 
 Duplicate labels are allowed. A rename follows the window you edited and keeps its session, preview source, and worktree binding. Terminal names follow the running Mac session across window closures, reconnects, headset rebuilds, and HTTP companion restarts. The launcher, dashboard, and wrist menu show the same terminal names. Preview names belong to this headset's saved window layout and return with restored previews. A clock by the pencil means the preview name is waiting to sync to the Mac. Closing a preview removes its layout entry.
 
@@ -307,15 +316,16 @@ the background. While a model downloads or if your locale is unsupported,
 the previous Apple recognizer takes over. That recognizer may need a network
 connection if on-device recognition is unavailable. Try a hold before flying.
 
-In a Codex thread, on-device dictation uses up to 40 vocabulary hints from
-that window. It prioritizes the selected model, repository, branch and title,
-then technical terms from visible messages and recent turns. Scroll to the
+In a Codex chat, on-device dictation and voice renaming use up to 40
+vocabulary hints from that window. The selected model, repository, branch
+and title take priority, followed by technical terms from visible messages
+and recent turns. Scroll to the
 code or message you want to discuss before holding the microphone. Hints help
 with names and spelling, but do not guarantee an exact match. SlopZooka also restores familiar spellings like SwiftUI when they appear in the hints. Each hold keeps
 its own vocabulary through pauses. Hints are omitted if Apple needs network
 recognition. Terminal dictation does not inherit terms from another window.
 
-Pinch the worktree or window text in the terminal header to use SlopZooka's voice rename overlay. Say a name and pause, or tap **Save Name**. Tap **×** to cancel. A worktree rename updates sibling windows and repo listings. Naming works while the terminal renderer reconnects. Send, save, or cancel an existing voice draft before switching voice tasks. Terminal naming uses the Mac session service's rename support. An older running service may need an update and restart after its sessions end.
+You can also use [voice naming](#window-names) for worktrees and local terminal names. Pinch the name in the terminal header, speak and pause to save. A worktree rename updates sibling windows and repo listings. Naming works while the terminal renderer reconnects. Send, save, or cancel an existing voice draft before switching voice tasks. Terminal naming uses the Mac session service's rename support. An older running service may need an update and restart after its sessions end.
 
 Look at the large glass microphone at the bottom right of a terminal or thread, then **pinch and hold** while speaking. The transcript floats slightly in front of the window and moves with it. The microphone and **×** stay on the window. Keep holding through pauses or while looking at another window. In narrow windows, the transcript shifts aside to keep the microphone and **×** clear. Long drafts fade at the top edge of the glass as the latest words scroll into view.
 

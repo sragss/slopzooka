@@ -19,8 +19,18 @@ struct LabTerminalWindow: View {
             if LabModel.codexWindow {
                 // As in ThreadWindowView, inherit the system glass and use thread delivery.
                 FixtureTerminalSurface()
-                    .modifier(TerminalVoiceOverlay(id: LabModel.terminalID, isAvailable: true, canRename: false, mode: .thread))
+                    .modifier(TerminalVoiceOverlay(id: LabModel.terminalID, isAvailable: true, canRename: lab.canRename, mode: .thread))
                     .ignoresSafeArea()
+                    .ornament(attachmentAnchor: .scene(.top), contentAlignment: .bottom) {
+                        ThreadWindowBar(id: LabModel.terminalID,
+                            title: lab.payload.title == "Codex" ? "Review the release notes" : lab.payload.title,
+                            codexThreadID: "fixture", width: lab.size.width, canRename: lab.canRename,
+                            hints: [], status: "Live", live: true, needsApproval: false,
+                            detailsOpen: lab.showDetails, canShowDetails: true, toggleDetails: { lab.showDetails.toggle() },
+                            branching: false, branch: { _ in lab.lastAction = "Branch chat" },
+                            openLauncher: { openWindow(id: "launcher") })
+                            .padding(.bottom, 20)
+                    }
             } else if lab.session.showsRecovery {
                 let pairing = lab.session == .pairing
                 WindowRecoverySurface(detail: pairing ? "Open the launcher to pair with your Mac." : "Reconnecting to your Mac…",

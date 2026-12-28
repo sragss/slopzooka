@@ -29,6 +29,7 @@ async function fixture(
   responses: any[] | undefined,
   serviceRequest: (path: string, method?: string, body?: any) => Promise<any>,
   handler?: (app: express.Express) => void,
+  threads?: ConstructorParameters<typeof Coordinator>[0]["threads"],
 ) {
   const home = await fs.mkdtemp("/tmp/slz-coordinator-test-");
   const configFile = home + "/coordinator.json";
@@ -56,6 +57,7 @@ async function fixture(
     events.push({ event, fields });
   };
   const coordinator = new Coordinator({
+    threads,
     home,
     service: {
       info: async () => ({ capabilities: ["coordinator-workers-v1"] }),
@@ -766,6 +768,8 @@ test("SlopZooka context and rename use headset identities, not Mac capture windo
   );
   const home = await fs.mkdtemp("/tmp/slz-coordinator-layout-");
   const store = new WindowLayoutStore(home);
+  const threadId = randomUUID();
+  let threadName = "Original";
   const original = {
     version: 1 as const,
     revision: 0,
@@ -781,6 +785,7 @@ test("SlopZooka context and rename use headset identities, not Mac capture windo
         targetID: "window:fixture",
         name: "Fixture",
       },
+      { id: "chat", kind: "thread" as const, targetID: "codex:" + threadId },
     ],
   };
   await store.put(clientId, original.revision, original.windows);
@@ -801,6 +806,11 @@ test("SlopZooka context and rename use headset identities, not Mac capture windo
         "window_rename",
         { windowId: "preview-one", name: "Login preview" },
         "preview",
+      ),
+      turn(
+        "window_rename",
+        { windowId: "chat", name: "Shared thread name" },
+        "thread",
       ),
       turn("context_get", {}, "verify"),
       fauxAssistantMessage("Named **The nice window** and **Login preview**."),
@@ -842,6 +852,10 @@ test("SlopZooka context and rename use headset identities, not Mac capture windo
           ],
         }),
       );
+      app.post("/api/threads/codex/" + threadId + "/rename", (req, res) => {
+        threadName = req.body.name;
+        res.json({ title: threadName });
+      });
       app.patch("/api/sessions/session-one", (req, res) => {
         renamed.push(req.body);
         currentName = normalizedName(req.body.name);
@@ -859,6 +873,12 @@ test("SlopZooka context and rename use headset identities, not Mac capture windo
       );
       installWindowLayoutRoutes(app, store);
     },
+    {
+      names: {
+        lookup: async (ids: string[]) =>
+          new Map(ids.map((id) => [id, { title: threadName }])),
+      },
+    } as any,
   );
   f.config.hostId = fixtureHost;
   try {
@@ -874,7 +894,9 @@ test("SlopZooka context and rename use headset identities, not Mac capture windo
     const status = await f.coordinator.status(clientId);
     assert.equal(status.status, "completed", JSON.stringify(status));
     assert.equal(observedClient, clientId);
-    assert.deepEqual(renamed, [{ name: "The nice window" }]);
+    assert.deepEqual(renamed, [
+      { name: "The nice window", codexThreadId: null },
+    ]);
     assert.equal(
       serviceWrites.length,
       0,
@@ -886,7 +908,9 @@ test("SlopZooka context and rename use headset identities, not Mac capture windo
       .filter((m) => m.role === "toolResult" && m.toolName === "context_get");
     const context = JSON.parse(results.at(-1).content[0].text);
     assert.equal(context.surface, "SlopZooka Ask on Apple Vision Pro");
-    assert.equal(context.headsetWindows.windows.length, 2);
+    assert.equal(context.headsetWindows.windows.length, 3);
+    assert.equal(context.headsetWindows.windows[2].name, "Shared thread name");
+    assert.equal((await store.get(clientId)).windows[2].name, undefined);
     assert.equal(
       context.headsetWindows.windows[1].source.application,
       "Fixture",
@@ -913,7 +937,7 @@ test("SlopZooka context and rename use headset identities, not Mac capture windo
     );
     assert.ok(
       outcomes.some(
-        (e) => e.fields?.tool === "context_get" && e.fields?.windowCount === 2,
+        (e) => e.fields?.tool === "context_get" && e.fields?.windowCount === 3,
       ),
     );
     assert.deepEqual(
@@ -921,7 +945,7 @@ test("SlopZooka context and rename use headset identities, not Mac capture windo
         .filter((e) => e.fields?.tool === "window_rename")
         .map((e) => e.fields?.windowKind)
         .sort(),
-      ["preview", "terminal"],
+      ["preview", "terminal", "thread"],
     );
     assert.doesNotMatch(
       JSON.stringify(f.events),

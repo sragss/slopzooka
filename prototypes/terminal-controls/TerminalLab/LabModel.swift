@@ -189,9 +189,9 @@ final class LabModel {
     func rename(_ name: String, target: TerminalVoiceController.NameTarget) {
         switch target {
         case .workspace: workspaceName = name
-        case .window: terminalTitle = name
+        case .window, .thread: terminalTitle = name
         }
-        lastAction = "Saved \(target.rawValue) name"
+        lastAction = "Saved \(target.subject) name"
     }
 
     // A request is consumed only by the mounted button, at most once. The
